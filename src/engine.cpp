@@ -369,7 +369,12 @@ json Engine::run(const json &c) {
       throw CmdError("busy", "settings are being applied; try again in a moment");
     if (st.gapped)
       throw CmdError("unsupported", "recording needs a continuous rate (gapped spans sample only part of the time)");
+    if (st.step >= 0 || r->sweeping()) // (every sweep step is a new run: the file would end after one dwell)
+      throw CmdError("unsupported", "recording needs one frequency (a sweep is running)");
     const wsdr::RxSettings s = r->settings();
+    // The gain as the chip has it (its steps), which every bank of the file must carry: an 8812BU applies
+    // a gain change while it streams, so banks from before it may still be on their way.
+    const double gain = s.agc ? -1 : wsdr::Receiver::gain_of(wsdr::Receiver::igi_for(s.gain_db, _caps.cu), _caps.cu);
     int path;
     {
       std::lock_guard<std::mutex> l(_dm);
@@ -381,10 +386,12 @@ json Engine::run(const json &c) {
       adapter = _adapter;
     }
     _recording = false;
-    const std::string file = _rec.start(st.fs, st.centre_hz, adapter, path, s.gain_db, s.agc);
+    const double file_gain = s.agc ? s.gain_db : gain; // (with AGC: the requested gain, as before)
+    const std::string file = _rec.start(st.fs, st.centre_hz, adapter, path, file_gain, s.agc);
     _rec_path = path;
     _rec_gen = st.gen; // only banks of this run (centre/fs as in st) go into the file
     _rec_cfg = st.cfg;
+    _rec_gain = gain;
     _rec_id++;
     _rec_stop_requested = false;
     _recording = true;
@@ -1074,9 +1081,11 @@ void Engine::dsp_loop() {
           _wcv.notify_one();
         }
       }
-      // Every file has one centre, one rate and no gaps. Banks of the run the recording belongs to go
-      // in; older ones (still queued from before a retune) are skipped; a newer run, or a gap in the
-      // bank sequence (the DSP fell behind and the ring dropped banks), ends the file.
+      // Every file has one centre, one rate, one gain and no gaps. Banks of the run the recording belongs
+      // to go in; older ones (still queued from before a retune) are skipped, and so are banks at another
+      // gain before the first one (a gain change the stream applies while it runs, still on its way); a
+      // newer run, a gain change, or a gap in the bank sequence (the DSP fell behind and the ring dropped
+      // banks), ends the file.
       // read _recording before _rec_id: start() bumps the id before setting _recording, so a bank that
       // sees the recording also sees its id
       const bool recording = _recording;
@@ -1088,6 +1097,9 @@ void Engine::dsp_loop() {
         rec_next = 0;
       } else if (gen > _rec_gen) {
         request_stop(cfg != _rec_cfg ? "settings changed" : "the stream restarted after a fault");
+      } else if (const double g = _rec_gain; gen == _rec_gen && g >= 0 && std::abs(b->meta.gain_db - g) > 0.01) {
+        if (rec_next)
+          request_stop("settings changed (gain)");
       } else if (gen == _rec_gen && rec_next && b->meta.seq != rec_next) {
         request_stop("samples were lost (the computer could not keep up); the file ends before the gap");
       } else if (gen == _rec_gen) {
