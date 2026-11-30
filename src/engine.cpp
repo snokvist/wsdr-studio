@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 
@@ -66,6 +67,21 @@ int paths_from(const json &c) {
   throw CmdError("bad_request", "paths must be \"a\", \"b\" or \"ab\"");
 }
 const char *paths_name(int p) { return p == 2 ? "b" : p == 3 ? "ab" : "a"; }
+// The frequency must lie in the band the radio captures around the centre it tunes for it (the same
+// mapping the Receiver uses). Outside, e.g. 5.0 GHz (the radio sits at 5080 MHz) or 5182 MHz at 2.5 MS/s,
+// the view would show another frequency under this one's name.
+void check_reach(const wsdr::RxSettings &s, bool cu) {
+  using R = wsdr::Receiver;
+  const double centre = R::centre_of(R::channel_for(s.freq, R::width_of(s, cu)));
+  const double half = R::rate_of(s.rate_sel) / 2;
+  if (std::abs(s.freq - centre) > half + 1) {
+    char m[200];
+    std::snprintf(m, sizeof m, "%.3f MHz is out of reach at this span: the radio would centre at %.0f MHz and "
+                  "capture +-%.2f MHz (2.4 GHz: channels 1-14; 5 GHz: 5080-6165 MHz in 5 MHz steps)",
+                  s.freq / 1e6, centre / 1e6, half / 1e6);
+    throw CmdError("bad_request", m);
+  }
+}
 } // namespace
 
 Engine::Engine(Callbacks cb, std::string record_dir, int slot, std::shared_ptr<Claims> claims)
@@ -453,6 +469,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   wsdr::RxSettings s;
   s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, 6.2e9) : 5180e6;
   s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", 0, 5) : (wsdr::jaguar3_pid(pid) ? 4 : 2);
+  check_reach(s, wsdr::jaguar3_pid(pid));
   int bus = c.contains("bus") ? integer(c, "bus", 0, 255) : -1;
   std::string port;
   if (c.contains("port")) {
@@ -666,6 +683,12 @@ wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) c
     s.agc = flag(c, "agc");
   if (c.contains("wide"))
     s.wide = flag(c, "wide");
+  bool cu;
+  {
+    std::lock_guard<std::mutex> l(_sm);
+    cu = _cu;
+  }
+  check_reach(s, cu);
   return s;
 }
 
