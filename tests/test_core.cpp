@@ -110,7 +110,18 @@ static void test_channels() {
   CHECK(R::igi_for(100, false) == 0x1C);
   CHECK(R::width_of(wsdr::RxSettings{5190e6, 1, true, false, 30}, false) == 40);
   CHECK(R::width_of(wsdr::RxSettings{5190e6, 1, true, false, 30}, true) == 40); // 8822C gapped 40 MS/s
-  CHECK(R::width_of(wsdr::RxSettings{5190e6, 2, true, false, 30}, false) == 20);
+  // 8812BU at 20 MS/s: 40 MHz width (no frozen-sample runs), but not at the ends of 5 GHz, where the 40
+  // MHz centres (18..231) would leave the frequency at fs/2 or past it; the 8822C stays at 20
+  CHECK(R::width_of(wsdr::RxSettings{5190e6, 2, true, false, 30}, false) == 40);
+  CHECK(R::width_of(wsdr::RxSettings{5190e6, 2, false, false, 30}, false) == 20);
+  CHECK(R::width_of(wsdr::RxSettings{5190e6, 2, true, false, 30}, true) == 20);
+  CHECK(R::width_of(wsdr::RxSettings{5080e6, 2, true, false, 30}, false) == 20);
+  CHECK(R::width_of(wsdr::RxSettings{5085e6, 2, true, false, 30}, false) == 20);
+  CHECK(R::width_of(wsdr::RxSettings{5090e6, 2, true, false, 30}, false) == 40);
+  CHECK(R::width_of(wsdr::RxSettings{6155e6, 2, true, false, 30}, false) == 40);
+  CHECK(R::width_of(wsdr::RxSettings{6165e6, 2, true, false, 30}, false) == 20);
+  CHECK(R::width_of(wsdr::RxSettings{2484e6, 2, true, false, 30}, false) == 40);
+  CHECK(R::width_of(wsdr::RxSettings{5190e6, 3, true, false, 30}, false) == 20);
 }
 
 static void test_spectrum_tone(bool cu) {
