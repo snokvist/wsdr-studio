@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 
@@ -66,6 +67,19 @@ int paths_from(const json &c) {
   throw CmdError("bad_request", "paths must be \"a\", \"b\" or \"ab\"");
 }
 const char *paths_name(int p) { return p == 2 ? "b" : p == 3 ? "ab" : "a"; }
+// The frequency must lie in the band the radio captures around the centre it tunes for it. Outside,
+// e.g. 5.0 GHz (the radio sits at 5080 MHz) or 5182 MHz at 2.5 MS/s, the view would show another
+// frequency under this one's name. hw: the radio's settings as the Receiver takes them (normalized():
+// a rate the link does not carry is clamped first). Empty: in reach.
+std::string reach_error(const wsdr::RxSettings &hw, bool cu) {
+  using R = wsdr::Receiver;
+  if (R::in_reach(hw, cu))
+    return {};
+  char m[160];
+  std::snprintf(m, sizeof m, "%.3f MHz is out of reach at this span: the radio would centre at %.0f MHz and capture "
+                "+-%.2f MHz", hw.freq / 1e6, R::centre_for(hw, cu) / 1e6, R::rate_of(hw.rate_sel) / 2e6);
+  return m;
+}
 } // namespace
 
 Engine::Engine(Callbacks cb, std::string record_dir, int slot, std::shared_ptr<Claims> claims)
@@ -214,14 +228,19 @@ json Engine::run(const json &c) {
       throw CmdError("closed", "no adapter open");
     std::optional<bool> offset;
     const wsdr::RxSettings s = parse_set(c, offset);
+    const bool was_offset = offset ? _offset_tuning.exchange(*offset) : _offset_tuning.load();
+    const wsdr::RxSettings hw = hw_for(s);
+    if (const std::string e = reach_error(r->normalized(hw), r->caps().cu); !e.empty()) {
+      _offset_tuning = was_offset; // (a refused set changes nothing)
+      throw CmdError("bad_request", e);
+    }
+    const bool caps_changed = was_offset != _offset_tuning.load();
     // a new tuning (not a gain change) ends a sweep: the view goes where it was told
     if (r->sweeping() && (c.contains("freq") || c.contains("rate_sel") || c.contains("wide") ||
                           c.contains("allow_gapped") || offset)) {
       r->sweep({}, 0);
       _cb.event({{"type", "sweep"}, {"active", false}});
     }
-    const bool caps_changed = offset && _offset_tuning.exchange(*offset) != *offset;
-    const wsdr::RxSettings hw = hw_for(s);
     r->set(hw);
     set_view(s, r->settings());
     _cb.event(settings());
@@ -260,9 +279,11 @@ json Engine::run(const json &c) {
     json sc = c;
     std::optional<bool> offset;
     wsdr::RxSettings s;
-    for (const double f : centres) { // (each passes set's checks: range, 5 GHz-only adapters)
+    for (const double f : centres) { // (each passes set's checks: range, 5 GHz-only adapters, reach)
       sc["freq"] = f;
       s = parse_set(sc, offset);
+      if (const std::string e = reach_error(r->normalized(s), r->caps().cu); !e.empty())
+        throw CmdError("bad_request", e);
     }
     s.freq = centres[0];
     // the sweep tunes the radio itself: no offset tuning (offset_tuning:false in the command turns it off)
@@ -571,6 +592,11 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
     fail(open_kind(e.kind), e.what());
   } catch (const std::exception &e) {
     fail("bringup", std::string("bring-up failed: ") + e.what());
+  }
+  // (only now: the rate the link carries, and so the span, is known once the adapter is up)
+  if (const std::string e = reach_error(r->settings(), r->caps().cu); !e.empty()) {
+    r->close();
+    fail("bad_request", e);
   }
   {
     std::lock_guard<std::mutex> l(_dm);
