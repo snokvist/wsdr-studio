@@ -531,8 +531,9 @@ export function Station(p: {
   const marker = open || hadPicture ? cur.freq : null;
   const markerLabel = open ? 'requested' : 'next Start';
   const chipNotch = jaguar3(chip); // 8822C and 8822E notch their centre in the gapped wide spans
-  // the 8822B dips at its centre at 40 MHz on 2.4 GHz (measured: ~8-10 dB over +-1 MHz)
-  const notchWide = open && (caps.chip ?? '').includes('8822B') && hwFs >= 40e6 && tuned > 0 && tuned < 3.7e9;
+  // the 8822B dips at its centre on 2.4 GHz at 10 MS/s and up (measured, ~1 MHz wide: -20 dB at 20 MS/s
+  // 20 MHz width, -7 at 20 MS/s 40 MHz width, -17 at 40 MS/s, -8 at 10 MS/s; 5 MS/s barely; wifi-sdr FINDINGS)
+  const notchWide = open && (caps.chip ?? '').includes('8822B') && hwFs >= 10e6 && tuned > 0 && tuned < 3.7e9;
   useEffect(
     () =>
       display.current?.setOpts({
