@@ -492,11 +492,13 @@ export function Station(p: {
 
   const fsNow = 80e6 / (1 << cur.rate_sel);
   const chan = channelAt(cur.freq, 20); // by centre frequency only (the span does not pick a channel)
-  const rates: Rate[] = caps.rates ?? ratesFor(sel, prefs.offsetTuning);
+  const rates: Rate[] = caps.rates ?? ratesFor(sel, prefs.offsetTuning && cur.freq > 3.7e9); // offset tuning: 5 GHz only
   const usb3 = caps.superspeed ?? (sel?.speed_mbps ?? 0) >= 5000; // a gapped bank ships ~7x faster
   const contMax = Math.max(0, ...rates.filter((r) => !r.gapped).map((r) => r.fs)); // widest continuous span
   // the selected span (follows a change at once; the badge shows the run's measured share)
-  const gapped = rates.find((r) => r.rate_sel === cur.rate_sel)?.gapped ?? false;
+  const span = rates.find((r) => r.rate_sel === cur.rate_sel);
+  const gapped = span?.gapped ?? false;
+  const offsetActive = !!span?.hw_fs && span.hw_fs > span.fs; // this span is cut from a wider, offset capture
   const run = status?.rx;
   const hwFs = run?.hw_fs ?? run?.fs ?? 0;
   const gappedPct = run?.gapped && msps > 0 && hwFs ? Math.round(((msps * 1e6) / hwFs) * 100) : null;
@@ -903,7 +905,7 @@ export function Station(p: {
           {jaguar3(chip) &&
             toggle(
               'Avoid the chip’s centre notch',
-              prefs.offsetTuning ? 'tunes beside the channel' : 'shows what the chip sees',
+              !prefs.offsetTuning ? 'shows what the chip sees' : offsetActive ? 'tunes beside the channel' : 'for 10/20 MHz on 5 GHz only',
               prefs.offsetTuning,
               (v) => updatePrefs({ offsetTuning: v }),
               "Off: the view is what the adapter's own receiver sees, its centre notch included. On: the 10 and 20 MHz views are cut from a 40 MHz capture tuned beside the channel, so the notch stays out of view (less of the time is sampled).",
