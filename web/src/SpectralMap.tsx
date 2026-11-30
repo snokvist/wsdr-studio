@@ -330,7 +330,7 @@ export function SpectralMap(p: {
     const g = RANGES[p.range].groups.find((q) => f >= centre(q.chans[0]) - q.half && f <= centre(q.chans[q.chans.length - 1]) + q.half);
     if (!g) return null;
     const ch = g.chans.reduce((a, b) => (Math.abs(centre(b) - f) < Math.abs(centre(a) - f) ? b : a));
-    const k = Math.floor((f - pl.lo) / 1e6), s = st.current;
+    const k = Math.floor((f - pl.lo) / 1e6), fk = pl.lo + k * 1e6, s = st.current; // the MHz this cell holds: fk..fk+1
     const d = window.devicePixelRatio || 1, rh = Math.max(2, Math.round(ROW_H * d));
     const db = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v.toFixed(0)} dBFS` : 'not heard');
     let what: string;
@@ -343,7 +343,9 @@ export function SpectralMap(p: {
       for (const arr of [s.partial, ...s.sweeps.map((x) => x.data)]) if (arr && !(peak >= arr[k])) peak = arr[k];
       what = `newest ${db(s.latest?.[k])} · peak ${db(peak)}`;
     }
-    return { ch, text: `ch ${ch} · ${mhz(f, 0)} MHz${what ? ` · ${what}` : ''} · click: open this channel` };
+    // n x 40 MHz in this MHz: the adapter's own spur, as the views mark it (gone only where a step is centred on it)
+    const n40 = Math.ceil(fk / 40e6), spur = n40 * 40e6 < fk + 1e6 ? ` · likely adapter spur (${n40} × 40 MHz)` : '';
+    return { ch, text: `ch ${ch} · ${mhz(fk, 0)} MHz${what ? ` · ${what}` : ''}${spur} · click: open this channel` };
   };
   const onMove = (e: MouseEvent<HTMLCanvasElement>, heat: boolean) => {
     const a = at(e, heat);
