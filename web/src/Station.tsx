@@ -239,13 +239,19 @@ export function Station(p: {
     // Auto refit: after Start; after an rx change once 25 rows of the NEW run arrived (rows of the old
     // run may still be in flight); after a display change (FFT) once 25 more rows arrived.
     // autoAt = the row count to refit at (-1: nothing pending); autoRun = the run count to wait for.
+    // A change the radio applies while it streams (a gain on the 8812BU, a frequency inside the same
+    // 5 MHz step) brings no new run: autoLive = the row count by which a new run would have started
+    // (rows pause while a run restarts, so those rows are the old run's); none by then: refit as after
+    // a display change.
     let autoAt = autoOn.current ? 25 : -1;
     let autoRun = -1;
+    let autoLive = -1;
     const autoAgain = (rx: boolean) => {
       if (!autoOn.current) return;
       if (rx) {
         autoRun = d.runCount() + 1;
         autoAt = -1; // rows still counting toward an earlier trigger may be of the old run
+        autoLive = d.rowsSeen() + 12;
       } else {
         d.resetPeaks();
         autoAt = d.rowsSeen() + 25;
@@ -285,6 +291,13 @@ export function Station(p: {
       row: (r) => {
         d.push(r);
         if (r.seq % 5 === 0) link.survey(r);
+        if (autoLive >= 0 && d.rowsSeen() >= autoLive) {
+          autoLive = -1;
+          if (autoRun >= 0 && d.runCount() < autoRun) {
+            autoRun = -1;
+            autoAgain(false); // (clears the peak hold, which a new run would have)
+          }
+        }
         const runDone = autoRun >= 0 && d.runCount() >= autoRun && d.runRows() >= 25;
         const rowsDone = autoAt >= 0 && d.rowsSeen() >= autoAt;
         if (runDone || rowsDone) {
@@ -331,7 +344,7 @@ export function Station(p: {
               setSaved(null); // also when another window or script pressed Start
               d.newStream();
               autoAt = autoOn.current ? 25 : -1;
-              autoRun = -1;
+              autoRun = autoLive = -1;
             } else if (!e.open && wasOpen) {
               setHadPicture(d.hasPicture());
               d.freeze();
@@ -732,8 +745,10 @@ export function Station(p: {
       if (freqText.trim()) addBanner('Frequency must be between 2300 and 6200 MHz'); // (a slip: not a lasting error)
       return;
     }
-    const t = snap(f); // the radio tunes in 5 MHz steps
-    if (t !== f) addBanner(`Tuned to ${mhz(t, 3)} MHz (the radio tunes in 5 MHz steps)`);
+    const t = snap(f); // the radio tunes in 5 MHz steps, within its bands
+    if (Math.abs(t - f) > 3e6)
+      addBanner(`${mhz(f, 3)} MHz is outside what the radio tunes; tuned to ${mhz(t, 3)} MHz (2.4 GHz: 2412-2484, 5 GHz: 5080-6165 MHz)`);
+    else if (t !== f) addBanner(`Tuned to ${mhz(t, 3)} MHz (the radio tunes in 5 MHz steps)`);
     setFreqText(mhz(t, 3));
     if (t === lastSentFreq.current || Math.abs(t - cur.freq) < 1) return; // Enter then blur: send once
     lastSentFreq.current = t;
@@ -968,7 +983,9 @@ export function Station(p: {
               commitFreq();
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') commitFreq();
+              // Enter applies (the blur commits) and gives the keys back to the view: the next ] or
+              // arrow is a shortcut again, not text in the field
+              if (e.key === 'Enter') freqInput.current?.blur();
               else if (e.key === 'Escape') {
                 setFreqText(mhz(cur.freq, 3)); // as it was; the blur then changes nothing
                 freqInput.current?.blur();

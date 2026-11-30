@@ -448,6 +448,18 @@ export default function App() {
     }
   };
   const mapToggle = () => (mapRun ? mapStop() : mapDev?.can_open && mapStart());
+  // How the focused control got the focus: by the mouse (or touch), or by the keyboard (Tab).
+  const focusByPointer = useRef(false);
+  useEffect(() => {
+    const down = () => (focusByPointer.current = true);
+    const tab = (e: KeyboardEvent) => e.key === 'Tab' && (focusByPointer.current = false);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('keydown', tab, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('keydown', tab, true);
+    };
+  }, []);
   // keyboard shortcuts (see KEYS)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -455,7 +467,13 @@ export default function App() {
       const t = e.target as HTMLElement;
       const h = handles.current[sel];
       const k = e.key;
-      const typing = !!t.closest('input, select, textarea, [contenteditable="true"]');
+      // A text field always keeps its keys. A slider, toggle, list or button keeps them only when the
+      // keyboard went there (Tab); one the mouse just used keeps the focus but not the keys, or the
+      // shortcuts would stop working after a click (Space flipped the AGC toggle instead of Stop).
+      const field = t.closest<HTMLElement>('input, select, textarea, [contenteditable="true"]');
+      const text = !!field && (field.tagName === 'TEXTAREA' || field.isContentEditable ||
+        (field.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes((field as HTMLInputElement).type)));
+      const typing = text || (!!field && !focusByPointer.current);
       // held keys repeat only tuning and span steps (not Start/Stop, Record, the toggles)
       if (e.repeat && !['ArrowLeft', 'ArrowRight', '[', ']'].includes(k)) return;
       if (confirm && k === 'Escape') return setConfirm(null);
@@ -475,7 +493,7 @@ export default function App() {
         return;
       }
       if (typing) return; // typing there
-      const onButton = !!t.closest('button');
+      const onButton = !!t.closest('button') && !focusByPointer.current;
       if (inMap) {
         // the sweep tunes: Space starts or stops it
         if (k === ' ' && !onButton) mapToggle();

@@ -240,7 +240,14 @@ export function SpectralMap(p: {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillStyle = '#7d8896';
-    for (const g of groups) for (const ch of g.chans.filter((_, i) => i % 2 === 0)) c.fillText(mhz(centre(ch), 0), L + pos(range, centre(ch)) * w, ph + (AXIS_H * d) / 2);
+    let right = -Infinity; // (where two groups meet, labels would touch: the second is left out)
+    for (const g of groups)
+      for (const ch of g.chans.filter((_, i) => i % 2 === 0)) {
+        const t = mhz(centre(ch), 0), x = L + pos(range, centre(ch)) * w, half = c.measureText(t).width / 2;
+        if (x - half < right + 8 * d) continue;
+        c.fillText(t, x, ph + (AXIS_H * d) / 2);
+        right = x + half;
+      }
     // where the sweep is
     if (s.step >= 0 && s.step < pl.centres.length) {
       const x = L + pos(range, pl.centres[s.step]) * w;
