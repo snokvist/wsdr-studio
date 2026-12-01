@@ -23,6 +23,8 @@ const GAP = 0xff221a14;       // between channel groups: nothing allowed there
 type Sweep = { data: Float32Array; t: number }; // dBFS per MHz (NaN: not heard), when it ended
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fresh = (n: number) => new Float32Array(n).fill(NaN);
+// a share of the time as a percentage; under 1 % with one decimal, so a slow sweep does not read "0 %"
+const pct = (x: number) => (x * 100 >= 0.95 ? `${Math.round(x * 100)} %` : `${(x * 100).toFixed(1)} %`);
 
 export function SpectralMap(p: {
   hub: Hub; slot: number; range: Range; dev: Device | undefined; open: boolean; opening: boolean; running: boolean;
@@ -374,8 +376,7 @@ export function SpectralMap(p: {
         {plan && (
           <span className="amber" title="A sweep visits one step at a time: what happens on a channel while the sweep is elsewhere is not seen. A map cell holds the peak (or mean) of that listen.">
             each channel heard {dwellS}
-            {duty < 1 ? ` (~${Math.round(duty * 100)} % sampled)` : ''} of every {sweepS.toFixed(1)} s (
-            {Math.round(((duty * p.dwell) / 1000 / Math.max(0.1, sweepS)) * 100)} %)
+            {duty < 1 ? ` (~${Math.round(duty * 100)} % sampled)` : ''} of every {sweepS.toFixed(1)} s ({pct((duty * p.dwell) / 1000 / Math.max(0.1, sweepS))})
             <span className="long">: bursts between visits are missed</span>
           </span>
         )}
