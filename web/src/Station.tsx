@@ -95,9 +95,13 @@ export function Station(p: {
   const [selKey, setSelKey] = useState<string | null>(null);
   const [caps, setCaps] = useState<Caps>({ open: false });
   const [rx, setRx] = useState<RxSettings | null>(null); // live settings (adapter open)
-  // the last tuning (remembered across launches) is the first draft
+  // the last tuning (remembered across launches) is the first draft. 20 dB: an access point in the
+  // same room (ch 36, 5 MHz span) clipped the 8812CU at 30 dB (0.07-0.09 % of samples on the rails;
+  // 0.002-0.003 % at 20, none at 15) and compressed the 8812BU's bursts (burst over quiet floor 39.6 dB,
+  // 43.5-43.8 at 20-25); at 20 neither loses on that ratio, at 15 and below the floor stops following
+  // the gain and it falls.
   const [draft, setDraft] = useState<RxSettings>(() => ({
-    freq: 5180e6, rate_sel: 4, agc: false, gain_db: 30, ...(slot ? loadPrefs().tuningB : loadPrefs().tuning), wide: true,
+    freq: 5180e6, rate_sel: 4, agc: false, gain_db: 20, ...(slot ? loadPrefs().tuningB : loadPrefs().tuning), wide: true,
   }));
   const [dsp, setDsp] = useState<DspSettings>({ fft: 8192, rows_per_s: 25, paths: 'a', dc_remove: true });
   const [status, setStatus] = useState<Status | null>(null);

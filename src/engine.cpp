@@ -570,7 +570,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
                           "(USB 2 port or cable?). Replug it in a USB 3 port to try again."}});
     }
   }
-  s.gain_db = c.contains("gain_db") ? num(c, "gain_db", 0, 100) : 30.0;
+  s.gain_db = c.contains("gain_db") ? num(c, "gain_db", 0, 100) : 20.0; // the web UI's first gain (Station.tsx)
   s.agc = c.contains("agc") ? flag(c, "agc") : false;
   s.wide = c.contains("wide") ? flag(c, "wide") : true;
   // gapped spans only when asked for (the user picked one); the command line opens without them
