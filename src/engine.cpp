@@ -234,7 +234,15 @@ json Engine::run(const json &c) {
       _offset_tuning = was_offset; // (a refused set changes nothing)
       throw CmdError("bad_request", e);
     }
-    const bool caps_changed = was_offset != _offset_tuning.load();
+    // the spans' captured rates (hw_fs) follow the offset switch, and the band it applies in
+    double was_freq;
+    {
+      std::lock_guard<std::mutex> l(_sm);
+      was_freq = _view.freq;
+    }
+    const bool cu = r->caps().cu;
+    const bool caps_changed = was_offset != _offset_tuning.load() ||
+                              offset_at(s, was_freq, cu, _offset_tuning) != offset_at(s, s.freq, cu, _offset_tuning);
     // a new tuning (not a gain change) ends a sweep: the view goes where it was told
     if (r->sweeping() && (c.contains("freq") || c.contains("rate_sel") || c.contains("wide") ||
                           c.contains("allow_gapped") || offset)) {
@@ -294,7 +302,14 @@ json Engine::run(const json &c) {
       if (hw.freq != s.freq || hw.rate_sel != s.rate_sel)
         throw CmdError("bad_request", "a sweep does not combine with offset tuning (send offset_tuning:false, or use rate_sel 1)");
     }
-    const bool caps_changed = offset && _offset_tuning.exchange(false);
+    double was_freq;
+    {
+      std::lock_guard<std::mutex> l(_sm);
+      was_freq = _view.freq;
+    }
+    const bool cu = r->caps().cu;
+    const bool band_moved = offset_at(s, was_freq, cu, _offset_tuning) != offset_at(s, s.freq, cu, _offset_tuning);
+    const bool caps_changed = (offset && _offset_tuning.exchange(false)) || band_moved;
     r->set(s);
     set_view(s, r->settings());
     r->sweep(centres, dwell_ms / 1e3, gap_ms / 1e3);
@@ -701,7 +716,18 @@ wsdr::RxSettings Engine::hw_for(const wsdr::RxSettings &v) const {
     std::lock_guard<std::mutex> l(_sm);
     cu = _cu;
   }
-  if (!cu || !_offset_tuning || !v.allow_gapped || (v.rate_sel != 2 && v.rate_sel != 3))
+  return offset_hw(v, cu, _offset_tuning);
+}
+
+bool Engine::offset_at(wsdr::RxSettings v, double f, bool cu, bool offset_tuning) {
+  v.freq = f;
+  v.rate_sel = 2;
+  v.allow_gapped = true;
+  return offset_hw(v, cu, offset_tuning).rate_sel != 2;
+}
+
+wsdr::RxSettings Engine::offset_hw(const wsdr::RxSettings &v, bool cu, bool offset_tuning) {
+  if (!cu || !offset_tuning || !v.allow_gapped || (v.rate_sel != 2 && v.rate_sel != 3))
     return v;
   if (std::abs(v.freq - std::round(v.freq / 5e6) * 5e6) > 1)
     return v; // off the 5 MHz grid (the UI never sends that): no offset, the notch stays in view
@@ -768,10 +794,15 @@ json Engine::caps() const {
   json j = {{"type", "caps"}, {"open", open}};
   if (open) {
     json rates = json::array();
-    for (int r = 5; r >= std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel); r--)
-      // hw_fs: what the radio captures (10/20 MHz gapped views are cut from an offset-tuned 40 MHz capture)
+    for (int r = 5; r >= std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel); r--) {
+      // hw_fs: what the radio captures at the view's frequency (offset tuning cuts 10/20 MHz gapped
+      // views from a 40 MHz capture, on 5 GHz only)
+      wsdr::RxSettings v = _view;
+      v.rate_sel = r;
+      v.allow_gapped = true;
       rates.push_back({{"rate_sel", r}, {"fs", wsdr::Receiver::rate_of(r)}, {"gapped", r < _caps.min_rate_sel},
-                       {"hw_fs", _caps.cu && _offset_tuning && (r == 2 || r == 3) ? 40e6 : wsdr::Receiver::rate_of(r)}});
+                       {"hw_fs", wsdr::Receiver::rate_of(offset_hw(v, _caps.cu, _offset_tuning).rate_sel)}});
+    }
     j["adapter"] = _adapter;
     j["pid"] = _caps.pid;
     j["bus"] = _open_bus;

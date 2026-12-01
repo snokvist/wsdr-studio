@@ -958,8 +958,9 @@ export class Display {
         // the rows' own span (the radio's centre), else what the view asked for
         const rg = lr ? Display.range(lr) : { lo: v.lo, hi: v.hi };
         // 8822C: its RX DC rejection leaves a notch at the hardware centre (in the raw samples; ~-6 dB
-        // at +-1.5 % of fs); gapped runs only (offset-tuned views keep it out of view). 8822B: 40 MHz on
-        // 2.4 GHz. Shade it so it is not read as a missing signal.
+        // at +-1.5 % of fs); gapped runs only (offset-tuned views keep it out of view). 8822B: on 2.4 GHz,
+        // ~1 MHz wide, at 10 MS/s and up, either width (wifi-sdr FINDINGS: -20 dB at 20 MHz width, -7 at 40
+        // with 20 MS/s). Shade it so it is not read as a missing signal.
         const mid0 = (rg.lo + rg.hi) / 2;
         if (((v.src.chipNotch && lr?.gapped && !lr.offset) || (v.src.notchWide && lr)) && Display.onAxis(ax, mid0)) {
           const hw = v.src.notchWide ? 1e6 : (rg.hi - rg.lo) * 0.015;
@@ -970,7 +971,7 @@ export class Display {
             c.font = `${10 * d}px system-ui, sans-serif`;
             c.textAlign = 'center';
             c.textBaseline = 'top';
-            const label = v.src.notchWide ? 'centre dip (8812BU, 40 MHz on 2.4 GHz)' : 'chip notch: what the adapter itself sees';
+            const label = v.src.notchWide ? 'centre dip (8812BU on 2.4 GHz)' : 'chip notch: what the adapter itself sees';
             const lw = c.measureText(label).width;
             const ly = T + (st ? 40 : 22) * d; // stitched: under the seam label, which sits where the notch may
             c.fillStyle = 'rgba(11,14,19,0.85)';
@@ -989,6 +990,8 @@ export class Display {
           c.textAlign = 'center';
           c.textBaseline = 'bottom';
           c.setLineDash([2 * d, 3 * d]);
+          const sw = c.measureText('spur').width;
+          const mk = v.src.marker; // the requested-frequency label sits there too
           for (let n = Math.ceil(rg.lo / 40e6); n * 40e6 < rg.hi; n++) {
             const hz = n * 40e6;
             if (Math.abs(hz - mid0) < 1e6 || !Display.onAxis(ax, hz)) continue;
@@ -997,7 +1000,9 @@ export class Display {
             c.moveTo(x, ph - 16 * d);
             c.lineTo(x, ph);
             c.stroke();
-            c.fillText('spur', x, ph - 17 * d);
+            // the label inside the plot (an edge line would put it over the dB ticks), not over the marker's
+            if (mk !== null && Display.onAxis(ax, mk) && Math.abs(mk - mid0) > (rg.hi - rg.lo) / 200 && Math.abs(xOf(mk) - x) < 60 * d) continue; // (drawn only off the centre)
+            c.fillText('spur', Math.min(W - sw / 2 - 2 * d, Math.max(L + sw / 2 + 2 * d, x)), ph - 17 * d);
           }
           c.setLineDash([]);
           c.textBaseline = 'middle';
@@ -1185,15 +1190,19 @@ export class Display {
               ? `${this.opts.stitch ? `${SLOT[r.slot]} · ` : ''}${(f / 1e6).toFixed(3)} MHz · ${beforeStop ? 'before Stop' : `${(wy / this.rowsPerS).toFixed(1)} s ago`}${wifi ? ` · ${wifi}` : ''}${spur}`
               : `${this.opts.stitch ? `${SLOT[r.slot]} · ` : ''}${(f / 1e6).toFixed(3)} MHz · avg ${sm.toFixed(1)} · peak ${pk.toFixed(1)} dBFS${spur}`;
           c.font = `${12 * d}px system-ui, sans-serif`;
-          const tw = c.measureText(txt).width + 12 * d;
-          const tx = Math.min(W - tw, x + 8 * d);
+          // wider than the plot (a Wi-Fi line): cut at the end, never at the start (the frequency)
+          let shown = txt;
+          while (shown.length > 8 && c.measureText(shown === txt ? shown : `${shown.trimEnd()}…`).width + 12 * d > W - L) shown = shown.slice(0, -2);
+          if (shown !== txt) shown = `${shown.trimEnd()}…`;
+          const tw = c.measureText(shown).width + 12 * d;
+          const tx = Math.max(L, Math.min(W - tw, x + 8 * d));
           // over the waterfall: just above the frequency axis (nearest the pointer); else below any overlay
           const ty = this.hoverWfY >= 0 ? ph - 44 * d : T + (this.opts.overlay ? 72 : 30) * d; // clear of the marker label
           c.fillStyle = 'rgba(20,26,34,0.92)';
           c.fillRect(tx, ty, tw, 20 * d);
           c.fillStyle = '#e0e6ee';
           c.textAlign = 'left';
-          c.fillText(txt, tx + 6 * d, ty + 10 * d);
+          c.fillText(shown, tx + 6 * d, ty + 10 * d);
         }
       }
     }

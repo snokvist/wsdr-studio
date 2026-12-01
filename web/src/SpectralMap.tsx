@@ -23,6 +23,8 @@ const GAP = 0xff221a14;       // between channel groups: nothing allowed there
 type Sweep = { data: Float32Array; t: number }; // dBFS per MHz (NaN: not heard), when it ended
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fresh = (n: number) => new Float32Array(n).fill(NaN);
+// a share of the time as a percentage; under 1 % with one decimal, so a slow sweep does not read "0 %"
+const pct = (x: number) => (x * 100 >= 0.95 ? `${Math.round(x * 100)} %` : `${(x * 100).toFixed(1)} %`);
 
 export function SpectralMap(p: {
   hub: Hub; slot: number; range: Range; dev: Device | undefined; open: boolean; opening: boolean; running: boolean;
@@ -240,7 +242,14 @@ export function SpectralMap(p: {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillStyle = '#7d8896';
-    for (const g of groups) for (const ch of g.chans.filter((_, i) => i % 2 === 0)) c.fillText(mhz(centre(ch), 0), L + pos(range, centre(ch)) * w, ph + (AXIS_H * d) / 2);
+    let right = -Infinity; // (where two groups meet, labels would touch: the second is left out)
+    for (const g of groups)
+      for (const ch of g.chans.filter((_, i) => i % 2 === 0)) {
+        const t = mhz(centre(ch), 0), x = L + pos(range, centre(ch)) * w, half = c.measureText(t).width / 2;
+        if (x - half < right + 8 * d) continue;
+        c.fillText(t, x, ph + (AXIS_H * d) / 2);
+        right = x + half;
+      }
     // where the sweep is
     if (s.step >= 0 && s.step < pl.centres.length) {
       const x = L + pos(range, pl.centres[s.step]) * w;
@@ -323,7 +332,7 @@ export function SpectralMap(p: {
     const g = RANGES[p.range].groups.find((q) => f >= centre(q.chans[0]) - q.half && f <= centre(q.chans[q.chans.length - 1]) + q.half);
     if (!g) return null;
     const ch = g.chans.reduce((a, b) => (Math.abs(centre(b) - f) < Math.abs(centre(a) - f) ? b : a));
-    const k = Math.floor((f - pl.lo) / 1e6), s = st.current;
+    const k = Math.floor((f - pl.lo) / 1e6), fk = pl.lo + k * 1e6, s = st.current; // the MHz this cell holds: fk..fk+1
     const d = window.devicePixelRatio || 1, rh = Math.max(2, Math.round(ROW_H * d));
     const db = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v.toFixed(0)} dBFS` : 'not heard');
     let what: string;
@@ -336,7 +345,9 @@ export function SpectralMap(p: {
       for (const arr of [s.partial, ...s.sweeps.map((x) => x.data)]) if (arr && !(peak >= arr[k])) peak = arr[k];
       what = `newest ${db(s.latest?.[k])} · peak ${db(peak)}`;
     }
-    return { ch, text: `ch ${ch} · ${mhz(f, 0)} MHz${what ? ` · ${what}` : ''} · click: open this channel` };
+    // n x 40 MHz in this MHz: the adapter's own spur, as the views mark it (gone only where a step is centred on it)
+    const n40 = Math.ceil(fk / 40e6), spur = n40 * 40e6 < fk + 1e6 ? ` · likely adapter spur (${n40} × 40 MHz)` : '';
+    return { ch, text: `ch ${ch} · ${mhz(fk, 0)} MHz${what ? ` · ${what}` : ''}${spur} · click: open this channel` };
   };
   const onMove = (e: MouseEvent<HTMLCanvasElement>, heat: boolean) => {
     const a = at(e, heat);
@@ -365,8 +376,7 @@ export function SpectralMap(p: {
         {plan && (
           <span className="amber" title="A sweep visits one step at a time: what happens on a channel while the sweep is elsewhere is not seen. A map cell holds the peak (or mean) of that listen.">
             each channel heard {dwellS}
-            {duty < 1 ? ` (~${Math.round(duty * 100)} % sampled)` : ''} of every {sweepS.toFixed(1)} s (
-            {Math.round(((duty * p.dwell) / 1000 / Math.max(0.1, sweepS)) * 100)} %)
+            {duty < 1 ? ` (~${Math.round(duty * 100)} % sampled)` : ''} of every {sweepS.toFixed(1)} s ({pct((duty * p.dwell) / 1000 / Math.max(0.1, sweepS))})
             <span className="long">: bursts between visits are missed</span>
           </span>
         )}
