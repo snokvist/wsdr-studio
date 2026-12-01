@@ -235,19 +235,14 @@ json Engine::run(const json &c) {
       throw CmdError("bad_request", e);
     }
     // the spans' captured rates (hw_fs) follow the offset switch, and the band it applies in
-    const auto offsets = [&](double f) {
-      wsdr::RxSettings v = s;
-      v.freq = f;
-      v.rate_sel = 2;
-      v.allow_gapped = true;
-      return offset_hw(v, r->caps().cu, _offset_tuning).rate_sel != 2;
-    };
     double was_freq;
     {
       std::lock_guard<std::mutex> l(_sm);
       was_freq = _view.freq;
     }
-    const bool caps_changed = was_offset != _offset_tuning.load() || offsets(was_freq) != offsets(s.freq);
+    const bool cu = r->caps().cu;
+    const bool caps_changed = was_offset != _offset_tuning.load() ||
+                              offset_at(s, was_freq, cu, _offset_tuning) != offset_at(s, s.freq, cu, _offset_tuning);
     // a new tuning (not a gain change) ends a sweep: the view goes where it was told
     if (r->sweeping() && (c.contains("freq") || c.contains("rate_sel") || c.contains("wide") ||
                           c.contains("allow_gapped") || offset)) {
@@ -307,7 +302,14 @@ json Engine::run(const json &c) {
       if (hw.freq != s.freq || hw.rate_sel != s.rate_sel)
         throw CmdError("bad_request", "a sweep does not combine with offset tuning (send offset_tuning:false, or use rate_sel 1)");
     }
-    const bool caps_changed = offset && _offset_tuning.exchange(false);
+    double was_freq;
+    {
+      std::lock_guard<std::mutex> l(_sm);
+      was_freq = _view.freq;
+    }
+    const bool cu = r->caps().cu;
+    const bool band_moved = offset_at(s, was_freq, cu, _offset_tuning) != offset_at(s, s.freq, cu, _offset_tuning);
+    const bool caps_changed = (offset && _offset_tuning.exchange(false)) || band_moved;
     r->set(s);
     set_view(s, r->settings());
     r->sweep(centres, dwell_ms / 1e3, gap_ms / 1e3);
@@ -715,6 +717,13 @@ wsdr::RxSettings Engine::hw_for(const wsdr::RxSettings &v) const {
     cu = _cu;
   }
   return offset_hw(v, cu, _offset_tuning);
+}
+
+bool Engine::offset_at(wsdr::RxSettings v, double f, bool cu, bool offset_tuning) {
+  v.freq = f;
+  v.rate_sel = 2;
+  v.allow_gapped = true;
+  return offset_hw(v, cu, offset_tuning).rate_sel != 2;
 }
 
 wsdr::RxSettings Engine::offset_hw(const wsdr::RxSettings &v, bool cu, bool offset_tuning) {

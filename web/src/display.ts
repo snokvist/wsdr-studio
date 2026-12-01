@@ -1001,7 +1001,7 @@ export class Display {
             c.lineTo(x, ph);
             c.stroke();
             // the label inside the plot (an edge line would put it over the dB ticks), not over the marker's
-            if (mk !== null && Display.onAxis(ax, mk) && Math.abs(xOf(mk) - x) < 60 * d) continue;
+            if (mk !== null && Display.onAxis(ax, mk) && Math.abs(mk - mid0) > (rg.hi - rg.lo) / 200 && Math.abs(xOf(mk) - x) < 60 * d) continue; // (drawn only off the centre)
             c.fillText('spur', Math.min(W - sw / 2 - 2 * d, Math.max(L + sw / 2 + 2 * d, x)), ph - 17 * d);
           }
           c.setLineDash([]);
@@ -1192,7 +1192,7 @@ export class Display {
           c.font = `${12 * d}px system-ui, sans-serif`;
           // wider than the plot (a Wi-Fi line): cut at the end, never at the start (the frequency)
           let shown = txt;
-          while (shown.length > 8 && c.measureText(shown).width + 12 * d > W - L) shown = shown.slice(0, -2);
+          while (shown.length > 8 && c.measureText(shown === txt ? shown : `${shown.trimEnd()}…`).width + 12 * d > W - L) shown = shown.slice(0, -2);
           if (shown !== txt) shown = `${shown.trimEnd()}…`;
           const tw = c.measureText(shown).width + 12 * d;
           const tx = Math.max(L, Math.min(W - tw, x + 8 * d));

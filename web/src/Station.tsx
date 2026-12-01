@@ -748,7 +748,9 @@ export function Station(p: {
       return;
     }
     const t = snap(f); // the radio tunes in 5 MHz steps, within its bands
-    if (Math.abs(t - f) > 3e6)
+    if (f > 2472e6 + 3e6 && f < 2484e6 - 3e6)
+      addBanner(`The radio tunes 2.4 GHz up to 2472 MHz, then 2484 MHz (channel 14); tuned to ${mhz(t, 3)} MHz`);
+    else if (Math.abs(t - f) > 3e6)
       addBanner(`${mhz(f, 3)} MHz is outside what the radio tunes; tuned to ${mhz(t, 3)} MHz (2.4 GHz: 2412-2484, 5 GHz: 5080-6165 MHz)`);
     else if (t !== f) addBanner(`Tuned to ${mhz(t, 3)} MHz (the radio tunes in 5 MHz steps)`);
     setFreqText(mhz(t, 3));
@@ -908,7 +910,7 @@ export function Station(p: {
               !prefs.offsetTuning ? 'shows what the chip sees' : offsetActive ? 'tunes beside the channel' : 'for 10/20 MHz on 5 GHz only',
               prefs.offsetTuning,
               (v) => updatePrefs({ offsetTuning: v }),
-              "Off: the view is what the adapter's own receiver sees, its centre notch included. On: the 10 and 20 MHz views are cut from a 40 MHz capture tuned beside the channel, so the notch stays out of view (less of the time is sampled).",
+              "Off: the view is what the adapter's own receiver sees, its centre notch included. On (5 GHz only): the 10 and 20 MHz views are cut from a 40 MHz capture tuned beside the channel, so the notch stays out of view (less of the time is sampled).",
             )}
         </section>
       )}

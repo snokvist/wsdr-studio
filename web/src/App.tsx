@@ -448,15 +448,24 @@ export default function App() {
     }
   };
   const mapToggle = () => (mapRun ? mapStop() : mapDev?.can_open && mapStart());
-  // How the focused control got the focus: by the mouse (or touch), or by the keyboard (Tab).
+  // How the focused control got the focus: by the mouse (or touch) on that control, or by the keyboard
+  // (Tab) or the code (a dialog's autoFocus, the drawer's first control), which count as the keyboard:
+  // a mouse click on "Single" opens a dialog whose focused Cancel must still take Space and Enter.
   const focusByPointer = useRef(false);
   useEffect(() => {
-    const down = () => (focusByPointer.current = true);
+    let downAt: Node | null = null;
+    const down = (e: PointerEvent) => {
+      downAt = e.target as Node;
+      focusByPointer.current = true;
+    };
+    const focus = (e: FocusEvent) => (focusByPointer.current = !!downAt && downAt.contains(e.target as Node));
     const tab = (e: KeyboardEvent) => e.key === 'Tab' && (focusByPointer.current = false);
     window.addEventListener('pointerdown', down, true);
+    window.addEventListener('focusin', focus, true);
     window.addEventListener('keydown', tab, true);
     return () => {
       window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('focusin', focus, true);
       window.removeEventListener('keydown', tab, true);
     };
   }, []);

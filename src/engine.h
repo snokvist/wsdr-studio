@@ -118,6 +118,8 @@ private:
   // hand the crop window to the DSP thread.
   wsdr::RxSettings hw_for(const wsdr::RxSettings &view) const;
   static wsdr::RxSettings offset_hw(const wsdr::RxSettings &view, bool cu, bool offset_tuning); // hw_for's mapping
+  // whether offset tuning applies to the gapped spans at freq f (the spans' hw_fs in caps() follow it)
+  static bool offset_at(wsdr::RxSettings v, double f, bool cu, bool offset_tuning);
   wsdr::RxSettings parse_set(const json &c, std::optional<bool> &offset) const;
   void set_view(const wsdr::RxSettings &view, const wsdr::RxSettings &hw); // hw: the receiver's settings
   std::shared_ptr<wsdr::Receiver> rx() const {
