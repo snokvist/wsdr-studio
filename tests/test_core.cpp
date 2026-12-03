@@ -21,6 +21,7 @@
 #include "dsp.h"
 #include "protocol.h"
 #include "receiver.h"
+#include "pk48.h"
 #include "recorder.h"
 #include <filesystem>
 #include <unistd.h>
@@ -302,42 +303,82 @@ static void test_row_golden() {
   CHECK(decode_row(fa.data(), fa.size(), d) && d.slot == 0);
 }
 
-// The SigMF recorder, without hardware: a file of N samples, its metadata, and a second file in the
-// same second gets its own name.
+// The recorder (the core library's, with the studio's names), without hardware: a SigMF file of N
+// samples and its metadata, a second file in the same second gets its own name, and pk48 keeps the words.
 static void test_recorder() {
   char tmpl[] = "/tmp/wsdr-test-XXXXXX";
   const char *dir = mkdtemp(tmpl);
   CHECK(dir != nullptr);
   if (!dir)
     return;
-  std::string data, meta;
+  std::vector<uint64_t> words(8192); // 8812BU LA words: path A I/Q [11:0]/[23:12], B [35:24]/[47:36]
+  for (size_t i = 0; i < words.size(); i++)
+    words[i] = (i * 37) % 4096 | uint64_t((i * 11) % 4096) << 12 | uint64_t((i * 5) % 4096) << 24 | uint64_t(i % 4096) << 36;
+  const auto *bank = reinterpret_cast<const uint8_t *>(words.data());
+  wsdr::RecOpts o;
+  o.format = wsdr::RecFormat::sigmf;
+  o.paths = 2;
+  o.fs = 40e6;
+  o.centre_hz = 5180e6;
+  o.gain = "30.0 dB (fixed)";
+  o.hw = "RTL8812BU (test)";
+  o.recorder = "wsdr-studio";
+  std::string data, meta, pk;
   {
-    Recorder rec(dir);
-    data = rec.start(40e6, 5180e6, "RTL8812BU (test)", 0, 30, true);
+    wsdr::Recorder rec;
+    data = start_recording(rec, dir, o);
     CHECK(data.size() > 11 && data.substr(data.size() - 11) == ".sigmf-data");
     meta = data.substr(0, data.size() - 11) + ".sigmf-meta";
-    std::vector<int16_t> iq(2 * 8192);
-    for (size_t i = 0; i < iq.size(); i++)
-      iq[i] = static_cast<int16_t>((i * 37) % 4096 - 2048) * 16;
     for (int k = 0; k < 20; k++)
-      rec.push(iq.data(), 8192);
+      CHECK(rec.push(bank, 8 * words.size()));
     CHECK(rec.stop());
     CHECK(!rec.failed() && rec.dropped() == 0);
-    const RecordInfo ri = rec.info();
-    CHECK(!ri.active && ri.samples == 20 * 8192 && ri.error.empty());
+    const wsdr::RecInfo ri = rec.info();
+    CHECK(!ri.active && ri.samples == 20 * 8192 && ri.bytes == 4 * 20 * 8192 && ri.error.empty());
     // a second recording started in the same second: another name, never the same file
-    const std::string again = rec.start(40e6, 5180e6, "RTL8812BU (test)", 0, 30, true);
+    const std::string again = start_recording(rec, dir, o);
     CHECK(again != data && std::filesystem::exists(again));
     rec.stop();
+    o.format = wsdr::RecFormat::pk48;
+    pk = start_recording(rec, dir, o);
+    for (int k = 0; k < 4; k++)
+      CHECK(rec.push(bank, 8 * words.size()));
+    CHECK(rec.stop() && rec.info().samples == 4 * 8192);
   }
   std::error_code ec;
   CHECK(std::filesystem::file_size(data, ec) == 4 * 20 * 8192);
   std::ifstream in(meta);
-  nlohmann::json m;
-  CHECK((in >> m, !in.fail()));
-  CHECK(m["global"]["core:datatype"] == "ci16_le" && m["global"]["core:sample_rate"] == 40e6);
-  CHECK(m["global"]["wsdr:samples"] == 20 * 8192 && !m["global"].contains("wsdr:error") && !m["global"].contains("wsdr:note"));
+  std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const nlohmann::json m = nlohmann::json::parse(raw, nullptr, false);
+  CHECK(!m.is_discarded() && m["global"]["core:datatype"] == "ci16_le" && m["global"]["core:sample_rate"] == 40e6);
+  CHECK(m["global"]["wsdr:samples"] == 20 * 8192 && !m["global"].contains("wsdr:error") && !m["global"].contains("wsdr:extra"));
   CHECK(m["captures"][0]["core:frequency"] == 5180e6);
+  { // the first sample, path A, 12-bit << 4
+    std::ifstream d(data, std::ios::binary);
+    int16_t iq[2] = {};
+    d.read(reinterpret_cast<char *>(iq), sizeof iq);
+    CHECK(iq[0] == 0 && iq[1] == 0);
+    d.seekg(4 * 3);
+    d.read(reinterpret_cast<char *>(iq), sizeof iq);
+    CHECK(iq[0] == 111 * 16 && iq[1] == 33 * 16);
+  }
+  { // pk48: the words back, bank by bank
+    std::ifstream f(pk, std::ios::binary);
+    std::string b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const auto *p = reinterpret_cast<const uint8_t *>(b.data());
+    uint16_t layout = 9;
+    const uint32_t n = wsdr::pk48::read_file_header(p, b.size(), &layout);
+    CHECK(n == 8192 && layout == 0 && b.size() < 4 * 8 * 8192);
+    std::vector<uint64_t> back(n);
+    size_t off = wsdr::pk48::kFileHeader, banks = 0;
+    while (off < b.size()) {
+      const size_t m2 = wsdr::pk48::decode(p + off, b.size() - off, n, reinterpret_cast<uint8_t *>(back.data()), layout);
+      if (!m2 || back != words)
+        break;
+      off += m2, banks++;
+    }
+    CHECK(banks == 4 && off == b.size());
+  }
   std::filesystem::remove_all(dir, ec);
 }
 

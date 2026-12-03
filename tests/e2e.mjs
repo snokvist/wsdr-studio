@@ -4,8 +4,8 @@
 // Reads the URL + token from the instance file. Checks the security gates (Host, token, Origin, paths)
 // and the protocol's errors; with an adapter open in view A also the stream: hello/caps/settings/status,
 // rows decode, a retune moves the rows' centre, DSP settings change the bin count, and (with --record)
-// a 2 s SigMF recording. Without an adapter the stream checks are skipped (no hardware needed).
-import { readFileSync, existsSync, statSync } from 'node:fs';
+// a 2 s SigMF recording and a 2 s pk48 one. Without an adapter the stream checks are skipped (no hardware needed).
+import { readFileSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 
@@ -137,7 +137,7 @@ try {
 
 if (open && process.argv.includes('--record')) {
   const st = await req('record', { action: 'start' });
-  check(st.type === 'ack' && st.file, `record start -> ${st.file}`);
+  check(st.type === 'ack' && st.file, `record start -> ${st.file ?? JSON.stringify(st)}`);
   const again = await req('record', { action: 'start' });
   check(again.type === 'error' && again.kind === 'busy', 'a second record start is refused');
   await sleep(2000);
@@ -151,6 +151,20 @@ if (open && process.argv.includes('--record')) {
   check(Math.abs(statSync(st.file).size / exp - 1) < 0.25, `size ~ 2 s of samples (${(statSync(st.file).size / exp).toFixed(2)} x)`);
   check(m.global['wsdr:samples'] * 4 === statSync(st.file).size, `meta sample count = file size / 4 (${m.global['wsdr:samples']})`);
   check(!m.global['wsdr:note'] && !m.global['wsdr:error'], 'recording complete (no early end, no error)');
+  // pk48: the adapter's words packed losslessly, every path (wifi-sdr README "Recording format")
+  const bad = await req('record', { action: 'start', format: 'cs16' });
+  check(bad.type === 'error' && bad.kind === 'bad_request', 'an unknown record format is refused');
+  const pk = await req('record', { action: 'start', format: 'pk48' });
+  check(pk.type === 'ack' && /\.pk48$/.test(pk.file ?? ''), `pk48 record start -> ${pk.file}`);
+  await sleep(2000);
+  check((await req('record', { action: 'stop' })).type === 'ack', 'pk48 record stop');
+  const pm = JSON.parse(readFileSync(pk.file.replace(/\.pk48$/, '.json'), 'utf8'));
+  const fd = openSync(pk.file, 'r'), head = Buffer.alloc(4);
+  readSync(fd, head, 0, 4, 0);
+  closeSync(fd);
+  const words = pm.samples * 8;
+  check(head.toString() === 'PK48' && pm.format === 'pk48' && pm.samples > 0 && !pm.error && !pm.note, `pk48 file and metadata (${pm.samples} samples)`);
+  check(statSync(pk.file).size < words, `packed: ${(words / statSync(pk.file).size).toFixed(2)}x smaller than the words`);
 }
 
 ws.close();

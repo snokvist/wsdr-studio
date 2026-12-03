@@ -86,7 +86,14 @@ export type Prefs = {
   showAvg: boolean; showPeak: boolean;            // traces drawn
   mapRange: Range; mapDwell: number; mapGapped: boolean; // Spectral Map: what it sweeps, ms per step, gapped steps allowed
   wifiMarks: boolean;                             // mark the Wi-Fi frames decoded from the samples
+  recFormat: RecFormat;                           // what ● Rec writes
 };
+// sigmf: the path shown as int16 I,Q, for other SDR tools; pk48: the adapter's words packed losslessly,
+// both paths (wifi-sdr README "Recording format")
+export type RecFormat = 'sigmf' | 'pk48';
+// data bytes per second of samples: SigMF int16 I + Q; pk48 as measured (8812BU 2.8x smaller than the
+// 8-byte words, 8812CU 1.7x with AGC)
+export const recBytesPerSample = (f: RecFormat, cu: boolean) => (f === 'pk48' ? (cu ? 4.8 : 2.9) : 4);
 // Preferences live in a file of the app's (the shell's bridge) so they do not depend on the page's
 // origin, which includes the backend's port; the browser's storage is the fallback (and the old place).
 type PrefsBridge = { prefs?: { load(): string | null; save(s: string): void } };
@@ -96,6 +103,7 @@ export function loadPrefs(): Prefs {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
     sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, wifiMarks: false,
+    recFormat: 'sigmf',
   };
   try {
     const p = JSON.parse(bridge()?.load() ?? localStorage.getItem(PREFS_KEY) ?? '{}');
@@ -105,6 +113,7 @@ export function loadPrefs(): Prefs {
     delete p.layout;
     delete p.collapsed; // before: folding sidebar sections
     delete p.mapGapped; // a gapped span is picked in a session, never remembered (the views' spans too)
+    if (p.recFormat !== 'pk48') delete p.recFormat;
     return { ...d, ...p };
   } catch {
     return d;

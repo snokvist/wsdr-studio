@@ -13,7 +13,8 @@ import type { Caps, Device, DspSettings, FramePoints, Rate, RxSettings, Row, Sta
 import { Seg } from './ui';
 import {
   ANT_COLOUR, LOCKED, SLOT_NAME, UDEV_CMD, isDual, VIEW_COLOUR, bandOf, baseName, bytes, chanShort, contMsps, devKey, devLabel, devTitle, fmtClock,
-  fmtDur, gappedDuty, hears, jaguar3, loadPrefs, mhz, ratesFor, snap, spanLabel, type Mode, type Prefs, type Scale, type Tuning,
+  fmtDur, gappedDuty, hears, jaguar3, loadPrefs, mhz, ratesFor, recBytesPerSample, snap, spanLabel, type Mode, type Prefs,
+  type RecFormat, type Scale, type Tuning,
 } from './util';
 
 type Banner = { id: number; text: string; kind: 'info' | 'error' };
@@ -770,7 +771,7 @@ export function Station(p: {
   };
   const toggleRecord = async () => {
     try {
-      await req('record', { action: recording ? 'stop' : 'start' });
+      await req('record', recording ? { action: 'stop' } : { action: 'start', format: prefs.recFormat });
       if (!recording) setSaved(null);
     } catch {
       /* shown */
@@ -799,7 +800,11 @@ export function Station(p: {
     : rxState === 'streaming' ? 'dot ok'
     : 'dot bad';
   const stateText = fatal ? 'disconnected' : !connected ? 'connecting…' : opening ? 'starting…' : open ? rxState : lost ? 'unplugged' : 'stopped';
-  const recRate = fsNow * 4; // bytes/s (int16 I + Q)
+  const pk48 = prefs.recFormat === 'pk48';
+  const rec = status?.record;
+  // bytes/s: while recording, what it writes; else the format's estimate
+  const recRate = recording && rec && rec.seconds > 1 ? rec.bytes / rec.seconds : fsNow * recBytesPerSample(prefs.recFormat, jaguar3(chip));
+  const recWhat = pk48 ? 'the adapter\'s samples losslessly (pk48, both antennas)' : 'raw IQ (SigMF)';
   const diskFree = status?.disk_free ?? 0;
   const secsLeft = diskFree / recRate;
   const lockTitle = locked ? lockedWhy : undefined;
@@ -810,7 +815,7 @@ export function Station(p: {
       ? 'Available while streaming'
       : recording && status
         ? `Recording to ${status.record.file} (${bytes(recRate)}/s${diskFree ? `; ${bytes(diskFree)} free, ~${fmtDur(secsLeft)}` : ''}). Tuning and gain are locked meanwhile.`
-        : `Record raw IQ (SigMF), about ${bytes(recRate)}/s at this span${diskFree ? `; ${bytes(diskFree)} free (~${fmtDur(secsLeft)})` : ''}`;
+        : `Record ${recWhat}, about ${bytes(recRate)}/s at this span${diskFree ? `; ${bytes(diskFree)} free (~${fmtDur(secsLeft)})` : ''}`;
 
   // a setting that is on or off: a switch, with what it does under its name
   const toggle = (label: string, what: string, on: boolean, onChange: (v: boolean) => void, title: string, disabled = false) => (
@@ -874,6 +879,16 @@ export function Station(p: {
               ? `Recording needs a continuous span (${spanLabel(contMax)} or less here)`
               : `Recording: ${bytes(recRate)}/s${diskFree ? ` · room for ~${fmtDur(secsLeft)}` : ''}`}
           </span>
+        )}
+        {(open || sel) && mode !== 'map' && (
+          <label className="note" title="SigMF: the antenna shown, as int16 I/Q, for other SDR tools. pk48: what the adapter delivers, both antennas, packed losslessly (wifi-sdr tools/pk48.py reads it)">
+            Format{' '}
+            <select aria-label={`Recording format of view ${name}`} value={prefs.recFormat} disabled={recording}
+              onChange={(e) => updatePrefs({ recFormat: e.target.value as RecFormat })}>
+              <option value="sigmf">SigMF · the antenna shown</option>
+              <option value="pk48">pk48 · both antennas, lossless</option>
+            </select>
+          </label>
         )}
       </section>
       {/* Map: the sweep picks its own steps */}
