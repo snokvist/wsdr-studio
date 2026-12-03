@@ -3,6 +3,7 @@
 #include "video.h"
 #include "usbmode.h"
 #include "signals.h"
+#include "stream88xx.h"
 #include "wifi.h"
 
 #include <set>
@@ -84,7 +85,7 @@ std::string reach_error(const wsdr::RxSettings &hw, bool cu) {
 
 Engine::Engine(Callbacks cb, std::string record_dir, int slot, std::shared_ptr<Claims> claims)
     : _cb(std::move(cb)), _slot(slot), _claims(claims ? std::move(claims) : std::make_shared<Claims>()),
-      _rec(std::move(record_dir)) {
+      _rec_dir(std::move(record_dir)) {
   static std::once_flag warm; // measured FFT plans for all sizes, once per process, off the DSP thread
   std::call_once(warm, [] { std::thread(Spectrum::warm_plans).detach(); });
   for (TapKind k : {video_tap()}) // (an audio receiver would join here)
@@ -103,8 +104,9 @@ Engine::Engine(Callbacks cb, std::string record_dir, int slot, std::shared_ptr<C
       // A recording ends before the disk is full: below 1 GiB, or 10 s of data, the file is finalised
       // the normal way (complete metadata, the view says why), and the rest of the system keeps room.
       if (_recording && free >= 0) {
-        const RecordInfo ri = _rec.info();
-        if (free < std::max(double(1) * 1024 * 1024 * 1024, 10 * ri.fs * 4) && !_rec_stop_requested.exchange(true))
+        const json r = rec_json(_rec.info()); // (the rate written so far, after a second; before it the format's bound)
+        const double secs = r["seconds"].get<double>(), bps = secs > 1 ? r["bytes"].get<double>() / secs : _rec_bps.load();
+        if (free < std::max(double(1) * 1024 * 1024 * 1024, 10 * bps) && !_rec_stop_requested.exchange(true))
           submit({{"cmd", "_rec_stop"}, {"reason", "the disk is nearly full"}, {"rec", _rec_id.load()}}, nullptr);
       }
       l.lock();
@@ -393,6 +395,12 @@ json Engine::run(const json &c) {
     }
     if (a != "start")
       throw CmdError("bad_request", "record action must be start or stop");
+    // sigmf: the path shown, as int16 I,Q, for other SDR tools; pk48: the LA words packed losslessly,
+    // every path (wifi-sdr README "Recording format")
+    wsdr::RecFormat format;
+    if (!wsdr::rec_format_parse(c.value("format", "sigmf"), format) ||
+        (format != wsdr::RecFormat::sigmf && format != wsdr::RecFormat::pk48))
+      throw CmdError("bad_request", "record format must be sigmf or pk48");
     const auto r = rx();
     if (!r || !r->is_open())
       throw CmdError("closed", "no adapter open");
@@ -411,20 +419,29 @@ json Engine::run(const json &c) {
     // The gain as the chip has it (its steps), which every bank of the file must carry: an 8812BU applies
     // a gain change while it streams, so banks from before it may still be on their way.
     const double gain = s.agc ? -1 : wsdr::Receiver::gain_of(wsdr::Receiver::igi_for(s.gain_db, _caps.cu), _caps.cu);
-    int path;
+    wsdr::RecOpts o;
+    o.format = format;
     {
-      std::lock_guard<std::mutex> l(_dm);
-      path = _dsp_cfg.paths == 2 ? 1 : 0; // B only when B alone is shown; A otherwise
+      std::lock_guard<std::mutex> l(_dm); // SigMF: B only when B alone is shown; A otherwise
+      o.path = _dsp_cfg.paths == 2 && _caps.paths > 1 ? wsdr::RecPath::b : wsdr::RecPath::a;
     }
-    std::string adapter;
     {
       std::lock_guard<std::mutex> l(_sm);
-      adapter = _adapter;
+      o.hw = _adapter;
     }
+    o.cu = _caps.cu;
+    o.paths = _caps.paths;
+    o.bank_samples = wsdr::Stream8822b::kBankSamples; // (both chips' banks: Stream8822c's too)
+    o.fs = st.fs;
+    o.centre_hz = st.centre_hz;
+    char g[32];
+    std::snprintf(g, sizeof g, "%.1f dB (fixed)", gain);
+    o.gain = s.agc ? "AGC" : g;
+    o.recorder = "wsdr-studio";
     _recording = false;
-    const double file_gain = s.agc ? s.gain_db : gain; // (with AGC: the requested gain, as before)
-    const std::string file = _rec.start(st.fs, st.centre_hz, adapter, path, file_gain, s.agc);
-    _rec_path = path;
+    const std::string file = start_recording(_rec, _rec_dir, o);
+    _rec_fs = st.fs;
+    _rec_bps = st.fs * rec_bytes_per_sample(format);
     _rec_gen = st.gen; // only banks of this run (centre/fs as in st) go into the file
     _rec_cfg = st.cfg;
     _rec_gain = gain;
@@ -464,17 +481,25 @@ json Engine::run(const json &c) {
   throw CmdError("bad_request", "unknown command '" + cmd + "'");
 }
 
+// {active, file, samples, seconds, bytes, error}: status's "record", and the "recorded" event
+json Engine::rec_json(const wsdr::RecInfo &ri) const {
+  const double fs = _rec_fs;
+  return {{"active", ri.active}, {"file", ri.path}, {"samples", ri.samples},
+          {"seconds", fs > 0 ? ri.samples / fs : 0.0}, {"bytes", ri.bytes}, {"error", ri.error}};
+}
+
 void Engine::stop_recording(const std::string &why) {
   _recording = false;
-  if (!_rec.stop())
+  if (!_rec.info().active)
     return; // nothing was recording
-  const RecordInfo ri = _rec.info();
-  json e = {{"type", "recorded"}, {"file", ri.path}, {"samples", ri.samples},
-            {"seconds", ri.fs > 0 ? ri.samples / ri.fs : 0.0}, {"bytes", ri.samples * 4}};
+  _rec.stop();
+  json e = rec_json(_rec.info());
+  e["type"] = "recorded";
+  e.erase("active");
   if (!why.empty())
     e["reason"] = why;
-  if (!ri.error.empty())
-    e["error"] = ri.error;
+  if (e["error"].get<std::string>().empty())
+    e.erase("error");
   _cb.event(e);
   _cb.event(status());
 }
@@ -853,9 +878,7 @@ json Engine::status() const {
   j["ring_dropped"] = _ring.dropped();
   j["rows"] = _rows.load();
   j["dsp_load"] = _dsp_load.load();
-  const RecordInfo ri = _rec.info();
-  j["record"] = {{"active", ri.active}, {"file", ri.path}, {"samples", ri.samples},
-                 {"seconds", ri.fs > 0 ? ri.samples / ri.fs : 0.0}, {"bytes", ri.samples * 4}, {"error", ri.error}};
+  j["record"] = rec_json(_rec.info());
   if (const double f = _disk_free; f >= 0) // (sampled on its own thread)
     j["disk_free"] = f;
   j["t"] = now_s();
@@ -865,7 +888,7 @@ json Engine::status() const {
 // free space where recordings go (the nearest existing directory); -1 when unknown
 double Engine::disk_free() const {
   std::error_code ec;
-  std::filesystem::path d = _rec.dir();
+  std::filesystem::path d = _rec_dir;
   while (!d.empty() && !std::filesystem::exists(d, ec) && d.has_parent_path() && d != d.parent_path())
     d = d.parent_path();
   struct statvfs v {};
@@ -1061,8 +1084,6 @@ void Engine::wifi_loop() {
 void Engine::dsp_loop() {
   Spectrum sp;
   uint32_t gen = ~0u, cfg = ~0u;
-  std::vector<int16_t> iq(2 * 8192);
-  std::vector<wsdr::cf> tmp(8192);
   double busy = 0;
   auto win = clk::now();
   // Ask the command thread to stop the recording (once); stop feeding it right away.
@@ -1161,18 +1182,11 @@ void Engine::dsp_loop() {
         request_stop("samples were lost (the computer could not keep up); the file ends before the gap");
       } else if (gen == _rec_gen) {
         rec_next = b->meta.seq + 1;
-        const int path = b->meta.paths > 1 ? _rec_path.load() : 0;
-        const size_t ns = b->bytes / 8;
-        Spectrum::unpack(b->data.data(), ns, path, b->meta.cu, tmp.data());
-        for (size_t i = 0; i < ns; i++) {
-          iq[2 * i] = static_cast<int16_t>(static_cast<int>(tmp[i].real()) * 16);
-          iq[2 * i + 1] = static_cast<int16_t>(static_cast<int>(tmp[i].imag()) * 16);
-        }
-        _rec.push(iq.data(), ns);
-        if (_rec.failed())
-          request_stop("the recording could not be written");
-        else if (_rec.dropped())
-          request_stop("the disk could not keep up; the file ends before the first lost sample");
+        // (the words: the recorder unpacks SigMF's path itself; a push refused for neither reason is a
+        // recording that was just stopped)
+        if (!_rec.push(b->data.data(), b->bytes) && (_rec.failed() || _rec.dropped()))
+          request_stop(_rec.failed() ? "the recording could not be written"
+                                     : "the disk could not keep up; the file ends before the first lost sample");
       }
       _ring.release(b);
       busy += std::chrono::duration<double>(clk::now() - t0).count();

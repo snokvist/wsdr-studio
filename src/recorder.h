@@ -1,63 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// IQ recorder: SigMF (ci16_le, the raw 12-bit samples << 4, at the hardware centre frequency) with its
-// own writer thread. Files go only into the directory the server chose.
-//
-// Threading: start()/stop() are called from ONE thread (the engine's command thread); push() from the
-// DSP thread; info()/failed() from any thread. A write error (disk full, I/O error) stops the writing
-// and is reported through failed()/info().error; the engine then stops the recording.
+// Recordings: the core library's wsdr::Recorder (external/wifi-sdr src/recording.h: pk48, SigMF, its own
+// ring and writer thread), with the studio's file names. Files go only into the directory the server chose.
 #pragma once
 
-#include <atomic>
-#include <condition_variable>
-#include <cstdint>
-#include <deque>
-#include <mutex>
 #include <string>
-#include <thread>
-#include <vector>
+
+#include "recording.h"
 
 namespace studio {
 
-struct RecordInfo {
-  bool active = false;
-  std::string path;     // data file
-  uint64_t samples = 0;  // in the file
-  double fs = 0;
-  std::string error;    // write failure, if any
-};
+// Starts `rec` at dir/wsdr-YYYYmmdd-HHMMSS-<MHz>MHz-<Msps>Msps[-B] (o.prefix is set here; -2, -3, ... when
+// two recordings start in the same second). Returns the data file's path. Throws as Recorder::start.
+std::string start_recording(wsdr::Recorder &rec, const std::string &dir, wsdr::RecOpts o);
 
-class Recorder {
-public:
-  explicit Recorder(std::string dir) : _dir(std::move(dir)) {}
-  ~Recorder() { stop(); }
-  // Returns the data file path. Throws on I/O errors.
-  std::string start(double fs, double centre_hz, const std::string &hw, int path, double gain_db, bool agc);
-  bool stop(); // true if a recording was running (and is now finalised)
-  // From the DSP thread: interleaved int16 I,Q.
-  void push(const int16_t *iq, size_t samples);
-  RecordInfo info() const;
-  bool failed() const { return _failed; }
-  uint64_t dropped() const { return _dropped; }
-  const std::string &dir() const { return _dir; }
-
-private:
-  void writer();
-  void write_meta(bool final);
-
-  const std::string _dir;
-  mutable std::mutex _m; // everything below except the atomics
-  std::string _base, _hw, _datetime, _error, _meta_error;
-  double _fs = 0, _centre = 0, _gain = 0;
-  int _path = 0;
-  bool _agc = false;
-  std::condition_variable _cv;
-  std::deque<std::vector<int16_t>> _q;
-  size_t _queued = 0; // int16 values queued
-  bool _quit = false;
-  std::thread _t;
-  int _fd = -1;
-  std::atomic<bool> _active{false}, _failed{false};
-  std::atomic<uint64_t> _bytes{0}, _dropped{0}; // written bytes; samples not written (queue full / failure)
-};
+// Data bytes per sample at most (the disk check's bound until a rate is measured): SigMF 4 (int16 I,Q);
+// pk48 8 (a bank that does not pack is stored as its words)
+inline double rec_bytes_per_sample(wsdr::RecFormat f) { return f == wsdr::RecFormat::pk48 ? 8 : 4; }
 
 } // namespace studio

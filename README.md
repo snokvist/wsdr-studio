@@ -27,7 +27,7 @@ dongles it shows two views side by side on one axis (Panorama) or stacked on the
     from a 40 MHz capture tuned beside them, so the notch sits outside the channel.
   - Both adapters: two antennas (A, B, or both overlaid). The 8812BU's are coherent at 20 and 40 MHz
     spans; at its narrower spans the chip only drops samples, so there they are two separate views.
-  - Fixed gain or the chip's AGC, and raw IQ recording (SigMF).
+  - Fixed gain or the chip's AGC, and raw IQ recording (SigMF, or lossless pk48 with both antennas).
 - **Receive only.** The app never transmits.
 - **Platform:** Linux, x86-64, glibc ≥ 2.34 (Ubuntu 22.04 or newer and similar; libstdc++ is built in).
 
@@ -109,11 +109,19 @@ new windows and permissions are locked down), so no outside web content is ever 
   says so; then 10-40 MHz spans are offered gapped. `--no-usb3` leaves it at USB 2.
 
 **Recording:** press **● Rec** (or Ctrl+R) in a view's header while it streams a continuous span;
-press it again to stop. Recordings go to `~/.local/share/wsdr-studio/recordings/` as `.sigmf-data`
-(int16 I/Q, 12-bit samples << 4, at the hardware centre frequency) plus `.sigmf-meta` (SigMF: any
-tool that reads complex int16 I/Q can open the data file). A retune, a span change or a stream restart ends
-the current file, so each file has one centre and one rate and no gaps; the view says why a file
-ended. The sidebar shows the rate (160 MB/s at 40 MS/s) and how many minutes the disk has room for.
+press it again to stop. Recordings go to `~/.local/share/wsdr-studio/recordings/`, in the format chosen
+under **Format** in the sidebar:
+- **SigMF** (default): the antenna shown, `.sigmf-data` (int16 I/Q, 12-bit samples << 4, at the hardware
+  centre frequency) plus `.sigmf-meta`; any tool that reads complex int16 I/Q can open it. 160 MB/s at
+  40 MS/s.
+- **pk48**: both antennas, the adapter's samples packed losslessly, `.pk48` plus `.json`; about 2.8x
+  smaller than the raw words on the 8812BU (~115 MB/s at 40 MS/s for two antennas), 1.7-2.4x on the
+  8812CU. Read it with wifi-sdr's `tools/pk48.py` (`Pk48File(path).words(...)`, `iq(words)`).
+
+The recorder is wifi-sdr's (`external/wifi-sdr/src/recording.h`, README "Recording format"). A retune, a
+span change, a stream restart or a disk that falls behind ends the current file, so each file has one
+centre and one rate and no gaps; the view says why a file ended. The sidebar shows the rate and how many
+minutes the disk has room for.
 
 ## Using it
 

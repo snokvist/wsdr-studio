@@ -65,10 +65,11 @@ IQ never leaves the backend; the window gets display rows (≤ 4096 bins, ≤ 30
 4. **DSP thread:** unpack (A/B), DC block, NCO, FFT (FFTW3f, 1024–16384, Hann). Accumulate
    **linear** power (avg sum and max) per row interval, convert to dB once per row; reduce to
    ≤ 4096 display bins (avg: mean, max: max). FFT size / averaging / path are DSP settings and
-   never restart the stream. Feeds the recorder from the same thread (cs16 into the recorder ring).
+   never restart the stream. Feeds the recorder from the same thread (the LA words into its ring).
    **Benchmark with synthetic input at 40 MS/s before wiring the server.**
-5. **Recorder:** SigMF `ci16_le` (selected path) + `.sigmf-meta`; writer thread; files only in a
-   server-chosen directory (`$XDG_DATA_HOME/wsdr-studio/recordings`); dropped samples reported.
+5. **Recorder:** wifi-sdr's `wsdr::Recorder` (SigMF `ci16_le` of the selected path, or pk48: every path,
+   lossless); its own ring and writer thread; files only in a server-chosen directory
+   (`$XDG_DATA_HOME/wsdr-studio/recordings`); dropped samples reported.
 6. **Server (security in from the start):**
    - Bind 127.0.0.1 only. A random token per launch, required on `/ws` (query) and API calls.
    - Check `Origin` against `http://127.0.0.1:PORT` / `http://localhost:PORT` and `Host` against

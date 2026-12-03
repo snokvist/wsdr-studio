@@ -112,6 +112,7 @@ private:
   void close_adapter(const std::string &why);
   double disk_free() const;
   void stop_recording(const std::string &why);
+  json rec_json(const wsdr::RecInfo &ri) const;
   // Offset tuning (8812CU 10/20 MHz views): the chip's centre notch (~+-0.6 MHz, deeper at higher
   // rates) is kept out of view by capturing 40 MHz with the radio 10 MHz to the side and showing only
   // the window asked for. hw_for: the radio settings for a view; set_view: remember the view and
@@ -137,7 +138,11 @@ private:
   // never added or removed: the DSP thread reads the list without a lock.
   std::vector<std::unique_ptr<Tap>> _taps;
   Tap *tap(const std::string &kind) const;
-  Recorder _rec;
+  const std::string _rec_dir;
+  // (recorder.h: the core library's, with the studio's file names). 4096 banks of words (256 MiB while
+  // recording): ~0.8 s of disk stall at 40 MS/s, as the old int16 queue rode out
+  wsdr::Recorder _rec{4096};
+  std::atomic<double> _rec_fs{0}, _rec_bps{0}; // the recording's sample rate; data bytes/s at most (format)
 
   std::mutex _qm;
   std::condition_variable _qcv;
@@ -187,7 +192,6 @@ private:
   std::atomic<bool> _dsp_quit{false};
 
   std::atomic<bool> _recording{false}; // DSP thread feeds the recorder while set
-  std::atomic<int> _rec_path{0};       // path fixed when the recording started
   std::atomic<uint32_t> _rec_gen{0}, _rec_cfg{0}; // the stream run the file belongs to
   std::atomic<double> _rec_gain{-1};              // the file's fixed gain (BankMeta::gain_db); < 0: AGC
   std::atomic<uint64_t> _rec_id{0};               // counts recordings: stale stop requests are ignored
