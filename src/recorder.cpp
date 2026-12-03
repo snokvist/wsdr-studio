@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "recorder.h"
 
+#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <system_error>

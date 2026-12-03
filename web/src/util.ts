@@ -91,9 +91,9 @@ export type Prefs = {
 // sigmf: the path shown as int16 I,Q, for other SDR tools; pk48: the adapter's words packed losslessly,
 // both paths (wifi-sdr README "Recording format")
 export type RecFormat = 'sigmf' | 'pk48';
-// data bytes per second of samples: SigMF int16 I + Q; pk48 as measured (8812BU 2.8x smaller than the
-// 8-byte words, 8812CU 1.7x with AGC)
-export const recBytesPerSample = (f: RecFormat, cu: boolean) => (f === 'pk48' ? (cu ? 4.8 : 2.9) : 4);
+// data bytes per sample, to estimate a recording's rate: SigMF int16 I + Q; pk48 typical, from wifi-sdr's
+// measurements (README "Recording format": 8812BU 2.8x smaller than the 8-byte words, 8812CU 1.7x with AGC)
+export const recBytesPerSample = (f: RecFormat, cu: boolean) => (f === 'pk48' ? (cu ? 4.8 : 2.8) : 4);
 // Preferences live in a file of the app's (the shell's bridge) so they do not depend on the page's
 // origin, which includes the backend's port; the browser's storage is the fallback (and the old place).
 type PrefsBridge = { prefs?: { load(): string | null; save(s: string): void } };

@@ -348,9 +348,9 @@ static void test_recorder() {
   std::error_code ec;
   CHECK(std::filesystem::file_size(data, ec) == 4 * 20 * 8192);
   std::ifstream in(meta);
-  std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  const nlohmann::json m = nlohmann::json::parse(raw, nullptr, false);
-  CHECK(!m.is_discarded() && m["global"]["core:datatype"] == "ci16_le" && m["global"]["core:sample_rate"] == 40e6);
+  nlohmann::json m;
+  CHECK((in >> m, !in.fail()));
+  CHECK(m["global"]["core:datatype"] == "ci16_le" && m["global"]["core:sample_rate"] == 40e6);
   CHECK(m["global"]["wsdr:samples"] == 20 * 8192 && !m["global"].contains("wsdr:error") && !m["global"].contains("wsdr:extra"));
   CHECK(m["captures"][0]["core:frequency"] == 5180e6);
   { // the first sample, path A, 12-bit << 4

@@ -3,6 +3,7 @@
 #include "video.h"
 #include "usbmode.h"
 #include "signals.h"
+#include "stream88xx.h"
 #include "wifi.h"
 
 #include <set>
@@ -103,7 +104,9 @@ Engine::Engine(Callbacks cb, std::string record_dir, int slot, std::shared_ptr<C
       // A recording ends before the disk is full: below 1 GiB, or 10 s of data, the file is finalised
       // the normal way (complete metadata, the view says why), and the rest of the system keeps room.
       if (_recording && free >= 0) {
-        if (free < std::max(double(1) * 1024 * 1024 * 1024, 10 * _rec_bps.load()) && !_rec_stop_requested.exchange(true))
+        const json r = rec_json(_rec.info()); // (the rate written so far, after a second; before it the format's bound)
+        const double secs = r["seconds"].get<double>(), bps = secs > 1 ? r["bytes"].get<double>() / secs : _rec_bps.load();
+        if (free < std::max(double(1) * 1024 * 1024 * 1024, 10 * bps) && !_rec_stop_requested.exchange(true))
           submit({{"cmd", "_rec_stop"}, {"reason", "the disk is nearly full"}, {"rec", _rec_id.load()}}, nullptr);
       }
       l.lock();
@@ -393,10 +396,10 @@ json Engine::run(const json &c) {
     if (a != "start")
       throw CmdError("bad_request", "record action must be start or stop");
     // sigmf: the path shown, as int16 I,Q, for other SDR tools; pk48: the LA words packed losslessly,
-    // every path (2.8x smaller than the words on the 8812BU)
-    const std::string fmt = c.value("format", "sigmf");
+    // every path (wifi-sdr README "Recording format")
     wsdr::RecFormat format;
-    if ((fmt != "sigmf" && fmt != "pk48") || !wsdr::rec_format_parse(fmt, format))
+    if (!wsdr::rec_format_parse(c.value("format", "sigmf"), format) ||
+        (format != wsdr::RecFormat::sigmf && format != wsdr::RecFormat::pk48))
       throw CmdError("bad_request", "record format must be sigmf or pk48");
     const auto r = rx();
     if (!r || !r->is_open())
@@ -428,7 +431,7 @@ json Engine::run(const json &c) {
     }
     o.cu = _caps.cu;
     o.paths = _caps.paths;
-    o.bank_samples = 65536 / 8; // (the Receiver's banks: BankRing's bank_bytes)
+    o.bank_samples = wsdr::Stream8822b::kBankSamples; // (both chips' banks: Stream8822c's too)
     o.fs = st.fs;
     o.centre_hz = st.centre_hz;
     char g[32];
@@ -478,19 +481,25 @@ json Engine::run(const json &c) {
   throw CmdError("bad_request", "unknown command '" + cmd + "'");
 }
 
+// {active, file, samples, seconds, bytes, error}: status's "record", and the "recorded" event
+json Engine::rec_json(const wsdr::RecInfo &ri) const {
+  const double fs = _rec_fs;
+  return {{"active", ri.active}, {"file", ri.path}, {"samples", ri.samples},
+          {"seconds", fs > 0 ? ri.samples / fs : 0.0}, {"bytes", ri.bytes}, {"error", ri.error}};
+}
+
 void Engine::stop_recording(const std::string &why) {
   _recording = false;
   if (!_rec.info().active)
     return; // nothing was recording
   _rec.stop();
-  const wsdr::RecInfo ri = _rec.info();
-  const double fs = _rec_fs;
-  json e = {{"type", "recorded"}, {"file", ri.path}, {"samples", ri.samples},
-            {"seconds", fs > 0 ? ri.samples / fs : 0.0}, {"bytes", ri.bytes}};
+  json e = rec_json(_rec.info());
+  e["type"] = "recorded";
+  e.erase("active");
   if (!why.empty())
     e["reason"] = why;
-  if (!ri.error.empty())
-    e["error"] = ri.error;
+  if (e["error"].get<std::string>().empty())
+    e.erase("error");
   _cb.event(e);
   _cb.event(status());
 }
@@ -869,10 +878,7 @@ json Engine::status() const {
   j["ring_dropped"] = _ring.dropped();
   j["rows"] = _rows.load();
   j["dsp_load"] = _dsp_load.load();
-  const wsdr::RecInfo ri = _rec.info();
-  const double rfs = _rec_fs;
-  j["record"] = {{"active", ri.active}, {"file", ri.path}, {"samples", ri.samples},
-                 {"seconds", rfs > 0 ? ri.samples / rfs : 0.0}, {"bytes", ri.bytes}, {"error", ri.error}};
+  j["record"] = rec_json(_rec.info());
   if (const double f = _disk_free; f >= 0) // (sampled on its own thread)
     j["disk_free"] = f;
   j["t"] = now_s();
@@ -1176,10 +1182,11 @@ void Engine::dsp_loop() {
         request_stop("samples were lost (the computer could not keep up); the file ends before the gap");
       } else if (gen == _rec_gen) {
         rec_next = b->meta.seq + 1;
-        if (!_rec.push(b->data.data(), b->bytes)) // (the words: the recorder unpacks SigMF's path itself)
-          request_stop(_rec.failed()    ? "the recording could not be written"
-                       : _rec.dropped() ? "the disk could not keep up; the file ends before the first lost sample"
-                                        : "the stream's banks changed size");
+        // (the words: the recorder unpacks SigMF's path itself; a push refused for neither reason is a
+        // recording that was just stopped)
+        if (!_rec.push(b->data.data(), b->bytes) && (_rec.failed() || _rec.dropped()))
+          request_stop(_rec.failed() ? "the recording could not be written"
+                                     : "the disk could not keep up; the file ends before the first lost sample");
       }
       _ring.release(b);
       busy += std::chrono::duration<double>(clk::now() - t0).count();

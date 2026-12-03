@@ -800,11 +800,12 @@ export function Station(p: {
     : rxState === 'streaming' ? 'dot ok'
     : 'dot bad';
   const stateText = fatal ? 'disconnected' : !connected ? 'connecting…' : opening ? 'starting…' : open ? rxState : lost ? 'unplugged' : 'stopped';
-  const pk48 = prefs.recFormat === 'pk48';
   const rec = status?.record;
+  // the format: a running recording's own (it may come from another window or a script), else the preference
+  const recFormat: RecFormat = recording && rec ? (rec.file.endsWith('.pk48') ? 'pk48' : 'sigmf') : prefs.recFormat;
   // bytes/s: while recording, what it writes; else the format's estimate
-  const recRate = recording && rec && rec.seconds > 1 ? rec.bytes / rec.seconds : fsNow * recBytesPerSample(prefs.recFormat, jaguar3(chip));
-  const recWhat = pk48 ? 'the adapter\'s samples losslessly (pk48, both antennas)' : 'raw IQ (SigMF)';
+  const recRate = recording && rec && rec.seconds > 1 ? rec.bytes / rec.seconds : fsNow * recBytesPerSample(recFormat, jaguar3(chip));
+  const recWhat = recFormat === 'pk48' ? 'the adapter\'s samples losslessly (pk48, both antennas)' : 'raw IQ (SigMF)';
   const diskFree = status?.disk_free ?? 0;
   const secsLeft = diskFree / recRate;
   const lockTitle = locked ? lockedWhy : undefined;
@@ -813,8 +814,8 @@ export function Station(p: {
     ? `Recording needs a continuous span (${spanLabel(contMax)} or less on this adapter); gapped spans sample only part of the time`
     : !recording && rxState !== 'streaming'
       ? 'Available while streaming'
-      : recording && status
-        ? `Recording to ${status.record.file} (${bytes(recRate)}/s${diskFree ? `; ${bytes(diskFree)} free, ~${fmtDur(secsLeft)}` : ''}). Tuning and gain are locked meanwhile.`
+      : recording && rec
+        ? `Recording to ${rec.file} (${bytes(recRate)}/s${diskFree ? `; ${bytes(diskFree)} free, ~${fmtDur(secsLeft)}` : ''}). Tuning and gain are locked meanwhile.`
         : `Record ${recWhat}, about ${bytes(recRate)}/s at this span${diskFree ? `; ${bytes(diskFree)} free (~${fmtDur(secsLeft)})` : ''}`;
 
   // a setting that is on or off: a switch, with what it does under its name
@@ -874,21 +875,22 @@ export function Station(p: {
           <span className="note">At USB 2: 10–40 MHz only gapped. Use a USB 3 port and cable, then replug.</span>
         )}
         {(open || sel) && mode !== 'map' && (
-          <span className="note" title={diskFree ? `${bytes(diskFree)} free where recordings go` : undefined}>
-            {gapped
-              ? `Recording needs a continuous span (${spanLabel(contMax)} or less here)`
-              : `Recording: ${bytes(recRate)}/s${diskFree ? ` · room for ~${fmtDur(secsLeft)}` : ''}`}
-          </span>
-        )}
-        {(open || sel) && mode !== 'map' && (
-          <label className="note" title="SigMF: the antenna shown, as int16 I/Q, for other SDR tools. pk48: what the adapter delivers, both antennas, packed losslessly (wifi-sdr tools/pk48.py reads it)">
-            Format{' '}
-            <select aria-label={`Recording format of view ${name}`} value={prefs.recFormat} disabled={recording}
-              onChange={(e) => updatePrefs({ recFormat: e.target.value as RecFormat })}>
-              <option value="sigmf">SigMF · the antenna shown</option>
-              <option value="pk48">pk48 · both antennas, lossless</option>
-            </select>
-          </label>
+          <>
+            <span className="note" title={diskFree ? `${bytes(diskFree)} free where recordings go` : undefined}>
+              {gapped
+                ? `Recording needs a continuous span (${spanLabel(contMax)} or less here)`
+                : `Recording: ${bytes(recRate)}/s${diskFree ? ` · room for ~${fmtDur(secsLeft)}` : ''}`}
+            </span>
+            {/* (one preference for every view) */}
+            <label className="note" title="SigMF: the antenna shown, as int16 I/Q, for other SDR tools. pk48: what the adapter delivers, both antennas, packed losslessly (wifi-sdr tools/pk48.py reads it)">
+              Format{' '}
+              <select aria-label="Recording format" value={recFormat} disabled={recording}
+                onChange={(e) => updatePrefs({ recFormat: e.target.value as RecFormat })}>
+                <option value="sigmf">SigMF · the antenna shown</option>
+                <option value="pk48">pk48 · both antennas, lossless</option>
+              </select>
+            </label>
+          </>
         )}
       </section>
       {/* Map: the sweep picks its own steps */}

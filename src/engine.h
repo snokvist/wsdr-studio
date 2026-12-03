@@ -112,6 +112,7 @@ private:
   void close_adapter(const std::string &why);
   double disk_free() const;
   void stop_recording(const std::string &why);
+  json rec_json(const wsdr::RecInfo &ri) const;
   // Offset tuning (8812CU 10/20 MHz views): the chip's centre notch (~+-0.6 MHz, deeper at higher
   // rates) is kept out of view by capturing 40 MHz with the radio 10 MHz to the side and showing only
   // the window asked for. hw_for: the radio settings for a view; set_view: remember the view and
@@ -138,8 +139,10 @@ private:
   std::vector<std::unique_ptr<Tap>> _taps;
   Tap *tap(const std::string &kind) const;
   const std::string _rec_dir;
-  wsdr::Recorder _rec;                 // (recorder.h: the core library's, with the studio's file names)
-  std::atomic<double> _rec_fs{0}, _rec_bps{0}; // the recording's sample rate and data bytes per second
+  // (recorder.h: the core library's, with the studio's file names). 4096 banks of words (256 MiB while
+  // recording): ~0.8 s of disk stall at 40 MS/s, as the old int16 queue rode out
+  wsdr::Recorder _rec{4096};
+  std::atomic<double> _rec_fs{0}, _rec_bps{0}; // the recording's sample rate; data bytes/s at most (format)
 
   std::mutex _qm;
   std::condition_variable _qcv;
