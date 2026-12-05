@@ -10,6 +10,8 @@
 //   options: [--port 8073] [--web DIR] [--pid 0xb812] [--freq 5190e6] [--rate 40] [--record-dir DIR]
 //            [--no-usb3] (leave an 8812BU at USB 2; by default Start switches it to USB 3)
 //            [--dev-origin http://localhost:5173]
+//            [--hub] (also serve nodes on the LAN, TCP/UDP 8090) [--node] (join the hub whose beacon is heard)
+//            [--node-url ws://HOST:8090] (join that hub) [--lan-token FILE] (the shared secret; lan_auth.h)
 //   wsdr-studiod --headless-seconds 20 --pid 0xb812 [--freq ..] [--rate ..] [--fft 8192]
 //       engine + DSP only (no server); prints status JSON each second and a summary.
 #include <fcntl.h>
@@ -38,6 +40,8 @@
 #include <vector>
 
 #include "engine.h"
+#include "lan.h"
+#include "lan_auth.h"
 #include "protocol.h"
 #include "server.h"
 
@@ -56,6 +60,8 @@ struct Args {
   uint16_t pid = 0;
   double freq = 0, rate_msps = 0, headless = 0;
   int fft = 0;
+  bool hub = false, node = false; // docs/MULTISTATION.md step 4 (lan.h)
+  std::string node_url, lan_token;
 };
 
 int rate_sel_for(double msps) {
@@ -64,14 +70,6 @@ int rate_sel_for(double msps) {
     if (std::abs(80.0 / (1 << r) - msps) < std::abs(80.0 / (1 << best) - msps))
       best = r;
   return best;
-}
-
-std::string random_token() {
-  std::random_device rd;
-  char b[33];
-  for (int i = 0; i < 16; i++)
-    std::snprintf(b + 2 * i, 3, "%02x", rd() & 0xff);
-  return b;
 }
 
 std::string exe_dir() {
@@ -174,11 +172,23 @@ bool parse(int argc, char **argv, Args &a) try {
     else if (k == "--rate") a.rate_msps = std::stod(v());
     else if (k == "--fft") a.fft = std::stoi(v());
     else if (k == "--headless-seconds") a.headless = std::stod(v());
+    else if (k == "--hub") a.hub = true;
+    else if (k == "--node") a.node = true;
+    else if (k == "--node-url") a.node = true, a.node_url = v();
+    else if (k == "--lan-token") a.lan_token = v();
     else if (k == "-h" || k == "--help") return false;
     else {
       std::fprintf(stderr, "unknown option %s\n", k.c_str());
       return false;
     }
+  }
+  if (a.hub && a.node) {
+    std::fprintf(stderr, "--hub and --node exclude each other (a hub runs its own adapters already)\n");
+    return false;
+  }
+  if (!a.node_url.empty() && !valid_hub_url(a.node_url)) {
+    std::fprintf(stderr, "--node-url must be ws://HOST[:PORT]\n");
+    return false;
   }
   return true;
 } catch (const std::exception &) {
@@ -252,7 +262,8 @@ int main(int argc, char **argv) {
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
-                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] | --headless-seconds N --pid ...\n");
+                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--hub | --node | --node-url ws://HOST:8090] "
+                         "[--lan-token FILE] | --headless-seconds N --pid ...\n");
     return 2;
   }
   if (!a.record_dir.empty()) {
@@ -261,6 +272,14 @@ int main(int argc, char **argv) {
   }
   if (a.headless > 0)
     return run_headless(a);
+  std::string lan_secret;
+  if (a.hub || a.node) { // (before anything starts: a missing secret is a usage error)
+    std::string err;
+    if (!load_lan_token(a.lan_token.empty() ? default_lan_token_file() : a.lan_token, a.hub, lan_secret, err)) {
+      std::fprintf(stderr, "wsdr-studiod: %s\n", err.c_str());
+      return 2;
+    }
+  }
 
   // Single instance (one process owns the adapters): the shell attaches to a running one.
   if (const auto inst = running_instance()) {
@@ -289,7 +308,7 @@ int main(int argc, char **argv) {
 
   net::io_context io;
   ServerOptions so;
-  so.token = random_token();
+  so.token = random_hex(16);
   so.webroot = a.web.empty() ? default_webroot() : a.web;
   so.extra_origins = a.dev_origins;
   std::unique_ptr<Server> srv;
@@ -299,18 +318,25 @@ int main(int argc, char **argv) {
   // not exist is refused. Commands name their stream ("stream", or "slot" as the app sends it; default 0);
   // events carry it as both; row frames in their header (protocol.h). An engine's adapter is known by its
   // efuse MAC ("caps": "mac") wherever it is plugged.
-  constexpr int kSlots = 2, kMaxStreams = 16;
+  constexpr int kSlots = 2; // (kMaxStreams: protocol.h)
   std::map<int, std::unique_ptr<Engine>> engs; // (I/O thread only, like every use of it below)
+  // Step 4 (lan.h): a hub relays its nodes' streams as streams kFirstRemoteStream and up. A node's link to
+  // its hub is one more client of srv once it is up.
+  std::unique_ptr<Hub> hub;
+  std::unique_ptr<NodeLink> link;
   const auto streams = [&] {
     json ids = json::array();
     for (const auto &kv : engs)
       ids.push_back(kv.first);
+    if (hub)
+      for (int s : hub->streams())
+        ids.push_back(s);
     return ids;
   };
   const auto tagged = [](json e, int stream) {
     e["slot"] = stream;
     e["stream"] = stream;
-    return e.dump(-1, ' ', false, json::error_handler_t::replace); // (never throw on bad UTF-8)
+    return dump_safe(e);
   };
   const auto claims = std::make_shared<Claims>();
   const auto add_engine = [&](int i) {
@@ -337,45 +363,64 @@ int main(int argc, char **argv) {
       for (const json &t : e->tap_status())
         srv->send_text(w, tagged(t, i));
     }
+    if (hub)
+      for (std::string &l : hub->snapshot())
+        srv->send_text(w, std::move(l));
   };
   h.on_text = [&](const Server::ClientPtr &c, const std::string &t) {
-    std::weak_ptr<WsClient> w = c;
-    json cmd = json::parse(t, nullptr, false);
-    if (cmd.is_discarded() || !cmd.is_object()) {
-      srv->send_text(w, json{{"type", "error"}, {"kind", "bad_request"}, {"msg", "not a JSON object"}}.dump());
-      return;
+    try {
+      std::weak_ptr<WsClient> w = c;
+      json cmd = json::parse(t, nullptr, false);
+      if (cmd.is_discarded() || !cmd.is_object()) {
+        srv->send_text(w, json{{"type", "error"}, {"kind", "bad_request"}, {"msg", "not a JSON object"}}.dump());
+        return;
+      }
+      const auto reply = [&srv, w](const json &r) { srv->send_text(w, dump_safe(r)); };
+      const auto refuse = [&](const std::string &kind, const std::string &msg) {
+        json e = {{"type", "error"}, {"kind", kind}, {"msg", msg}};
+        if (cmd.contains("id"))
+          e["id"] = cmd["id"];
+        reply(e);
+      };
+      if (!cmd.contains("cmd") || !cmd["cmd"].is_string())
+        return refuse("bad_request", "cmd must be a string");
+      const std::string name = cmd["cmd"];
+      if (name.rfind('_', 0) == 0)
+        return refuse("bad_request", "unknown command"); // internal commands (_lost, _rec_stop) are the engine's own
+      if (name == "rows") { // this client's row frames on or off (a hub pauses its nodes' rows: lan.h)
+        srv->set_rows(c, !cmd.contains("on") || !cmd["on"].is_boolean() || cmd["on"].get<bool>());
+        json r = {{"type", "ack"}, {"cmd", "rows"}};
+        if (cmd.contains("id"))
+          r["id"] = cmd["id"];
+        return reply(r);
+      }
+      int stream = 0;
+      for (const char *k : {"stream", "slot"}) {
+        if (!cmd.contains(k))
+          continue;
+        if (!cmd[k].is_number_integer() || cmd[k].get<int>() < 0 || cmd[k].get<int>() >= kFirstRemoteStream + kMaxRemoteStreams)
+          return refuse("bad_request", std::string(k) + " must be 0.." + std::to_string(kMaxStreams - 1) +
+                                           (hub ? " or a node's stream" : ""));
+        stream = cmd[k].get<int>();
+      }
+      if (cmd.contains("stream") && cmd.contains("slot") && cmd["stream"] != cmd["slot"])
+        return refuse("bad_request", "stream and slot name different engines");
+      if (stream >= kFirstRemoteStream) {
+        if (!hub || !hub->has_stream(stream))
+          return refuse("closed", "no stream " + std::to_string(stream));
+        return hub->submit(stream, std::move(cmd), reply); // (its node answers)
+      }
+      if (!engs.count(stream)) {
+        if (name != "open")
+          return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
+        add_engine(stream);
+        srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
+      }
+      // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
+      engs[stream]->submit(std::move(cmd), reply);
+    } catch (const json::exception &e) { // (a malformed command is refused, never the end of the process)
+      srv->send_text(c, dump_safe({{"type", "error"}, {"kind", "bad_request"}, {"msg", e.what()}}));
     }
-    if (cmd.contains("cmd") && cmd["cmd"].is_string() && cmd["cmd"].get<std::string>().rfind('_', 0) == 0) {
-      json e = {{"type", "error"}, {"kind", "bad_request"}, {"msg", "unknown command"}};
-      if (cmd.contains("id"))
-        e["id"] = cmd["id"];
-      srv->send_text(w, e.dump());
-      return; // internal commands (_lost, _rec_stop) are the engine's own
-    }
-    const auto refuse = [&](const std::string &kind, const std::string &msg) {
-      json e = {{"type", "error"}, {"kind", kind}, {"msg", msg}};
-      if (cmd.contains("id"))
-        e["id"] = cmd["id"];
-      srv->send_text(w, e.dump());
-    };
-    int stream = 0;
-    for (const char *k : {"stream", "slot"}) {
-      if (!cmd.contains(k))
-        continue;
-      if (!cmd[k].is_number_integer() || cmd[k].get<int>() < 0 || cmd[k].get<int>() >= kMaxStreams)
-        return refuse("bad_request", std::string(k) + " must be 0.." + std::to_string(kMaxStreams - 1));
-      stream = cmd[k].get<int>();
-    }
-    if (cmd.contains("stream") && cmd.contains("slot") && cmd["stream"] != cmd["slot"])
-      return refuse("bad_request", "stream and slot name different engines");
-    if (!engs.count(stream)) {
-      if (cmd.value("cmd", "") != "open")
-        return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
-      add_engine(stream);
-      srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
-    }
-    // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
-    engs[stream]->submit(std::move(cmd), [&srv, w](const json &r) { srv->send_text(w, r.dump(-1, ' ', false, json::error_handler_t::replace)); });
   };
   std::string err;
   bool ok = false;
@@ -387,6 +432,20 @@ int main(int argc, char **argv) {
   if (!ok) {
     std::fprintf(stderr, "wsdr-studiod: cannot listen on 127.0.0.1:%u..%u: %s\n", a.port, a.port + 9, err.c_str());
     return 1;
+  }
+  if (a.hub) { // (before the engines: their callbacks may run as soon as they exist)
+    hub = std::make_unique<Hub>(io, lan_secret,
+                                Hub::Callbacks{[&](std::string t) { srv->broadcast_text(std::move(t)); },
+                                               [&](std::vector<uint8_t> &&f) { srv->broadcast_binary(std::move(f)); }});
+    if (!hub->listen(err)) {
+      std::fprintf(stderr, "wsdr-studiod: --hub: cannot listen on TCP/UDP %u: %s\n", kLanPort, err.c_str());
+      return 1;
+    }
+    std::fprintf(stderr, "wsdr-studiod: hub %s: nodes join on TCP %u (beacon UDP %u)\n", hub->id().c_str(), kLanPort, kLanPort);
+  }
+  if (a.node) {
+    link = std::make_unique<NodeLink>(io, *srv, lan_secret, a.node_url, load_or_create_node_id());
+    link->start();
   }
   for (int i = 0; i < kSlots; i++)
     add_engine(i);
@@ -426,6 +485,8 @@ int main(int argc, char **argv) {
     tick.async_wait([&](const boost::system::error_code &ec) {
       if (ec)
         return;
+      if (hub)
+        hub->want_rows(srv->clients() > 0); // (nobody watching: the nodes pause their rows)
       for (const auto &[i, e] : engs) {
         e->poll(); // notices an unplugged adapter
         if (srv->clients()) {
@@ -444,6 +505,8 @@ int main(int argc, char **argv) {
   remove_instance_if_ours(so.token);
   for (auto &kv : engs)
     kv.second.reset(); // closes the adapters before the server goes away
+  link.reset();
+  hub.reset();
   srv.reset();
   return 0;
 }

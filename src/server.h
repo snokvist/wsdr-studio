@@ -23,10 +23,13 @@
 #include <vector>
 
 #include <boost/asio/io_context.hpp>
+#include <boost/beast/core/tcp_stream.hpp>
+#include <boost/beast/websocket/stream.hpp>
 
 namespace studio {
 
 class WsClient;
+using WsStream = boost::beast::websocket::stream<boost::beast::tcp_stream>;
 
 struct ServerOptions {
   uint16_t port = 8073;
@@ -51,6 +54,12 @@ public:
   void broadcast_binary(std::vector<uint8_t> &&frame);
   void broadcast_text(std::string text);
   void send_text(const std::weak_ptr<WsClient> &c, std::string text);
+  // A WebSocket already open and authenticated elsewhere (a node's link to its hub, lan.h) becomes one more
+  // client: on_open, on_text and the broadcasts reach it like a UI's. It gets row frames, never taps'
+  // frames. on_close runs (I/O thread) when it ends. I/O thread only.
+  ClientPtr adopt(WsStream &&ws, std::function<void()> on_close);
+  // Rows on or off for one client ("rows" command): a hub with nobody watching pauses its nodes' rows.
+  void set_rows(const ClientPtr &c, bool on);
   size_t clients() const { return _nclients; }
   uint64_t frames_dropped() const { return _dropped; }
 

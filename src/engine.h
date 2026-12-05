@@ -186,6 +186,7 @@ private:
   } _crop;
   bool _crop_dirty = false;
   std::atomic<bool> _usb3_default{true};
+  std::atomic<int> _assignment{-1}; // status(): the hub's version this stream runs (-1: none)
   // Off by default: the view is what the adapter's own receiver sees (its centre notch included).
   // On: the 8812CU's 10/20 MHz gapped views are offset-tuned to keep the notch out (hw_for).
   std::atomic<bool> _offset_tuning{false};

@@ -113,12 +113,49 @@ unless noted.
 
 ## Next steps (in order)
 
-4. **Node and hub modes.**
-   - `wsdr-studiod --node` dials a hub on the LAN (found by discovery, with one shared LAN token) over the
-     same WebSocket protocol.
-   - The node keeps and runs its last assignment while the hub is away, and reports the version it runs.
-   - `--hub` serves stations and UIs.
-   - The local UI stays as it is.
+4. **Node and hub modes: built** (branch `multistation-node-hub`, `src/lan.{h,cpp}`, `src/lan_auth.{h,cpp}`).
+   - **Usage:**
+     - `wsdr-studiod --hub` creates the shared secret on first use (`~/.config/wsdr-studio/lan-token`,
+       mode 0600) and serves nodes on TCP 8090. It sends a UDP beacon on port 8090 every 2 s.
+     - Copy that file to each node. Then run `wsdr-studiod --node` (the first hub whose beacon it hears) or
+       `--node-url ws://HOST:8090`.
+     - `--hub` and `--node` exclude each other. A hub runs its own adapters as streams 0–15 anyway.
+   - **The link:**
+     - Both sides prove the secret with HMAC-SHA256 over fresh nonces and the TCP connection's two endpoints.
+       The secret never travels, an old exchange can't be replayed, and a host that relays the handshake
+       fails it.
+     - The node then hands the connection to its own Server as one more client. The hub gets what any UI
+       gets (hello, caps, settings, status, events, row frames; taps' frames excluded) and sends the commands
+       a UI sends.
+     - The node's own UI stays as it is.
+   - **At the hub:**
+     - Each (node, node stream) becomes stream 16+ (`kFirstRemoteStream`), carrying `node` and `node_name`.
+       Commands to it go to the node, and the answer comes back with the client's own `id`.
+     - `{"type":"node"}` events report each node up or down, with its adapters.
+     - While no UI client is connected, the hub tells its nodes to pause their rows
+       (`{"cmd":"rows","on":false}`). That saves about 13 Mbit/s per node at 40 MS/s with an FFT of 16384.
+   - **Assignment:** a command may carry `"assignment": N`. Each stream's `status` reports the version of the
+     last accepted open, set, sweep or close. A refused command does not change it; a command without a
+     version (a local change) clears it to −1.
+   - **When the hub goes away:** the node keeps running and dials again: by beacon, or every 1–10 s with
+     `--node-url`.
+   - **Limits:** at most 16 unauthenticated connections, 4 KiB messages and a 5 s handshake before the proof;
+     30 s idle timeouts with pings on both ends. Anything malformed closes that link, never the process.
+   - **Deferred:**
+     - Remote streams are keyed by (node, node stream), not yet by adapter MAC (step 5 re-keys them when the
+       planner deals slots to adapters).
+     - TLS: after the handshake the link is plain TCP on the LAN.
+     - The UI does not show remote streams yet (step 6).
+   - **Checked on the bench host** (the hub, and a node with the 8812CU, as separate instances):
+     - The node joined by beacon. Its streams appeared as 16 and 17 with the CU's MAC, and rows were relayed.
+     - A `set` with assignment 7 retuned the node and was acked, and its status then reported 7. A refused one
+       left it at 7.
+     - Hub restart: the node kept running and joined the new hub. Wrong secret: refused.
+     - Commands to a node that has gone: an `away` error.
+     - Malformed beacons, handshakes and commands (`{"cmd":5}`, `{"type":1}`, 10 KB before the proof): refused,
+       with no crash. Of 30 idle connections, 16 were held, then all were dropped after 5 s.
+     - Rows paused with no UI client (status only, about 1.5 KB/s). `e2e.mjs` still passes, and `test_core` has
+       the SHA-256 (FIPS 180-4) and HMAC (RFC 4231) vectors.
 5. **`plan()`** (port `sweepPlan` to C++).
    - Caps-aware deal-out, and a replan when an adapter is unplugged (its slots move to the others).
    - A **coverage count** per slot, so a slot can be given on purpose to k adapters at different sites.

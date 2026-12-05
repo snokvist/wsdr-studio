@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "server.h"
-#include "protocol.h" // kRowMagic
+#include "lan_auth.h" // same_secret
+#include "protocol.h" // is_row
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/post.hpp>
@@ -46,15 +47,6 @@ bool origin_ok(const ServerOptions &o, beast::string_view origin) {
   return false;
 }
 
-bool same(const std::string &a, const std::string &b) { // constant time for equal lengths
-  if (a.size() != b.size() || a.empty())
-    return false;
-  unsigned char diff = 0;
-  for (size_t i = 0; i < a.size(); i++)
-    diff |= static_cast<unsigned char>(a[i] ^ b[i]);
-  return diff == 0;
-}
-
 // Value of `key` in a query string "a=1&b=2".
 std::string param(beast::string_view list, const std::string &key) {
   for (size_t i = 0; i <= list.size();) {
@@ -76,7 +68,7 @@ std::string query(beast::string_view target) {
   return q == beast::string_view::npos ? std::string() : std::string(target.substr(q + 1));
 }
 
-bool token_ok(const ServerOptions &o, beast::string_view target) { return same(param(query(target), "t"), o.token); }
+bool token_ok(const ServerOptions &o, beast::string_view target) { return same_secret(param(query(target), "t"), o.token); }
 
 const char *mime(const std::string &ext) {
   if (ext == ".html") return "text/html; charset=utf-8";
@@ -96,6 +88,18 @@ const char *mime(const std::string &ext) {
 class WsClient : public std::enable_shared_from_this<WsClient> {
 public:
   WsClient(tcp::socket &&s, Server &srv) : _ws(std::move(s)), _srv(srv) {}
+  // An adopted, already-open WebSocket (Server::adopt): rows only, and on_close when it ends.
+  WsClient(WsStream &&ws, Server &srv, std::function<void()> on_close)
+      : _ws(std::move(ws)), _srv(srv), _rows_only(true), _on_close(std::move(on_close)) {}
+
+  void start_adopted() {
+    _ws.read_message_max(64 * 1024);
+    _srv.add(shared_from_this());
+    if (_srv.handlers().on_open)
+      _srv.handlers().on_open(shared_from_this());
+    read();
+  }
+  void set_rows(bool on) { _rows = on; } // I/O thread
 
   void accept(http::request<http::string_body> req) {
     _ws.set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
@@ -118,13 +122,15 @@ public:
   void send(std::shared_ptr<const std::string> text, std::shared_ptr<const std::vector<uint8_t>> bin) {
     if (_closed)
       return;
+    if (bin && (!_rows || (_rows_only && !is_row(bin->data(), bin->size()))))
+      return; // (rows paused by the client; an adopted link carries no taps' frames)
     if (text && _q.size() >= kMaxQueuedText) {
       close();
       beast::error_code ignored;
       beast::get_lowest_layer(_ws).socket().close(ignored);
       return;
     }
-    const bool tap = bin && !is_row(*bin); // (which queue: decided here, once)
+    const bool tap = bin && !is_row(bin->data(), bin->size()); // (which queue: decided here, once)
     if (tap ? _queued_tap >= kMaxQueuedTap : bin && _queued_bin >= kMaxQueuedBinary) {
       // a slow page: the oldest row (or tap frame) still waiting goes, so what it gets next is the newest
       // picture (the front may be in flight: the one after it)
@@ -194,15 +200,18 @@ private:
       return;
     _closed = true;
     _srv.remove(shared_from_this());
+    if (_on_close)
+      _on_close();
   }
 
-  websocket::stream<beast::tcp_stream> _ws;
+  WsStream _ws;
   Server &_srv;
   beast::flat_buffer _buf;
   std::deque<Out> _q;
   size_t _queued_bin = 0, _queued_tap = 0; // spectrum rows / taps' frames waiting
-  static bool is_row(const std::vector<uint8_t> &b) { return b.size() >= 4 && get_le<uint32_t>(b.data(), 0) == kRowMagic; }
   bool _writing = false, _closed = false;
+  bool _rows_only = false, _rows = true;
+  std::function<void()> _on_close;
 };
 
 class HttpSession : public std::enable_shared_from_this<HttpSession> {
@@ -330,6 +339,16 @@ void Server::accept_next() {
     if (_impl->acc.is_open())
       accept_next();
   });
+}
+
+Server::ClientPtr Server::adopt(WsStream &&ws, std::function<void()> on_close) {
+  auto c = std::make_shared<WsClient>(std::move(ws), *this, std::move(on_close));
+  c->start_adopted();
+  return c;
+}
+
+void Server::set_rows(const ClientPtr &c, bool on) {
+  net::post(_io, [c, on] { c->set_rows(on); });
 }
 
 void Server::add(const ClientPtr &c) {

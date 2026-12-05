@@ -27,7 +27,7 @@ find_package(Threads REQUIRED)
 add_library(kepyur STATIC third_party/kepyur/video.cpp third_party/kepyur/log.cpp)
 
 add_library(studio_core STATIC src/dsp.cpp src/protocol.cpp src/device_scan.cpp src/recorder.cpp src/engine.cpp src/wifi.cpp src/vendor_frames.cpp src/signals.cpp
-            src/tap.cpp src/video.cpp)
+            src/tap.cpp src/video.cpp src/lan_auth.cpp)
 target_include_directories(studio_core PUBLIC src)
 target_link_libraries(studio_core PUBLIC wsdrcore iqdsp kepyur PkgConfig::FFTW3F nlohmann_json::nlohmann_json Threads::Threads)
 target_compile_options(studio_core PRIVATE -Wall -Wextra)
@@ -35,7 +35,7 @@ target_compile_options(studio_core PRIVATE -Wall -Wextra)
 # so a complex product is four multiplies instead of a library call per sample (GCC 11 made every one).
 set_source_files_properties(src/wifi.cpp src/signals.cpp PROPERTIES COMPILE_OPTIONS -fcx-limited-range)
 
-add_executable(wsdr-studiod src/main.cpp src/server.cpp)
+add_executable(wsdr-studiod src/main.cpp src/server.cpp src/lan.cpp)
 target_link_libraries(wsdr-studiod studio_core Boost::headers)
 target_compile_definitions(wsdr-studiod PRIVATE WSDR_STUDIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(wsdr-studiod PRIVATE -Wall -Wextra)
