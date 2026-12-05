@@ -4,7 +4,8 @@
 // adapter's part moves with it, a staring one's updates at its row rate; the first 80 ms after a retune
 // are left out, as the server's step rows do): each adapter keeps the newest value of each MHz, smoothed
 // across rows like the other views' average, and when it was heard, shaded by age, and a floating peak
-// of each MHz (the peak detector's, held and sinking PEAK_DB_S, as the Single view's peak trace). A
+// of each MHz (the peak detector's, held, sinking PEAK_DB_S while heard, as the Single view's peak
+// trace; a swept part holds while its adapter is elsewhere). A
 // MHz's value is the power in that MHz (its bins summed, so adapters with other bin widths agree) with
 // the adapter's fixed gain taken off: dB per MHz at the input, comparable between adapters to within
 // their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
@@ -39,7 +40,7 @@ type Station = {
   // the last row's capture time (UTC s) and first bin: the other antenna's row of the same samples matches both
   rowT: number; rowF0: number; lastWhen: number;
   prev: Float32Array; // per MHz: the smoothed value before this row's samples (the other antenna's row starts from it too)
-  pk: Float32Array; pkT: Float64Array; pkNow: Float32Array; // per MHz: the held peak and when (ms), the newest row's peak
+  pk: Float32Array; // per MHz: the floating peak
   run: string; runAt: number; // the run (gen:step) of the last row and when it started (ms): a retune starts a new one
   fs: number; // its span now (Hz; 0 unknown)
   gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
@@ -57,12 +58,9 @@ function devOf(caps: any): Device | null { // eslint-disable-line @typescript-es
 }
 
 const SETTLE_MS = 80; // a retune's transient (the server's StepHold.kSettle_s)
-const PEAK_DB_S = 10; // how fast a held peak sinks (the Single view's: 0.4 dB a row at 25 rows/s)
-// A station's peak of MHz k at time t: the held one, sunk since, but not under the newest row's
-const peakAt = (s: Station, k: number, t: number) => {
-  const held = s.pk[k] - (PEAK_DB_S * (t - s.pkT[k])) / 1000;
-  return Number.isFinite(s.pkNow[k]) && !(held > s.pkNow[k]) ? s.pkNow[k] : held;
-};
+// How fast a held peak sinks while its MHz is heard (the Single view's: 0.4 dB a row at 25 rows/s); it
+// sinks by the time between rows, at most ROW_MAX_MS a row (a revisit is one row, not the time away)
+const PEAK_DB_S = 10, ROW_MAX_MS = 100;
 
 // Auto scale: a new peak widens it at once; otherwise it moves only when the fit has been 10 dB or more
 // off for this long (live rows refit it many times a second, which made the axis jump)
@@ -100,7 +98,7 @@ export function BandView(p: {
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), pkT: new Float64Array(n), pkNow: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
       m.set(stream, s);
     }
     return s;
@@ -112,8 +110,6 @@ export function BandView(p: {
       s.val = new Float32Array(n).fill(NaN);
       s.prev = new Float32Array(n).fill(NaN);
       s.pk = new Float32Array(n).fill(NaN);
-      s.pkT = new Float64Array(n);
-      s.pkNow = new Float32Array(n).fill(NaN);
       s.at = new Float64Array(n);
     }
     fitRef.current = null;
@@ -158,8 +154,11 @@ export function BandView(p: {
           const perMhz = 10 * Math.log10(1e6 / r.df);
           for (const [k, [lin, linPk, cnt]] of sum) {
             const raw = 10 * Math.log10(lin / cnt) + perMhz - s.gain, rawPk = 10 * Math.log10(linPk / cnt) + perMhz - s.gain;
-            if (!(same && s.at[k] === when)) {
-              s.pkNow[k] = NaN;
+            const pair = same && s.at[k] === when; // (the other antenna's row of the same samples)
+            const sink = pair ? 0 : (PEAK_DB_S * Math.min(ROW_MAX_MS, Math.max(0, when - s.at[k]))) / 1000;
+            if (!(s.pk[k] - sink >= rawPk)) s.pk[k] = rawPk;
+            else s.pk[k] -= sink;
+            if (!pair) {
               // this run's earlier value (heard since the retune): smoothing goes on from it; else it starts here
               s.prev[k] = s.at[k] >= s.runAt ? s.val[k] : NaN;
               s.val[k] = NaN;
@@ -167,11 +166,6 @@ export function BandView(p: {
             }
             const v = Number.isFinite(s.prev[k]) ? sm * s.prev[k] + (1 - sm) * raw : raw;
             if (!(s.val[k] >= v)) s.val[k] = v; // (both antennas: the max)
-            if (!(s.pkNow[k] >= rawPk)) s.pkNow[k] = rawPk;
-            if (!(peakAt(s, k, when) > rawPk)) {
-              s.pk[k] = rawPk;
-              s.pkT[k] = when;
-            }
           }
           s.rowT = r.tUtc;
           s.rowF0 = r.f0;
@@ -245,7 +239,7 @@ export function BandView(p: {
   // The merged floating peak of MHz k: the max over stations heard within the window (NaN: none).
   const mergedPeak = (list: Station[], k: number, now: number, win: number) => {
     let v = NaN;
-    for (const s of list) if (now - s.at[k] < win) { const x = peakAt(s, k, now); if (!(v >= x)) v = x; }
+    for (const s of list) if (now - s.at[k] < win && !(v >= s.pk[k])) v = s.pk[k];
     return v;
   };
   // The two adapters compared: the two picked, or the only two there are.
@@ -439,7 +433,7 @@ export function BandView(p: {
       for (const s of list) if (now - s.at[k] < win) a = Math.min(a, now - s.at[k]);
       return Number.isFinite(v) ? [v, a] : null;
     }, 'all', null);
-    list.forEach((s, i) => lane(1 + i, (k) => (s.at[k] > 0 && now - s.at[k] < win ? [pkLanes ? peakAt(s, k, now) : s.val[k], now - s.at[k]] : null), '', colourOf(s)));
+    list.forEach((s, i) => lane(1 + i, (k) => (s.at[k] > 0 && now - s.at[k] < win ? [pkLanes ? s.pk[k] : s.val[k], now - s.at[k]] : null), '', colourOf(s)));
     if (pair) {
       const [a, b] = pair, row = 1 + list.length;
       for (let x = 0; x < w; x++) {
@@ -473,7 +467,7 @@ export function BandView(p: {
     const list = shown();
     const parts = list.map((s) => {
       const heard = s.at[k] > 0, a = (now - s.at[k]) / 1000;
-      return `${s.label}: ${heard ? `${s.val[k].toFixed(0)} dB/MHz (peak ${peakAt(s, k, now).toFixed(0)}), ${a < 1 ? 'now' : `${a.toFixed(0)} s ago`}${a * 1000 > win ? ' (stale)' : ''}` : 'not heard'}`;
+      return `${s.label}: ${heard ? `${s.val[k].toFixed(0)} dB/MHz (peak ${s.pk[k].toFixed(0)}), ${a < 1 ? 'now' : `${a.toFixed(0)} s ago`}${a * 1000 > win ? ' (stale)' : ''}` : 'not heard'}`;
     });
     if (lanes) {
       const row = Math.floor((e.clientY - r.top) / LANE_H);
@@ -584,7 +578,7 @@ export function BandView(p: {
         <button className={p.showAvg ? 'on' : ''} aria-pressed={p.showAvg} onClick={() => p.toggleTrace('avg')} title="The average per MHz, smoothed (Smoothing), in the colour of the adapter that gave it">
           average
         </button>
-        <button className={p.showPeak ? 'on' : ''} aria-pressed={p.showPeak} onClick={() => p.toggleTrace('peak')} title={`The floating peak per MHz: held, sinking ${PEAK_DB_S} dB/s, as the Single view's peak trace`}>
+        <button className={p.showPeak ? 'on' : ''} aria-pressed={p.showPeak} onClick={() => p.toggleTrace('peak')} title={`The floating peak per MHz: held, sinking ${PEAK_DB_S} dB/s while heard, as the Single view's peak trace`}>
           peak
         </button>
         <button className={layers ? 'on' : ''} aria-pressed={layers} onClick={() => setLayers(!layers)} title="Each adapter's own line under the merged one">
