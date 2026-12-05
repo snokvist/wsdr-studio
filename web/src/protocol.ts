@@ -63,19 +63,21 @@ export type Status = {
   disk_free?: number; // bytes free where recordings go
 };
 export type Row = {
-  slot: number; // view slot (0 = A, 1 = B)
+  // stream: the server's engine (adapter) it is from; slot: the same number, as the views A (0) and B (1)
+  // know it. tUtc: when its samples were captured (s since the Unix epoch, 0 if unknown)
+  slot: number; stream: number; tUtc: number;
   // stepRow: a sweep step's held row (the server's step_hold.h): seq is (pass << 8) | step, t its first sample
   path: number; gapped: boolean; offset: boolean; stepRow: boolean; gen: number; seq: number; bins: number; t: number; f0: number; df: number;
   avg: Float32Array; max: Float32Array;
 };
 
 const MAGIC = 0x57525357;
-const HEADER = 48;
+const HEADER = 64; // version 2 (the server's protocol.h)
 
 export function decodeRow(buf: ArrayBuffer): Row | null {
   if (buf.byteLength < HEADER) return null;
   const v = new DataView(buf);
-  if (v.getUint32(0, true) !== MAGIC || v.getUint16(4, true) !== 1) return null;
+  if (v.getUint32(0, true) !== MAGIC || v.getUint16(4, true) !== 2) return null;
   const bins = v.getUint32(12, true);
   if (bins < 2 || buf.byteLength !== HEADER + 2 * bins) return null;
   const dbMin = v.getFloat32(40, true), dbStep = v.getFloat32(44, true);
@@ -86,7 +88,7 @@ export function decodeRow(buf: ArrayBuffer): Row | null {
     max[i] = dbMin + dbStep * u[bins + i];
   }
   return {
-    slot: (v.getUint8(6) >> 4) & 1, path: v.getUint8(6) & 0x0f, gapped: (v.getUint8(6) & 0x80) !== 0, offset: (v.getUint8(6) & 0x40) !== 0, stepRow: (v.getUint8(6) & 0x20) !== 0, gen: v.getUint8(7), seq: v.getUint32(8, true), bins, t: v.getFloat64(16, true),
+    slot: v.getUint16(56, true), stream: v.getUint16(56, true), tUtc: v.getFloat64(48, true), path: v.getUint8(6) & 0x0f, gapped: (v.getUint8(6) & 0x80) !== 0, offset: (v.getUint8(6) & 0x40) !== 0, stepRow: (v.getUint8(6) & 0x20) !== 0, gen: v.getUint8(7), seq: v.getUint32(8, true), bins, t: v.getFloat64(16, true),
     f0: v.getFloat64(24, true), df: v.getFloat64(32, true), avg, max,
   };
 }

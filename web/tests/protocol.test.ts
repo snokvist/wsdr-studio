@@ -6,8 +6,8 @@ import { decodeRow } from '../src/protocol';
 // The same frame tests/test_core.cpp encodes (test_row_golden): path B of view B, gapped and offset,
 // run 7, seq 258, 4 bins. The two decoders read one wire format.
 const GOLDEN =
-  '57535257' + '0100' + 'd1' + '07' + '02010000' + '04000000' + '000000000000f83f' + '00000070084cf341' + '000000000040af40' +
-  '000016c3' + '9a99193f' + '00' + '53' + 'd9' + 'ff' + '01' + '54' + 'd9' + 'ff';
+  '57535257' + '0200' + 'c1' + '07' + '02010000' + '04000000' + '000000000000f83f' + '00000070084cf341' + '000000000040af40' +
+  '000016c3' + '9a99193f' + '00001040fc54d941' + '0100' + '0000' + '00000000' + '00' + '53' + 'd9' + 'ff' + '01' + '54' + 'd9' + 'ff';
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))).buffer;
 
 test('the row decoder reads the backend’s frame (golden)', () => {
@@ -21,6 +21,8 @@ test('the row decoder reads the backend’s frame (golden)', () => {
   assert.equal(r.seq, 258);
   assert.equal(r.bins, 4);
   assert.equal(r.t, 1.5);
+  assert.equal(r.tUtc, 1700000000.25);
+  assert.equal(r.stream, 1);
   assert.equal(r.f0, 5180e6);
   assert.equal(r.df, 4000);
   const step = 0.6;
@@ -39,7 +41,7 @@ test('a step row (bit 5) is told apart from the stream\u2019s rows', () => {
 });
 
 test('the row decoder refuses a short, a wrong-magic and a wrong-length frame', () => {
-  assert.equal(decodeRow(bytes(GOLDEN).slice(0, 47)), null);
+  assert.equal(decodeRow(bytes(GOLDEN).slice(0, 63)), null);
   assert.equal(decodeRow(bytes('00' + GOLDEN.slice(2))), null);
   assert.equal(decodeRow(bytes(GOLDEN + '00')), null);
 });

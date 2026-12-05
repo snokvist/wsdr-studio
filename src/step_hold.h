@@ -16,20 +16,23 @@ namespace studio {
 class StepHold {
 public:
   static constexpr int kSettle = 2;
-  // the held row of (step, pass); t: the step's first sample (the rows' clock)
-  using Emit = std::function<void(const Row &, int step, uint32_t pass, double t)>;
+  // Which step a row is of: its run, step and pass, and the step's first sample on the rows' clock (t)
+  // and in UTC.
+  struct Step {
+    uint32_t gen = 0;
+    int step = -1;
+    uint32_t pass = 0;
+    double t = 0, t_utc = 0;
+  };
+  using Emit = std::function<void(const Row &, const Step &)>;
 
-  // A row of sweep step `step` (pass, run gen; t: the step's first sample). A row of another run ends
-  // the step held so far (emitted first).
-  void add(const Row &r, uint32_t gen, int step, uint32_t pass, double t, const Emit &emit) {
-    if (_on && gen != _gen)
+  // A row of sweep step s. A row of another run ends the step held so far (emitted first).
+  void add(const Row &r, const Step &s, const Emit &emit) {
+    if (_on && s.gen != _s.gen)
       flush(emit);
     if (!_on) {
       _on = true;
-      _gen = gen;
-      _step = step;
-      _pass = pass;
-      _t = t;
+      _s = s;
     }
     Acc &a = _acc[r.path & 1];
     if (++a.seen <= kSettle)
@@ -53,7 +56,7 @@ public:
       if (a.rows) {
         for (float &v : a.row.avg)
           v /= static_cast<float>(a.rows);
-        emit(a.row, _step, _pass, _t);
+        emit(a.row, _s);
       }
       a = {};
     }
@@ -66,9 +69,7 @@ private:
     Row row; // avg: the sum until flush
   };
   bool _on = false;
-  uint32_t _gen = 0, _pass = 0;
-  int _step = -1;
-  double _t = 0;
+  Step _s;
   Acc _acc[2];
 };
 

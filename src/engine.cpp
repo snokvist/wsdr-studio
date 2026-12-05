@@ -157,11 +157,11 @@ void Engine::poll() {
   // Fatal only when the worker has ended (a retune error is retried and passes).
   const wsdr::RxStatus st = r->status();
   if (st.restarts > _seen_restarts) { // (the only record of why: the stream restarts by itself)
-    std::fprintf(stderr, "wsdr-studiod: view %c: stream fault %llu, restarted: %s\n", 'A' + _slot, static_cast<unsigned long long>(st.restarts), st.last_fault.c_str());
+    std::fprintf(stderr, "wsdr-studiod: stream %d: stream fault %llu, restarted: %s\n", _slot, static_cast<unsigned long long>(st.restarts), st.last_fault.c_str());
     _seen_restarts = st.restarts;
   }
   if (st.reopens > _seen_reopens) {
-    std::fprintf(stderr, "wsdr-studiod: view %c: adapter re-opened after repeated stream faults (%llu so far)\n", 'A' + _slot,
+    std::fprintf(stderr, "wsdr-studiod: stream %d: adapter re-opened after repeated stream faults (%llu so far)\n", _slot,
                  static_cast<unsigned long long>(st.reopens));
     _seen_reopens = st.reopens;
   }
@@ -847,6 +847,7 @@ json Engine::caps() const {
                        {"hw_fs", wsdr::Receiver::rate_of(offset_hw(v, _caps.cu, _offset_tuning).rate_sel)}});
     }
     j["adapter"] = _adapter;
+    j["mac"] = _caps.mac; // the adapter's efuse MAC: who it is wherever it is plugged ("" if unread)
     j["pid"] = _caps.pid;
     j["bus"] = _open_bus;
     j["port"] = _open_port;
@@ -1115,12 +1116,12 @@ void Engine::dsp_loop() {
   Crop applied;          // the crop window in use, and the hardware run it belongs to
   // sweep steps' held rows (step_hold.h), stamped with the step's first sample on the rows' clock
   StepHold hold;
-  double step_t = 0;
-  const auto emit_step = [&](const Row &r, int step, uint32_t pass, double t) {
-    Row s = r;
-    s.step_row = true;
-    s.seq = (pass << 8) | static_cast<uint32_t>(step & 0xff);
-    _cb.row(encode_row(s, t, _slot));
+  StepHold::Step step; // the run's
+  const auto emit_step = [&](const Row &r, const StepHold::Step &s) {
+    Row x = r;
+    x.step_row = true;
+    x.seq = (s.pass << 8) | static_cast<uint32_t>(s.step & 0xff);
+    _cb.row(encode_row(x, s.t, _slot, s.t_utc));
   };
   while (!_dsp_quit) {
     Bank *b = _ring.pop(std::chrono::milliseconds(100));
@@ -1147,8 +1148,10 @@ void Engine::dsp_loop() {
       if (b->meta.gen != gen) {
         hold.flush(emit_step); // the step before ends with its run
         // (BankMeta::t_mono is on the steady clock's epoch; the rows' clock, now_s(), on its own)
-        step_t = now_s() - (std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() -
-                            b->meta.t_mono);
+        step = {b->meta.gen, b->meta.step, b->meta.pass,
+                now_s() - (std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() -
+                           b->meta.t_mono),
+                b->meta.t_utc};
       }
       if (b->meta.step >= 0 && b->meta.gen != gen) // (posted before the rows of the run: one queue per client)
         _cb.event({{"type", "sweep_step"}, {"step", b->meta.step}, {"pass", b->meta.pass}, {"run", b->meta.gen & 0xff},
@@ -1158,9 +1161,10 @@ void Engine::dsp_loop() {
       cfg = b->meta.cfg;
       sp.process(b->data.data(), b->bytes, b->meta, [&](const Row &r) {
         _rows++;
-        _cb.row(encode_row(r, now_s(), _slot));
+        // (t_utc: the bank's last sample, as t is when the row's last samples are processed)
+        _cb.row(encode_row(r, now_s(), _slot, b->meta.t_utc + b->bytes / 8 / b->meta.fs));
         if (b->meta.step >= 0)
-          hold.add(r, b->meta.gen, b->meta.step, b->meta.pass, step_t, emit_step);
+          hold.add(r, step, emit_step);
       });
       // Path A, unpacked once into a pooled buffer that the Wi-Fi finder and the taps that want it share
       // (read-only, no copies; not unpacked at all when nobody takes it). Wi-Fi frames are stamped on the

@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "engine.h"
+#include "protocol.h"
 #include "server.h"
 
 using namespace studio;
@@ -292,22 +293,39 @@ int main(int argc, char **argv) {
   so.webroot = a.web.empty() ? default_webroot() : a.web;
   so.extra_origins = a.dev_origins;
   std::unique_ptr<Server> srv;
-  // Two engines: view slots A (0) and B (1), each owning at most one adapter. Commands name their slot
-  // ("slot", default 0); events carry it; row frames carry it in the path byte (bit 4).
-  constexpr int kSlots = 2;
-  std::array<std::unique_ptr<Engine>, kSlots> engs;
-  const auto tagged = [](json e, int slot) {
-    e["slot"] = slot;
+  // Engines ("streams"), each owning at most one adapter, numbered from 0. Streams 0 and 1 are the app's
+  // views A and B and always exist; a command to a higher stream id creates the engines up to it (each
+  // holds a 32 MiB bank ring, so only on demand), at most kMaxStreams. Commands name their stream
+  // ("stream", or "slot" as the app sends it; default 0); events carry it as both; row frames in their
+  // header (protocol.h). An engine's adapter is known by its efuse MAC ("caps": "mac") wherever it is plugged.
+  constexpr int kSlots = 2, kMaxStreams = 16;
+  std::vector<std::unique_ptr<Engine>> engs;
+  const auto tagged = [](json e, int stream) {
+    e["slot"] = stream;
+    e["stream"] = stream;
     return e.dump(-1, ' ', false, json::error_handler_t::replace); // (never throw on bad UTF-8)
+  };
+  const auto claims = std::make_shared<Claims>();
+  // (I/O thread only, like every other use of engs)
+  const auto add_engine = [&] {
+    const int i = static_cast<int>(engs.size());
+    engs.push_back(std::make_unique<Engine>(
+        Engine::Callbacks{[&](std::vector<uint8_t> &&f) { srv->broadcast_binary(std::move(f)); },
+                          [&, i](const json &e) {
+                            // the adapter list is everyone's; the rest is this stream's
+                            srv->broadcast_text(e.value("type", "") == "devices" ? e.dump() : tagged(e, i));
+                          }},
+        a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims));
+    engs.back()->set_usb3_default(a.usb3); // also for Start pressed in the app
   };
   Server::Handlers h;
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
     const char *home = std::getenv("HOME");
-    srv->send_text(w, json{{"type", "hello"}, {"version", 1}, {"app", "wsdr-studio"}, {"home", home ? home : ""},
-                           {"slots", kSlots}}.dump());
+    srv->send_text(w, json{{"type", "hello"}, {"version", kProtocolVersion}, {"app", "wsdr-studio"}, {"home", home ? home : ""},
+                           {"slots", kSlots}, {"streams", static_cast<int>(engs.size())}, {"max_streams", kMaxStreams}}.dump());
     engs[0]->submit({{"cmd", "scan"}}, nullptr); // broadcasts "devices"; USB enumeration stays off the I/O thread
-    for (int i = 0; i < kSlots; i++) {
+    for (int i = 0; i < static_cast<int>(engs.size()); i++) {
       srv->send_text(w, tagged(engs[i]->caps(), i));
       srv->send_text(w, tagged(engs[i]->settings(), i));
       srv->send_text(w, tagged(engs[i]->status(), i));
@@ -329,19 +347,27 @@ int main(int argc, char **argv) {
       srv->send_text(w, e.dump());
       return; // internal commands (_lost, _rec_stop) are the engine's own
     }
-    int slot = 0;
-    if (cmd.contains("slot")) {
-      if (!cmd["slot"].is_number_integer() || cmd["slot"].get<int>() < 0 || cmd["slot"].get<int>() >= kSlots) {
-        json e = {{"type", "error"}, {"kind", "bad_request"}, {"msg", "slot must be 0 or 1"}};
+    int stream = 0;
+    for (const char *k : {"stream", "slot"}) {
+      if (!cmd.contains(k))
+        continue;
+      if (!cmd[k].is_number_integer() || cmd[k].get<int>() < 0 || cmd[k].get<int>() >= kMaxStreams) {
+        json e = {{"type", "error"}, {"kind", "bad_request"}, {"msg", std::string(k) + " must be 0.." + std::to_string(kMaxStreams - 1)}};
         if (cmd.contains("id"))
           e["id"] = cmd["id"];
         srv->send_text(w, e.dump());
         return;
       }
-      slot = cmd["slot"].get<int>();
+      stream = cmd[k].get<int>();
+      break;
+    }
+    while (static_cast<int>(engs.size()) <= stream) {
+      add_engine();
+      const int i = static_cast<int>(engs.size()) - 1;
+      srv->broadcast_text(tagged(engs[i]->caps(), i)); // a new stream: every client learns of it
     }
     // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
-    engs[slot]->submit(std::move(cmd), [&srv, w](const json &r) { srv->send_text(w, r.dump(-1, ' ', false, json::error_handler_t::replace)); });
+    engs[stream]->submit(std::move(cmd), [&srv, w](const json &r) { srv->send_text(w, r.dump(-1, ' ', false, json::error_handler_t::replace)); });
   };
   std::string err;
   bool ok = false;
@@ -354,17 +380,8 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "wsdr-studiod: cannot listen on 127.0.0.1:%u..%u: %s\n", a.port, a.port + 9, err.c_str());
     return 1;
   }
-  const auto claims = std::make_shared<Claims>();
-  for (int i = 0; i < kSlots; i++) {
-    engs[i] = std::make_unique<Engine>(
-        Engine::Callbacks{[&](std::vector<uint8_t> &&f) { srv->broadcast_binary(std::move(f)); },
-                          [&, i](const json &e) {
-                            // the adapter list is everyone's; the rest is this slot's
-                            srv->broadcast_text(e.value("type", "") == "devices" ? e.dump() : tagged(e, i));
-                          }},
-        a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims);
-    engs[i]->set_usb3_default(a.usb3); // also for Start pressed in the app
-  }
+  while (static_cast<int>(engs.size()) < kSlots)
+    add_engine();
   Engine *eng = engs[0].get(); // the command line opens view A
 
   if (!write_instance(std::to_string(getpid()) + " " + std::to_string(srv->port()) + " " + so.token + "\n"))
@@ -401,7 +418,7 @@ int main(int argc, char **argv) {
     tick.async_wait([&](const boost::system::error_code &ec) {
       if (ec)
         return;
-      for (int i = 0; i < kSlots; i++) {
+      for (int i = 0; i < static_cast<int>(engs.size()); i++) {
         engs[i]->poll(); // notices an unplugged adapter
         if (srv->clients()) {
           json st = engs[i]->status();

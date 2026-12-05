@@ -20,15 +20,14 @@ uint8_t q(float db) {
 }
 } // namespace
 
-std::vector<uint8_t> encode_row(const Row &r, double t, int slot) {
+std::vector<uint8_t> encode_row(const Row &r, double t, int stream, double t_utc) {
   const uint32_t bins = static_cast<uint32_t>(r.avg.size());
   std::vector<uint8_t> b(kRowHeader + 2 * bins);
   put_le<uint32_t>(b, 0, kRowMagic);
   put_le<uint16_t>(b, 4, kProtocolVersion);
-  if (slot < 0)
-    slot = r.slot;
-  put_le<uint8_t>(b, 6, static_cast<uint8_t>(r.path | (slot ? 0x10 : 0) | (r.gapped ? 0x80 : 0) | (r.offset ? 0x40 : 0) |
-                                         (r.step_row ? 0x20 : 0)));
+  if (stream < 0)
+    stream = r.slot;
+  put_le<uint8_t>(b, 6, static_cast<uint8_t>((r.path & 0x0f) | (r.gapped ? 0x80 : 0) | (r.offset ? 0x40 : 0) | (r.step_row ? 0x20 : 0)));
   put_le<uint8_t>(b, 7, r.gen);
   put_le<uint32_t>(b, 8, r.seq);
   put_le<uint32_t>(b, 12, bins);
@@ -37,6 +36,8 @@ std::vector<uint8_t> encode_row(const Row &r, double t, int slot) {
   put_le<double>(b, 32, r.df);
   put_le<float>(b, 40, kDbMin);
   put_le<float>(b, 44, kDbStep);
+  put_le<double>(b, 48, t_utc);
+  put_le<uint16_t>(b, 56, static_cast<uint16_t>(stream)); // (58..63 stay 0)
   for (uint32_t i = 0; i < bins; i++) {
     b[kRowHeader + i] = q(r.avg[i]);
     b[kRowHeader + bins + i] = q(r.max[i]);
@@ -48,7 +49,6 @@ bool decode_row(const uint8_t *p, size_t n, DecodedRow &o) {
   if (n < kRowHeader || get_le<uint32_t>(p, 0) != kRowMagic || get_le<uint16_t>(p, 4) != kProtocolVersion)
     return false;
   o.path = p[6] & 0x0f;
-  o.slot = (p[6] >> 4) & 1;
   o.gapped = (p[6] & 0x80) != 0;
   o.offset = (p[6] & 0x40) != 0;
   o.step_row = (p[6] & 0x20) != 0;
@@ -62,6 +62,8 @@ bool decode_row(const uint8_t *p, size_t n, DecodedRow &o) {
   o.df = get_le<double>(p, 32);
   o.db_min = get_le<float>(p, 40);
   o.db_step = get_le<float>(p, 44);
+  o.t_utc = get_le<double>(p, 48);
+  o.slot = get_le<uint16_t>(p, 56);
   o.avg.resize(o.bins);
   o.max.resize(o.bins);
   for (uint32_t i = 0; i < o.bins; i++) {

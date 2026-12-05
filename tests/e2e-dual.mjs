@@ -22,7 +22,10 @@ ws.onmessage = (m) => {
   if (m.data instanceof ArrayBuffer) {
     const v = new DataView(m.data);
     if (v.getUint32(0, true) !== 0x57525357) return;
-    const slot = (v.getUint8(6) >> 4) & 1, bins = v.getUint32(12, true), f0 = v.getFloat64(24, true), df = v.getFloat64(32, true);
+    if (v.getUint8(6) & 0x20) return; // a sweep step's held row
+    const slot = v.getUint16(56, true);
+    if (slot > 1) return; // (streams past A and B)
+    const bins = v.getUint32(12, true), f0 = v.getFloat64(24, true), df = v.getFloat64(32, true);
     rows[slot].push({ centre: f0 + df * (bins / 2 - 0.5), at: Date.now() });
     if (rows[slot].length > 200) rows[slot].shift();
     return;

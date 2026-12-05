@@ -55,7 +55,7 @@ struct Row {
   bool gapped = false;    // from a gapped run (BankMeta::gapped)
   bool step_row = false;  // a sweep step's held row (step_hold.h), not one of the stream's
   bool offset = false;    // cropped from an offset-tuned capture (the hardware centre is outside)
-  int slot = 0;           // the view it belongs to (0 = A, 1 = B; the engine sets it when encoding)
+  int slot = 0;           // the stream (engine) it belongs to (the engine sets it when encoding)
   double f0 = 0, df = 0;  // Hz of bin 0 (lowest frequency) and bin spacing
   std::vector<float> avg, max; // dBFS, size bins
 };

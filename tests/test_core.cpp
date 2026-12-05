@@ -272,10 +272,11 @@ static void test_reduce_and_frame() {
 }
 
 // The wire format, byte for byte: the same frame is checked by the UI's decoder (web/tests/protocol.test.ts),
-// so the two sides cannot drift apart unnoticed. Path B of view B, gapped and offset, run 7, seq 258.
+// so the two sides cannot drift apart unnoticed. Path B of stream 1, gapped and offset, run 7, seq 258,
+// captured at 1700000000.25 UTC.
 static const char *kGoldenRow =
-    "57535257" "0100" "d1" "07" "02010000" "04000000" "000000000000f83f" "00000070084cf341" "000000000040af40"
-    "000016c3" "9a99193f" "00" "53" "d9" "ff" "01" "54" "d9" "ff";
+    "57535257" "0200" "c1" "07" "02010000" "04000000" "000000000000f83f" "00000070084cf341" "000000000040af40"
+    "000016c3" "9a99193f" "00001040fc54d941" "0100" "0000" "00000000" "00" "53" "d9" "ff" "01" "54" "d9" "ff";
 static void test_row_golden() {
   Row r;
   r.path = 1;
@@ -287,7 +288,7 @@ static void test_row_golden() {
   r.df = 4000;
   r.avg = {-150.f, -100.f, -20.f, 3.f};
   r.max = {-149.4f, -99.7f, -19.9f, 10.f};
-  const auto fr = encode_row(r, 1.5);
+  const auto fr = encode_row(r, 1.5, -1, 1700000000.25);
   std::string hex;
   for (uint8_t b : fr) {
     char h[3];
@@ -299,18 +300,21 @@ static void test_row_golden() {
     std::printf("  got %s\n", hex.c_str());
   DecodedRow d;
   CHECK(decode_row(fr.data(), fr.size(), d) && d.slot == 1 && d.path == 1 && d.gapped && d.offset && d.gen == 7 && d.seq == 258);
-  CHECK(d.bins == 4 && d.t == 1.5 && d.f0 == 5180e6 && d.df == 4000);
+  CHECK(d.bins == 4 && d.t == 1.5 && d.t_utc == 1700000000.25 && d.f0 == 5180e6 && d.df == 4000);
   CHECK(std::abs(d.avg[1] + 100.f) <= kDbStep / 2 + 1e-3f && d.max[3] == kDbMin + 255 * kDbStep); // (clamped at the top)
-  const auto fa = encode_row(r, 1.5, 0); // the engine's slot wins over the row's
+  const auto fa = encode_row(r, 1.5, 0); // the engine's stream wins over the row's
   CHECK(decode_row(fa.data(), fa.size(), d) && d.slot == 0);
+  const auto f9 = encode_row(r, 1.5, 9); // streams past A and B
+  CHECK(decode_row(f9.data(), f9.size(), d) && d.slot == 9);
 }
 
 // StepHold: a sweep step's rows (settle rows left out) -> one held row per antenna when the run ends,
 // avg the mean and max the max; encoded with the step-row bit and (pass << 8) | step.
 static void test_step_hold() {
   StepHold h;
-  std::vector<std::tuple<Row, int, uint32_t, double>> out;
-  const StepHold::Emit emit = [&](const Row &r, int step, uint32_t pass, double t) { out.emplace_back(r, step, pass, t); };
+  std::vector<std::pair<Row, StepHold::Step>> out;
+  const StepHold::Emit emit = [&](const Row &r, const StepHold::Step &s) { out.emplace_back(r, s); };
+  const StepHold::Step s3{7, 3, 2, 10.0, 1.7e9}, s4{8, 4, 2, 10.3, 1.7e9 + 0.3};
   const auto row = [](int path, float a, float m) {
     Row r;
     r.path = path;
@@ -319,16 +323,16 @@ static void test_step_hold() {
     return r;
   };
   for (int i = 0; i < StepHold::kSettle; i++)
-    h.add(row(0, 0.f, 50.f), 7, 3, 2, 10.0, emit); // settle: left out
-  h.add(row(0, -60.f, -40.f), 7, 3, 2, 10.0, emit);
-  h.add(row(0, -50.f, -45.f), 7, 3, 2, 10.0, emit);
-  h.add(row(1, -70.f, -60.f), 7, 3, 2, 10.0, emit); // antenna B: still settling
+    h.add(row(0, 0.f, 50.f), s3, emit); // settle: left out
+  h.add(row(0, -60.f, -40.f), s3, emit);
+  h.add(row(0, -50.f, -45.f), s3, emit);
+  h.add(row(1, -70.f, -60.f), s3, emit); // antenna B: still settling
   CHECK(out.empty());
-  h.add(row(0, -90.f, -90.f), 8, 4, 2, 10.3, emit); // the next run ends step 3
+  h.add(row(0, -90.f, -90.f), s4, emit); // the next run ends step 3
   CHECK(out.size() == 1);
   if (out.size() == 1) {
-    const auto &[r, step, pass, t] = out[0];
-    CHECK(step == 3 && pass == 2 && t == 10.0 && r.path == 0);
+    const auto &[r, st] = out[0];
+    CHECK(st.step == 3 && st.pass == 2 && st.t == 10.0 && st.t_utc == 1.7e9 && r.path == 0);
     CHECK(r.avg[0] == -55.f && r.max[0] == -40.f && r.max[1] == -41.f);
   }
   out.clear();

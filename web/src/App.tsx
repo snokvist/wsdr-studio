@@ -114,7 +114,7 @@ export default function App() {
         if (e.type === 'devices') setDevices(e.devices);
         else if (e.type === 'caps' && e.slot !== undefined)
           setOpenKey((k) => k.map((x, i) => (i === e.slot ? (e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : null) : x)));
-        else if (e.type === 'recorded' && e.slot !== undefined && (!handles.current[e.slot] || leaving.current > 0))
+        else if (e.type === 'recorded' && e.slot !== undefined && e.slot < SLOT_NAME.length && (!handles.current[e.slot] || leaving.current > 0))
           // a view that is not shown (it was stopped on leaving the two-view modes): its note goes to one that is
           handles.current.find((h, i) => h && i !== e.slot)?.notice(`View ${SLOT_NAME[e.slot]}'s recording saved: ${baseName(e.file)} · ${bytes(e.bytes)}`);
       },
