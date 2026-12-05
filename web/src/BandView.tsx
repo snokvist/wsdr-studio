@@ -465,7 +465,7 @@ export function BandView(p: {
         g.fillRect(L - 12 * d, row * lh + 4 * d, 8 * d, lh - 8 * d);
       } else g.fillText(label, L - 4 * d, row * lh + lh - 4 * d);
     };
-    // the lanes' colour (Colour in the top bar): the floating peak (strong signals stand out, however
+    // the lanes' colour (the top bar's max | mean, labelled Lanes here): the floating peak (strong signals stand out, however
     // seldom they send) or the average (how busy a channel is)
     const pkLanes = opts.current.wfMode === 'max';
     lane(0, (k) => {

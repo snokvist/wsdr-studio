@@ -288,10 +288,12 @@ export default function App() {
     if (Math.abs(snap(want) - want) <= 2.5e6 && bandOf(want) === bandOf(va.freq) && bandOf(want) === bandOf(b.freq())) args.freq = snap(want);
     else a.notice(`View B stays: ${(want / 1e6).toFixed(0)} MHz is outside the band`);
     if (Object.keys(args).length) {
+      // say what moved (Compare also takes A's gain: easy to miss with B stopped), from B as it was
+      const vb = views[1]!, moved = args.freq !== undefined && args.freq !== vb.freq;
+      const regain = args.gain_db !== undefined && (args.gain_db !== vb.gain_db || args.agc !== vb.agc);
       b.linkedSet(args);
-      // say what moved (Compare also takes A's gain: easy to miss with B stopped)
-      if (args.freq !== undefined && args.freq !== b.freq())
-        a.notice(`View B → ${(args.freq / 1e6).toFixed(0)} MHz${args.gain_db !== undefined ? `, gain like A (${va.agc ? 'AGC' : `${va.gain_db} dB`})` : ''}`);
+      if (moved || regain)
+        a.notice(`View B → ${((args.freq ?? vb.freq) / 1e6).toFixed(0)} MHz${regain ? `, gain like A (${va.agc ? 'AGC' : `${va.gain_db} dB`})` : ''}`);
     }
   }, [mode, views]); // eslint-disable-line react-hooks/exhaustive-deps
   // Switching modes closes the old one: what the new mode does not show stops. View A carries over
@@ -301,6 +303,9 @@ export default function App() {
   const setMode = (m: Mode) => {
     setConfirm(null);
     if (m === mode) return;
+    // Extend <-> Compare moves B: not while it records or starts (the layout would not match it)
+    const why = dual && isDual(m) ? handles.current[1]?.busy() : null;
+    if (why) return handles.current[0]?.notice(`View B ${why}: the layout stays until it is done`);
     if (m === 'map') {
       const slot = dual ? selSlot : 0;
       if (views[slot]?.recording) return handles.current[slot]?.notice('End the recording first: the sweep retunes this adapter');
@@ -549,7 +554,7 @@ export default function App() {
       else if (k === 'Enter' && !onButton) h?.typeFreq('');
       else if (k === ' ' && !onButton) h?.toggleRun();
       else if ((k === 'l' || k === 'L') && dual) setLock('freq');
-      else if ((k === 'x' || k === 'X') && dual) setMode(mode === 'panorama' ? 'compare' : 'panorama'); // (a recording B stays: the alignment says so)
+      else if ((k === 'x' || k === 'X') && dual) setMode(mode === 'panorama' ? 'compare' : 'panorama');
       else if ((k === 'o' || k === 'O') && mode === 'compare') updatePrefs({ ghost: !prefs.ghost });
       else if (k === '?') setHelp((v) => !v);
       else return;
@@ -624,7 +629,7 @@ export default function App() {
           })}
         </div>
         {dual && (
-          <div className="sub-seg" aria-label="Two views layout">
+          <div className="sub-seg" role="group" aria-label="Two views layout">
             <Seg value={mode as DualMode} options={TWO.map((m) => [m, modeRow(m)[1]])} title="The two views’ layout (X)" onChange={(m) => setMode(m)} />
           </div>
         )}
