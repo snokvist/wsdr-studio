@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The Band view's detail: one adapter's live rows at full resolution, here or on a hub's node, for the
+// The Fleet view's detail: one adapter's live rows at full resolution, here or on a hub's node, for the
 // frequency clicked in the band, drawn as the Single view draws them (display.ts). A sweeping adapter's
 // rows count only while its step holds that frequency, so the waterfall stays on one span; a staring
 // adapter's all count. It only watches: the adapter goes on with its sweep or plan.

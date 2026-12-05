@@ -76,11 +76,13 @@ export type Scale = { dbMin: number; dbMax: number; wfFloor: number };
 export type Tuning = { freq: number; rate_sel: number; gain_db: number; agc: boolean };
 export type Locks = { freq: boolean; span: boolean; gain: boolean };
 export type Mode = 'single' | 'panorama' | 'compare' | 'map' | 'band';
-export const isDual = (m: Mode) => m === 'panorama' || m === 'compare'; // both views shown
+export type DualMode = Extract<Mode, 'panorama' | 'compare'>; // the two-view modes (UI: Extend, Compare)
+export const isDual = (m: Mode): m is DualMode => m === 'panorama' || m === 'compare'; // both views shown
 export type Prefs = {
   smooth: number; wfMode: 'max' | 'avg'; scale: Scale | null; retuned: boolean; fft: number;
   tuning: Tuning | null; tuningB: Tuning | null;  // the last tuning of view A / B
-  mode: Mode; locks: Locks; ghost: boolean;       // two adapters: Panorama (adjacent) or Compare (same channel)
+  mode: Mode; locks: Locks; ghost: boolean;       // two views: Extend ('panorama', adjacent) or Compare (same channel)
+  twoLast: DualMode;                              // the two-view mode the "Two views" button opens
   offsetTuning: boolean;                          // off: show what the adapter sees (notch included)
   sidebar: boolean;                               // sidebar shown
   showAvg: boolean; showPeak: boolean;            // traces drawn
@@ -103,7 +105,7 @@ const bridge = () => (window as unknown as { wsdr?: PrefsBridge }).wsdr?.prefs;
 export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
-    mode: 'single', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
+    mode: 'single', twoLast: 'panorama', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
     sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], wifiMarks: false,
     recFormat: 'sigmf',
   };

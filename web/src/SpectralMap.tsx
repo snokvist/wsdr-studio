@@ -365,7 +365,7 @@ export function SpectralMap(p: {
   // a gapped step samples only part of its listen
   const duty = plan?.gapped ? gappedDuty(plan.fs, (p.dev?.speed_mbps ?? 0) >= 5000) : 1;
   return (
-    <main className="smap" aria-label="Spectral map">
+    <main className="smap" aria-label="Sweep">
       <header className="vhead maphead">
         <span className="mtitle">Spectral Map</span>
         <span className="muted chlabel">
@@ -400,7 +400,7 @@ export function SpectralMap(p: {
             setInfo({ sweeps: 0, last: 0 });
             requestDraw();
           }}
-          title="Start the map afresh"
+          title="Start the sweep afresh"
         >
           Clear map
         </button>

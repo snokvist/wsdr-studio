@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The window: top bar (mode), sidebar (the selected view's settings, the links, the display), and one
-// view (Single) or two (Panorama: side by side in channel order; Compare: stacked, same channel).
+// view (Single), two (Two views: Extend, internally 'panorama', side by side in channel order; Compare:
+// stacked, same channel), the Sweep ('map') or the Fleet ('band').
 // Two-view links: a linked setting changed in either view is applied to the other (the frequency
 // keeps the views' distance).
 import { useEffect, useRef, useState } from 'react';
@@ -16,13 +17,13 @@ import { BandView } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import {
-  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedDuty, isDual, loadPrefs, savePrefs, snap, spanLabel, type Locks, type Mode, type Prefs, type Scale,
+  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedDuty, isDual, loadPrefs, savePrefs, snap, spanLabel, type DualMode, type Locks, type Mode, type Prefs, type Scale,
 } from './util';
 
 // [keys, what, the modes it acts in]
 const ALL: Mode[] = ['single', 'panorama', 'compare', 'map', 'band'];
 const VIEWS: Mode[] = ['single', 'panorama', 'compare'];
-const TWO: Mode[] = ['panorama', 'compare'];
+const TWO: DualMode[] = ['panorama', 'compare'];
 const KEYS: [string, string, Mode[]][] = [
   ['← →', 'tune 5 MHz (Shift: 20 MHz)', VIEWS],
   ['[ ]', 'narrower / wider span (continuous spans; gapped ones are picked in the Span list)', VIEWS],
@@ -33,7 +34,8 @@ const KEYS: [string, string, Mode[]][] = [
   ['Space', 'start / stop the sweep', ['map']],
   ['Ctrl+R', 'Record / end the recording', VIEWS],
   ['L', 'link the frequencies of A and B', TWO],
-  ['O', 'the other view’s overlay', ['compare']],
+  ['X', 'switch Extend ↔ Compare', TWO],
+  ['O', 'overlay the other view (both views)', ['compare']],
   ['Ctrl+B', 'sidebar', ALL],
   ['?', 'this list (Esc closes)', ALL],
   ['Double-click', 'on the spectrum: tune there', VIEWS],
@@ -41,11 +43,16 @@ const KEYS: [string, string, Mode[]][] = [
 ];
 const MODES: [Mode, string, string][] = [
   ['single', 'Single', 'One view'],
-  ['panorama', 'Panorama', 'Two adapters, one picture: B continues where A ends'],
-  ['compare', 'Compare', 'Two adapters on the same frequencies, one above the other'],
+  ['panorama', 'Extend', 'B continues where A ends · one stitched picture'],
+  ['compare', 'Compare', 'B on A’s frequency and gain · one above the other'],
   ['map', 'Sweep', 'One adapter sweeps the band: a heatmap of what each channel had'],
   ['band', 'Fleet', 'The fleet’s adapters (this PC’s added ones and the nodes’) share the band: as each heard it, merged'],
 ];
+
+// The mode bar: "Two views" stands for Extend and Compare (picked beside it; it opens the last one used)
+const BAR = ['single', 'two', 'map', 'band'] as const;
+const modeRow = (m: Mode) => MODES.find((x) => x[0] === m)!;
+const TWO_HINT = `Two views: ${TWO.map((m) => `${modeRow(m)[1]} (${modeRow(m)[2]})`).join(' or ')}; opens the last one used`;
 
 // afterClose: the view is being closed (stopped before the map): its tuning goes back once it is
 // (a set to the closing adapter would be lost, and the close's draft would be the sweep's last step)
@@ -280,7 +287,12 @@ export default function App() {
     // (and in B's own band: an 8812EU in B cannot follow A to 2.4 GHz)
     if (Math.abs(snap(want) - want) <= 2.5e6 && bandOf(want) === bandOf(va.freq) && bandOf(want) === bandOf(b.freq())) args.freq = snap(want);
     else a.notice(`View B stays: ${(want / 1e6).toFixed(0)} MHz is outside the band`);
-    if (Object.keys(args).length) b.linkedSet(args);
+    if (Object.keys(args).length) {
+      b.linkedSet(args);
+      // say what moved (Compare also takes A's gain: easy to miss with B stopped)
+      if (args.freq !== undefined && args.freq !== b.freq())
+        a.notice(`View B → ${(args.freq / 1e6).toFixed(0)} MHz${args.gain_db !== undefined ? `, gain like A (${va.agc ? 'AGC' : `${va.gain_db} dB`})` : ''}`);
+    }
   }, [mode, views]); // eslint-disable-line react-hooks/exhaustive-deps
   // Switching modes closes the old one: what the new mode does not show stops. View A carries over
   // between Single and Two views; B stops for Single; the Sweep takes the selected view's adapter and
@@ -316,7 +328,7 @@ export default function App() {
         ? { mode, freq: v.freq, rate_sel: v.rate_sel, gapped: v.gapped && v.allowGapped, wasOpen: v.open, other: stopped !== null ? { slot: stopped, key: vs[stopped]?.selKey ?? null } : null }
         : null;
     } else if (mode === 'map') leaveMap(m, null);
-    updatePrefs({ mode: m });
+    updatePrefs(isDual(mode) ? { mode: m, twoLast: mode } : { mode: m }); // (the two-view mode left: "Two views" opens it again)
   };
   // Leaving the map: the sweeping view back where it was (or onto the channel picked in the map); in
   // Single only view A is shown, so a sweeping B stops; a view stopped for the map starts again.
@@ -537,6 +549,7 @@ export default function App() {
       else if (k === 'Enter' && !onButton) h?.typeFreq('');
       else if (k === ' ' && !onButton) h?.toggleRun();
       else if ((k === 'l' || k === 'L') && dual) setLock('freq');
+      else if ((k === 'x' || k === 'X') && dual) setMode(mode === 'panorama' ? 'compare' : 'panorama'); // (a recording B stays: the alignment says so)
       else if ((k === 'o' || k === 'O') && mode === 'compare') updatePrefs({ ghost: !prefs.ghost });
       else if (k === '?') setHelp((v) => !v);
       else return;
@@ -599,16 +612,33 @@ export default function App() {
         </button>
         <span className="brand">wsdr-studio</span>
         <div className="seg modes" role="group" aria-label="Mode">
-          {MODES.map(([m, label, hint]) => {
+          {BAR.map((b) => {
+            const m: Mode = b === 'two' ? (dual ? mode : prefs.twoLast) : b;
             const off = m !== mode && (isDual(m) ? devices.length < 2 : m === 'map' && !devices.length);
             return (
-              <button key={m} className={m === mode ? 'on' : ''} aria-pressed={m === mode} disabled={off} title={off ? (m === 'map' ? 'Needs an adapter' : 'Needs a second adapter') : hint} onClick={() => setMode(m)}>
-                {label}
+              <button key={b} className={m === mode ? 'on' : ''} aria-pressed={m === mode} disabled={off}
+                title={off ? (m === 'map' ? 'Needs an adapter' : 'Needs a second adapter') : b === 'two' ? TWO_HINT : modeRow(m)[2]} onClick={() => setMode(m)}>
+                {b === 'two' ? 'Two views' : modeRow(m)[1]}
               </button>
             );
           })}
         </div>
-        <span className="hint">{MODES.find((x) => x[0] === mode)![2]}</span>
+        {dual && (
+          <div className="sub-seg" aria-label="Two views layout">
+            <Seg value={mode as DualMode} options={TWO.map((m) => [m, modeRow(m)[1]])} title="The two views’ layout (X)" onChange={(m) => setMode(m)} />
+          </div>
+        )}
+        <span className="muted ctl-lbl">{inMap ? 'Heatmap' : inBand ? 'Lanes' : 'Waterfall'}</span>
+        <Seg
+          value={prefs.wfMode}
+          options={[['max', 'max'], ['avg', 'mean']]}
+          title="What the colours show: the maximum (short, strong frames stand out, however seldom they send) or the mean (what stays: how busy a channel is)"
+          onChange={(m) => {
+            updatePrefs({ wfMode: m });
+            if (auto && !inBand) fit(m); // the floor depends on it (Fleet fits its own scale; fit() leaves the sweep's alone)
+          }}
+        />
+        <span className="hint">{modeRow(mode)[2]}</span>
         <span className="spacer" />
         <button className="icon" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts (?)" aria-expanded={help} onClick={() => setHelp((v) => !v)}>
           ?
@@ -783,17 +813,6 @@ export default function App() {
                   </button>
                 )}
                 <div className="kv">
-                  <span>{inMap ? 'Map shows' : 'Waterfall'}</span>
-                  <Seg
-                    wide
-                    value={prefs.wfMode}
-                    options={[['max', 'Peaks'], ['avg', 'Mean']]}
-                    title="What the waterfall's colours show: the peaks of each row (short frames stand out) or its mean (what stays)"
-                    onChange={(m) => {
-                      updatePrefs({ wfMode: m });
-                      if (auto) fit(m); // the floor depends on the mode
-                    }}
-                  />
                   {!inMap && ( // the map keeps peaks per listen; nothing to smooth
                     <>
                       <span>Smoothing</span>

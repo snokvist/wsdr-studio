@@ -2,8 +2,9 @@
 
 A desktop app that turns a Realtek RTL8812BU (or RTL8812CU / RTL8812EU) USB Wi-Fi dongle into a live spectrum
 receiver: plug it in, press Start, pick a Wi-Fi channel, watch the spectrum and waterfall. With two
-dongles it shows two views side by side on one axis (Panorama) or stacked on the same channel
-(Compare), and one dongle can sweep a whole band into a heatmap (Spectral Map).
+dongles it shows two views side by side on one axis (Two views: Extend) or stacked on the same
+channel (Two views: Compare), one dongle can sweep a whole band into a heatmap (Sweep), and a fleet
+of dongles, on this PC and on other PCs running as nodes, can share a band between them (Fleet).
 
 - **How it works:** it uses the receive path from [wifi-sdr](https://github.com/snokvist/wifi-sdr),
   which streams the chip's baseband sample ring (LA mode) over USB with custom on-chip code, brought
@@ -38,14 +39,14 @@ waterfall, and the band ruler's bars show the strongest signal per channel.
 
 ![Single view on 2.4 GHz](docs/screenshots/single.webp)
 
-**Panorama:** an 8812CU (A, gapped) and an 8812BU (B) side by side, 80 MHz across UNII-1. The
+**Two views, Extend:** an 8812CU (A, gapped) and an 8812BU (B) side by side, 80 MHz across UNII-1. The
 shaded slot at A's centre is the 8812CU's own notch.
 
-![Panorama across UNII-1](docs/screenshots/panorama.webp)
+![Two views (Extend) across UNII-1](docs/screenshots/panorama.webp)
 
-**Spectral Map:** one 8812BU sweeps all of 5 GHz, ch 68–96 included, one row per sweep.
+**Sweep:** one 8812BU sweeps all of 5 GHz, ch 68–96 included, one row per sweep.
 
-![Spectral Map of 5 GHz](docs/screenshots/map.webp)
+![Sweep of 5 GHz](docs/screenshots/map.webp)
 
 ## Quick start
 
@@ -127,11 +128,14 @@ minutes the disk has room for.
 
 The window needs at least 1280 × 720.
 
-- **Modes** (top bar): **Single** (one view), **Panorama** (two dongles, B continues where A ends:
-  one spectrum and waterfall across both; views far apart get a broken axis), **Compare** (two
-  dongles stacked on the same frequencies, each with the other's trace overlaid), **Map** (one dongle
-  sweeps a range of channels; each sweep is a row of a heatmap). The two-view modes need two
-  dongles.
+- **Modes** (top bar): **Single** (one view); **Two views**, with **Extend** (B continues where A
+  ends: one spectrum and waterfall across both; views far apart get a broken axis) or **Compare** (B
+  on A's frequency and gain, the two stacked, each with the other's trace overlaid; X switches);
+  **Sweep** (one dongle sweeps a range of channels; each sweep is a row of a heatmap); **Fleet** (this
+  PC's dongles added to it and the nodes' share a range by a plan, docs/MULTISTATION.md). Switching
+  mode closes the old one (what the new mode does not show stops; only a recording that would end is
+  asked about). Two views need two dongles. Beside the modes: what the colours show (the waterfall,
+  the heatmap or Fleet's lanes): max or mean.
 - **Each view's header**: ‹ frequency › (type a value, Enter), channel and span, a note when the
   radio centres elsewhere than asked ("requested … · tuned …"), Start / Stop and Rec.
 - **Band ruler** (above the plots): one range at a time (2.4 GHz, 5 GHz, or the 5 GHz sections
@@ -140,7 +144,7 @@ The window needs at least 1280 × 720.
   and UNII-2e) are no Wi-Fi channels; their cells are hatched, and the radio receives there.
 - **Sidebar** (Ctrl+B): Editing A | B (two views), the view's adapter, span and gain (AGC), the links
   between A and B (frequency keeps their distance, span, gain), and the display settings.
-- **Spectral Map**: pick the range and how long each step is listened to (120 ms, 250 ms, 1 s) in
+- **Sweep**: pick the range and how long each step is listened to (120 ms, 250 ms, 1 s) in
   the sidebar. Each channel is heard only while the sweep is on it; the header says how long of how
   often. A click on a channel leaves the map onto it; leaving puts both views back as they were.
   "Gapped N MHz steps" (8812CU: 40 MHz; 8812BU: 80 MHz) takes fewer, wider steps:

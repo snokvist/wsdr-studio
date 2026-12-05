@@ -1046,6 +1046,7 @@ export function Station(p: {
         <span className="spacer" />
         {/* Panorama: one legend on the stitched plot instead */}
         {mode !== 'panorama' && <div className="legend">
+          <span className="muted ctl-lbl">Lines</span>
           {legend.map(([label, colour, on, fn]) => (
             <button key={label} className={on ? 'on' : 'off'} aria-pressed={on} aria-label={label} onClick={fn} title={`${on ? 'Hide' : 'Show'} ${label}${dual && !label.startsWith('Ant') ? ' (both views)' : ''}${
               label === 'peak' ? '. The strongest FFT frame of each row: a burst shorter than a frame reads lower when it straddles two' : ''

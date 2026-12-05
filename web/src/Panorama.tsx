@@ -56,9 +56,10 @@ export function Panorama(p: {
     };
   }, [p.hub]);
   return (
-    <main className="plots pano" aria-label="Panorama: views A and B on one axis">
+    <main className="plots pano" aria-label="Extend: views A and B on one axis">
       {/* one legend for the stitched plot (the traces are both views', in their colours) */}
       <div className="legend pano-legend">
+        <span className="muted ctl-lbl">Lines</span>
         {(
           [
             ['average', p.prefs.showAvg, () => p.updatePrefs({ showAvg: !p.prefs.showAvg })],
