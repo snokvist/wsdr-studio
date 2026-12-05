@@ -17,7 +17,7 @@ import { TURBO } from './colormap';
 import type { Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
-import { mhz } from './util';
+import { mhz, type Scale } from './util';
 
 const AXIS_W = 46; // CSS px gutter on the left, as the other plots (the band ruler above lines up with it)
 const TOP = 22;
@@ -55,7 +55,14 @@ function devOf(caps: any): Device | null { // eslint-disable-line @typescript-es
 
 const SETTLE_MS = 80; // a retune's transient (the server's StepHold.kSettle_s)
 
-export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number; period: number }) {
+// Auto scale: a new peak widens it at once; otherwise it moves only when the fit has been 10 dB or more
+// off for this long (live rows refit it many times a second, which made the axis jump)
+const REFIT_MS = 3000;
+
+export function BandView(p: {
+  hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number; period: number;
+  scale: Scale | null; // the user's scale; null: Auto
+}) {
   const [lo, hi] = RANGES[p.range].edge;
   const n = Math.ceil((hi - lo) / 1e6);
   const spRef = useRef<HTMLCanvasElement>(null);
@@ -71,6 +78,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
   const opts = useRef({ age, layers, diff, wfMode: p.wfMode, smooth: p.smooth });
   const planRef = useRef<PlanEvent>({ on: false });
   const drawRef = useRef<() => void>(() => {});
+  const fitRef = useRef<{ dbMin: number; dbMax: number; off: number } | null>(null); // Auto's scale now; off: since when the fit is away
   useEffect(() => {
     opts.current = { age, layers, diff, wfMode: p.wfMode, smooth: p.smooth };
     requestDraw();
@@ -93,6 +101,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
       s.prev = new Float32Array(n).fill(NaN);
       s.at = new Float64Array(n);
     }
+    fitRef.current = null;
     requestDraw();
   }, [p.range]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -252,8 +261,26 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
       if (Number.isFinite(v)) all.push(v);
     }
     all.sort((a, b) => a - b);
-    const dbMin = all.length > 10 ? Math.floor((all[Math.floor(all.length * 0.2)] - 8) / 5) * 5 : -110;
-    const dbMax = all.length > 10 ? Math.max(dbMin + 30, Math.ceil((all[all.length - 1] + 5) / 5) * 5) : -30;
+    let dbMin: number, dbMax: number;
+    if (p.scale) {
+      ({ dbMin, dbMax } = p.scale);
+    } else {
+      const fMin = all.length > 10 ? Math.floor((all[Math.floor(all.length * 0.2)] - 8) / 5) * 5 : -110;
+      const fMax = all.length > 10 ? Math.max(fMin + 30, Math.ceil((all[all.length - 1] + 5) / 5) * 5) : -30;
+      let f = fitRef.current;
+      if (!f || all.length <= 10) {
+        f = { dbMin: fMin, dbMax: fMax, off: 0 };
+      } else if (fMax > f.dbMax) {
+        f = { dbMin: Math.min(f.dbMin, fMin), dbMax: fMax, off: 0 }; // (a new peak: at once)
+      } else if (Math.abs(fMin - f.dbMin) >= 10 || f.dbMax - fMax >= 10) {
+        if (!f.off) f.off = now;
+        else if (now - f.off > REFIT_MS) f = { dbMin: fMin, dbMax: fMax, off: 0 };
+      } else {
+        f.off = 0;
+      }
+      fitRef.current = f;
+      ({ dbMin, dbMax } = f);
+    }
 
     // spectrum: each station's line (layers), the merged line over them
     const c = sp.getContext('2d')!, H = sp.height, T = TOP * d, ph = H - AXIS_H * d;
