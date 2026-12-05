@@ -294,8 +294,7 @@ json Engine::run(const json &c) {
     wsdr::SweepGrid grid;
     if (c.contains("period_ms")) {
       grid.period_s = num(c, "period_ms", gap_ms + 51, 60000) / 1e3;
-      const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-      grid.t0_utc = c.contains("t0") ? num(c, "t0", 0, 1e11) : std::floor(now) + 2;
+      grid.t0_utc = c.contains("t0") ? num(c, "t0", 0, 1e11) : wsdr::SweepGrid::default_t0();
     } else if (c.contains("t0")) {
       throw CmdError("bad_request", "t0 needs period_ms");
     }
@@ -1114,17 +1113,16 @@ void Engine::dsp_loop() {
   };
   uint64_t rec_next = 0; // next bank seq expected in the file (0 = not started)
   Crop applied;          // the crop window in use, and the hardware run it belongs to
-  // sweep steps' held rows (step_hold.h), stamped with the step's first sample on the rows' clock
+  // sweep steps' held rows (step_hold.h), stamped with the step's first sample
   StepHold hold;
   StepHold::Step step; // the run's
   const auto emit_step = [&](const Row &r, const StepHold::Step &s) {
-    Row x = r;
-    x.step_row = true;
-    x.seq = (s.pass << 8) | static_cast<uint32_t>(s.step & 0xff);
-    _cb.row(encode_row(x, s.t, _slot, s.t_utc));
+    _cb.row(encode_row(r, {s.t, s.t_utc, _slot, s.step, s.pass, true}));
   };
   while (!_dsp_quit) {
     Bank *b = _ring.pop(std::chrono::milliseconds(100));
+    if (!b) // 100 ms without a bank: the run has ended (a grid step waits for its slot, a stop, a fault)
+      hold.flush(emit_step);
     const auto t0 = clk::now();
     if (b) {
       {
@@ -1147,24 +1145,23 @@ void Engine::dsp_loop() {
       }
       if (b->meta.gen != gen) {
         hold.flush(emit_step); // the step before ends with its run
-        // (BankMeta::t_mono is on the steady clock's epoch; the rows' clock, now_s(), on its own)
-        step = {b->meta.gen, b->meta.step, b->meta.pass,
-                now_s() - (std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() -
-                           b->meta.t_mono),
-                b->meta.t_utc};
+        if (b->meta.step >= 0) {
+          step = {b->meta.gen, b->meta.step, b->meta.pass, utc_to_now_s(b->meta.t_utc), b->meta.t_utc};
+          // (posted before the rows of the run: one queue per client)
+          _cb.event({{"type", "sweep_step"}, {"step", b->meta.step}, {"pass", b->meta.pass}, {"run", b->meta.gen & 0xff},
+                     {"centre", b->meta.centre_hz}, {"freq", b->meta.centre_hz + b->meta.shift_hz}, {"fs", b->meta.fs},
+                     {"t", now_s()}});
+        }
       }
-      if (b->meta.step >= 0 && b->meta.gen != gen) // (posted before the rows of the run: one queue per client)
-        _cb.event({{"type", "sweep_step"}, {"step", b->meta.step}, {"pass", b->meta.pass}, {"run", b->meta.gen & 0xff},
-                   {"centre", b->meta.centre_hz}, {"freq", b->meta.centre_hz + b->meta.shift_hz}, {"fs", b->meta.fs},
-                   {"t", now_s()}});
       gen = b->meta.gen;
       cfg = b->meta.cfg;
+      // (a row's t_utc: the bank's last sample, as t is when the row's last samples are processed)
+      const double row_utc = b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs;
       sp.process(b->data.data(), b->bytes, b->meta, [&](const Row &r) {
         _rows++;
-        // (t_utc: the bank's last sample, as t is when the row's last samples are processed)
-        _cb.row(encode_row(r, now_s(), _slot, b->meta.t_utc + b->bytes / 8 / b->meta.fs));
+        _cb.row(encode_row(r, {now_s(), row_utc, _slot, b->meta.step, b->meta.pass}));
         if (b->meta.step >= 0)
-          hold.add(r, step, emit_step);
+          hold.add(r, step, row_utc, emit_step);
       });
       // Path A, unpacked once into a pooled buffer that the Wi-Fi finder and the taps that want it share
       // (read-only, no copies; not unpacked at all when nobody takes it). Wi-Fi frames are stamped on the

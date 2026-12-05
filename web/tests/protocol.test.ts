@@ -7,7 +7,7 @@ import { decodeRow } from '../src/protocol';
 // run 7, seq 258, 4 bins. The two decoders read one wire format.
 const GOLDEN =
   '57535257' + '0200' + 'c1' + '07' + '02010000' + '04000000' + '000000000000f83f' + '00000070084cf341' + '000000000040af40' +
-  '000016c3' + '9a99193f' + '00001040fc54d941' + '0100' + '0000' + '00000000' + '00' + '53' + 'd9' + 'ff' + '01' + '54' + 'd9' + 'ff';
+  '000016c3' + '9a99193f' + '00001040fc54d941' + '0100' + '0300' + '02000000' + '00' + '53' + 'd9' + 'ff' + '01' + '54' + 'd9' + 'ff';
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))).buffer;
 
 test('the row decoder reads the backend’s frame (golden)', () => {
@@ -22,7 +22,9 @@ test('the row decoder reads the backend’s frame (golden)', () => {
   assert.equal(r.bins, 4);
   assert.equal(r.t, 1.5);
   assert.equal(r.tUtc, 1700000000.25);
-  assert.equal(r.stream, 1);
+  assert.equal(r.slot, 1);
+  assert.equal(r.step, 3);
+  assert.equal(r.pass, 2);
   assert.equal(r.f0, 5180e6);
   assert.equal(r.df, 4000);
   const step = 0.6;

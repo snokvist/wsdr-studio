@@ -22,7 +22,6 @@
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -31,6 +30,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <random>
 #include <string>
@@ -293,43 +293,48 @@ int main(int argc, char **argv) {
   so.webroot = a.web.empty() ? default_webroot() : a.web;
   so.extra_origins = a.dev_origins;
   std::unique_ptr<Server> srv;
-  // Engines ("streams"), each owning at most one adapter, numbered from 0. Streams 0 and 1 are the app's
-  // views A and B and always exist; a command to a higher stream id creates the engines up to it (each
-  // holds a 32 MiB bank ring, so only on demand), at most kMaxStreams. Commands name their stream
-  // ("stream", or "slot" as the app sends it; default 0); events carry it as both; row frames in their
-  // header (protocol.h). An engine's adapter is known by its efuse MAC ("caps": "mac") wherever it is plugged.
+  // Engines ("streams"), each owning at most one adapter. Streams 0 and 1 are the app's views A and B and
+  // always exist; an "open" naming another stream (up to kMaxStreams - 1) creates that engine (each holds
+  // a 32 MiB bank ring, so only when it opens an adapter), and every other command to a stream that does
+  // not exist is refused. Commands name their stream ("stream", or "slot" as the app sends it; default 0);
+  // events carry it as both; row frames in their header (protocol.h). An engine's adapter is known by its
+  // efuse MAC ("caps": "mac") wherever it is plugged.
   constexpr int kSlots = 2, kMaxStreams = 16;
-  std::vector<std::unique_ptr<Engine>> engs;
+  std::map<int, std::unique_ptr<Engine>> engs; // (I/O thread only, like every use of it below)
+  const auto streams = [&] {
+    json ids = json::array();
+    for (const auto &kv : engs)
+      ids.push_back(kv.first);
+    return ids;
+  };
   const auto tagged = [](json e, int stream) {
     e["slot"] = stream;
     e["stream"] = stream;
     return e.dump(-1, ' ', false, json::error_handler_t::replace); // (never throw on bad UTF-8)
   };
   const auto claims = std::make_shared<Claims>();
-  // (I/O thread only, like every other use of engs)
-  const auto add_engine = [&] {
-    const int i = static_cast<int>(engs.size());
-    engs.push_back(std::make_unique<Engine>(
+  const auto add_engine = [&](int i) {
+    engs[i] = std::make_unique<Engine>(
         Engine::Callbacks{[&](std::vector<uint8_t> &&f) { srv->broadcast_binary(std::move(f)); },
                           [&, i](const json &e) {
                             // the adapter list is everyone's; the rest is this stream's
                             srv->broadcast_text(e.value("type", "") == "devices" ? e.dump() : tagged(e, i));
                           }},
-        a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims));
-    engs.back()->set_usb3_default(a.usb3); // also for Start pressed in the app
+        a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims);
+    engs[i]->set_usb3_default(a.usb3); // also for Start pressed in the app
   };
   Server::Handlers h;
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
     const char *home = std::getenv("HOME");
     srv->send_text(w, json{{"type", "hello"}, {"version", kProtocolVersion}, {"app", "wsdr-studio"}, {"home", home ? home : ""},
-                           {"slots", kSlots}, {"streams", static_cast<int>(engs.size())}, {"max_streams", kMaxStreams}}.dump());
+                           {"slots", kSlots}, {"streams", streams()}, {"max_streams", kMaxStreams}}.dump());
     engs[0]->submit({{"cmd", "scan"}}, nullptr); // broadcasts "devices"; USB enumeration stays off the I/O thread
-    for (int i = 0; i < static_cast<int>(engs.size()); i++) {
-      srv->send_text(w, tagged(engs[i]->caps(), i));
-      srv->send_text(w, tagged(engs[i]->settings(), i));
-      srv->send_text(w, tagged(engs[i]->status(), i));
-      for (const json &t : engs[i]->tap_status())
+    for (const auto &[i, e] : engs) {
+      srv->send_text(w, tagged(e->caps(), i));
+      srv->send_text(w, tagged(e->settings(), i));
+      srv->send_text(w, tagged(e->status(), i));
+      for (const json &t : e->tap_status())
         srv->send_text(w, tagged(t, i));
     }
   };
@@ -347,24 +352,27 @@ int main(int argc, char **argv) {
       srv->send_text(w, e.dump());
       return; // internal commands (_lost, _rec_stop) are the engine's own
     }
+    const auto refuse = [&](const std::string &kind, const std::string &msg) {
+      json e = {{"type", "error"}, {"kind", kind}, {"msg", msg}};
+      if (cmd.contains("id"))
+        e["id"] = cmd["id"];
+      srv->send_text(w, e.dump());
+    };
     int stream = 0;
     for (const char *k : {"stream", "slot"}) {
       if (!cmd.contains(k))
         continue;
-      if (!cmd[k].is_number_integer() || cmd[k].get<int>() < 0 || cmd[k].get<int>() >= kMaxStreams) {
-        json e = {{"type", "error"}, {"kind", "bad_request"}, {"msg", std::string(k) + " must be 0.." + std::to_string(kMaxStreams - 1)}};
-        if (cmd.contains("id"))
-          e["id"] = cmd["id"];
-        srv->send_text(w, e.dump());
-        return;
-      }
+      if (!cmd[k].is_number_integer() || cmd[k].get<int>() < 0 || cmd[k].get<int>() >= kMaxStreams)
+        return refuse("bad_request", std::string(k) + " must be 0.." + std::to_string(kMaxStreams - 1));
       stream = cmd[k].get<int>();
-      break;
     }
-    while (static_cast<int>(engs.size()) <= stream) {
-      add_engine();
-      const int i = static_cast<int>(engs.size()) - 1;
-      srv->broadcast_text(tagged(engs[i]->caps(), i)); // a new stream: every client learns of it
+    if (cmd.contains("stream") && cmd.contains("slot") && cmd["stream"] != cmd["slot"])
+      return refuse("bad_request", "stream and slot name different engines");
+    if (!engs.count(stream)) {
+      if (cmd.value("cmd", "") != "open")
+        return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
+      add_engine(stream);
+      srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
     }
     // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
     engs[stream]->submit(std::move(cmd), [&srv, w](const json &r) { srv->send_text(w, r.dump(-1, ' ', false, json::error_handler_t::replace)); });
@@ -380,8 +388,8 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "wsdr-studiod: cannot listen on 127.0.0.1:%u..%u: %s\n", a.port, a.port + 9, err.c_str());
     return 1;
   }
-  while (static_cast<int>(engs.size()) < kSlots)
-    add_engine();
+  for (int i = 0; i < kSlots; i++)
+    add_engine(i);
   Engine *eng = engs[0].get(); // the command line opens view A
 
   if (!write_instance(std::to_string(getpid()) + " " + std::to_string(srv->port()) + " " + so.token + "\n"))
@@ -418,10 +426,10 @@ int main(int argc, char **argv) {
     tick.async_wait([&](const boost::system::error_code &ec) {
       if (ec)
         return;
-      for (int i = 0; i < static_cast<int>(engs.size()); i++) {
-        engs[i]->poll(); // notices an unplugged adapter
+      for (const auto &[i, e] : engs) {
+        e->poll(); // notices an unplugged adapter
         if (srv->clients()) {
-          json st = engs[i]->status();
+          json st = e->status();
           st["client_drops"] = srv->frames_dropped();
           srv->broadcast_text(tagged(st, i));
         }
@@ -434,8 +442,8 @@ int main(int argc, char **argv) {
   finished = true; // a late stdin EOF must not signal us during the shutdown below
 
   remove_instance_if_ours(so.token);
-  for (auto &e : engs)
-    e.reset(); // closes the adapters before the server goes away
+  for (auto &kv : engs)
+    kv.second.reset(); // closes the adapters before the server goes away
   srv.reset();
   return 0;
 }
