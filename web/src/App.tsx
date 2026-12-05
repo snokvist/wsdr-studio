@@ -12,6 +12,7 @@ import { BandRuler } from './BandRuler';
 import { OTHER_COLOUR, WIFI_COLOUR } from './display';
 import { Panorama } from './Panorama';
 import { SpectralMap } from './SpectralMap';
+import { BandView } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import {
@@ -19,7 +20,7 @@ import {
 } from './util';
 
 // [keys, what, the modes it acts in]
-const ALL: Mode[] = ['single', 'panorama', 'compare', 'map'];
+const ALL: Mode[] = ['single', 'panorama', 'compare', 'map', 'band'];
 const VIEWS: Mode[] = ['single', 'panorama', 'compare'];
 const TWO: Mode[] = ['panorama', 'compare'];
 const KEYS: [string, string, Mode[]][] = [
@@ -43,6 +44,7 @@ const MODES: [Mode, string, string][] = [
   ['panorama', 'Panorama', 'Two adapters, one picture: B continues where A ends'],
   ['compare', 'Compare', 'Two adapters on the same frequencies, one above the other'],
   ['map', 'Map', 'One adapter sweeps the band: a heatmap of what each channel had'],
+  ['band', 'Band', 'Every adapter that sweeps, here and on the hub’s nodes: the band as each heard it, merged'],
 ];
 
 // afterClose: the view is being closed (stopped before the map): its tuning goes back once it is
@@ -103,6 +105,7 @@ export default function App() {
   const { mode, locks } = prefs;
   const dual = isDual(mode);
   const inMap = mode === 'map';
+  const inBand = mode === 'band';
   const sel = inMap ? mapSlot : dual ? selSlot : 0;
   const now = useRef({ mode, locks, views });
 
@@ -287,8 +290,10 @@ export default function App() {
       const slot = dual ? selSlot : 0;
       if (views[slot]?.recording) return handles.current[slot]?.notice('End the recording first: the map retunes this adapter');
     }
-    if (dual && !isDual(m)) {
-      const other = m === 'single' ? 1 : selSlot ^ 1;
+    // (Band leaves both views running, either may sweep: leaving it for one view, the Map included, asks
+    // about B as well; from Band the Map takes view A, as Single does)
+    if ((dual || mode === 'band') && !isDual(m) && m !== 'band') {
+      const other = m === 'single' || !dual ? 1 : selSlot ^ 1;
       if (views[other]?.locked || openKey[other]) {
         setConfirm({ to: m, slot: other }); // that view is running: ask first
         return;
@@ -496,13 +501,20 @@ export default function App() {
       }
       if (e.ctrlKey) {
         if (k.toLowerCase() === 'b' && !e.shiftKey) toggleSidebar();
-        else if (k.toLowerCase() === 'r' && !e.shiftKey && !typing && !inMap) h?.toggleRec(); // no recording in a sweep
+        else if (k.toLowerCase() === 'r' && !e.shiftKey && !typing && !inMap && !inBand) h?.toggleRec(); // no recording in a sweep
         else return;
         e.preventDefault();
         return;
       }
       if (typing) return; // typing there
       const onButton = !!t.closest('button') && !focusByPointer.current;
+      if (inBand) {
+        // the views are hidden (their adapters sweep): no key may retune or stop them
+        if (k === '?') setHelp((v) => !v);
+        else return;
+        e.preventDefault();
+        return;
+      }
       if (inMap) {
         // the sweep tunes: Space starts or stops it
         if (k === ' ' && !onButton) mapToggle();
@@ -809,7 +821,9 @@ export default function App() {
         <main className="workspace">
           <BandRuler
             views={
-              inMap
+              inBand
+                ? []
+                : inMap
                 ? mapStep
                   ? [{ slot: mapSlot, lo: mapStep.c - mapStep.fs / 2, hi: mapStep.c + mapStep.fs / 2, locked: false, gapped: !!mapPlan?.gapped }]
                   : []
@@ -817,21 +831,21 @@ export default function App() {
                     v && (i === 0 || dual) ? [{ slot: i, lo: v.centre - v.fsNow / 2, hi: v.centre + v.fsNow / 2, locked: v.locked, gapped: v.gapped }] : [],
                   )
             }
-            range={inMap ? mapRange : undefined}
-            bands={bandsOf(inMap ? mapDev : selDev)}
+            range={inMap ? mapRange : inBand ? prefs.bandRange : undefined}
+            bands={inBand ? ['2.4', '5'] : bandsOf(inMap ? mapDev : selDev)}
             sel={sel}
             compact={mode === 'compare'}
             survey={surveyMap}
             nets={nets}
             linkLabel={dual && locks.freq && distLabel ? distLabel.slice(3) : null}
             otherBusy={dual && views[sel ^ 1]?.recording ? `${SLOT_NAME[sel ^ 1]} paused: recording` : null}
-            onTune={(f) => (inMap ? pickFromMap(f) : handles.current[sel]?.tune(f))}
-            onStep={inMap ? () => {} : stepSel}
+            onTune={(f) => (inMap ? pickFromMap(f) : inBand ? undefined : handles.current[sel]?.tune(f))}
+            onStep={inMap || inBand ? () => {} : stepSel}
             onSelect={setSelSlot}
           />
           <div className={`views ${mode}`}>
             {[0, 1]
-              .filter((i) => (inMap ? i === mapSlot || i === mapOther : i === 0 || dual))
+              .filter((i) => (inMap ? i === mapSlot || i === mapOther : i === 0 || dual || (inBand && !!views[1]?.open)))
               .map((i) => (
                 <Station
                   key={i}
@@ -849,6 +863,11 @@ export default function App() {
                   otherWaiting={i === 1 && !!(views[0]?.lost || views[0]?.locked)}
                 />
               ))}
+            {inBand && (
+              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} period={prefs.bandPeriod} scale={prefs.scale}
+                showAvg={prefs.showAvg} showPeak={prefs.showPeak}
+                toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })} />
+            )}
             {inMap && (
               <SpectralMap
                 key={`${mapSlot}:${mapRange}:${prefs.mapDwell}:${planId(mapPlan)}`}

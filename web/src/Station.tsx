@@ -85,7 +85,7 @@ export function Station(p: {
     wifi: false, // the backend finds Wi-Fi frames for this view
   });
   const autoOn = useRef(loadPrefs().scale === null); // Auto scale on (mirrors prefs.scale === null; storage may be blocked)
-  const view = useRef({ ghost: false, other: p.otherSel, map: mode === 'map' }); // for the socket callbacks
+  const view = useRef({ ghost: false, other: p.otherSel, map: mode === 'map' || mode === 'band' }); // for the socket callbacks
   const [home, setHome] = useState('');
   const setRef = useRef<(a: Partial<RxSettings>) => void>(() => {});
 
@@ -567,7 +567,7 @@ export function Station(p: {
   );
   // Wi-Fi frames are found in the backend only while this view shows them (its own waterfall: not in
   // Panorama's stitched plot or the map)
-  const wantWifi = prefs.wifiMarks && mode !== 'panorama' && mode !== 'map';
+  const wantWifi = prefs.wifiMarks && mode !== 'panorama' && mode !== 'map' && mode !== 'band';
   wantWifiRef.current = wantWifi;
   // (sent when this window's wish changes, not when the setting does: two windows that disagree must
   // not keep switching it back and forth)
@@ -627,7 +627,7 @@ export function Station(p: {
   };
   useEffect(() => {
     setRef.current = userSet;
-    view.current = { ghost, other: p.otherSel, map: mode === 'map' };
+    view.current = { ghost, other: p.otherSel, map: mode === 'map' || mode === 'band' };
     if (!ghost) display.current?.setGhost(null);
     link.register(slot, {
       linkedSet: set, tune: tuneTo, req, freq: () => live.current.want ?? live.current.freq,
@@ -874,7 +874,7 @@ export function Station(p: {
         {sel && sel.pid === 0xb812 && open && caps.superspeed === false && (
           <span className="note">At USB 2: 10–40 MHz only gapped. Use a USB 3 port and cable, then replug.</span>
         )}
-        {(open || sel) && mode !== 'map' && (
+        {(open || sel) && mode !== 'map' && mode !== 'band' && (
           <>
             <span className="note" title={diskFree ? `${bytes(diskFree)} free where recordings go` : undefined}>
               {gapped
@@ -894,7 +894,7 @@ export function Station(p: {
         )}
       </section>
       {/* Map: the sweep picks its own steps */}
-      {mode !== 'map' && (
+      {mode !== 'map' && mode !== 'band' && (
         <section className="sbgroup" title={lockTitle}>
           <h3>Span</h3>
           <select

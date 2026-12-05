@@ -156,14 +156,143 @@ unless noted.
        with no crash. Of 30 idle connections, 16 were held, then all were dropped after 5 s.
      - Rows paused with no UI client (status only, about 1.5 KB/s). `e2e.mjs` still passes, and `test_core` has
        the SHA-256 (FIPS 180-4) and HMAC (RFC 4231) vectors.
-5. **`plan()`** (port `sweepPlan` to C++).
-   - Caps-aware deal-out, and a replan when an adapter is unplugged (its slots move to the others).
-   - A **coverage count** per slot, so a slot can be given on purpose to k adapters at different sites.
-6. **Live Band view.**
-   - Built from step rows: the latest row per (slot, stream), shaded by age.
-   - Merged (max across stations), per-station layers, and a difference view (A − B) for two sites on
-     the same frequency.
-   - Click to drill into an adapter's full-rate stream.
+   - **Since then (branch `multistation-band-view`):** remote streams are keyed by the adapter's efuse
+     MAC, wherever it is plugged.
+     - A node stream without an adapter is keyed by node and stream.
+     - An adapter that leaves its stream is announced as `{"type":"caps","open":false,"detached":true}`.
+     - Checked: opening the CU on a node moved it from its placeholder number to its MAC's, and a reopen
+       kept the number.
+5. **Planner: built** (`src/planner.{h,cpp}`, the `plan` command; branch `multistation-band-view`).
+   - **`plan(stretches, adapters)`** is pure and unit-tested.
+     - All adapters step at the same period, so the revisit time is the most steps any adapter takes.
+       The planner finds the fewest steps per adapter that cover the range. Then each adapter that can
+       tune the band (the 8812EU: 5 GHz only), widest span first, gets one contiguous share: as much as
+       it covers in that many steps, ends on whole MHz. An adapter that is not needed gets nothing.
+     - Two 8812BUs at 40 MHz over channels 36-64 and 100-144 (400 MHz): 6 steps each, a 1.8 s revisit
+       at 300 ms per step, against 12 steps and 3.6 s for one, all 400 MHz seen (measured 2026-12-05).
+       Sizing shares by MHz, as first built, gave 7 and 6 steps: the cut after the gap cost a step.
+     - Within its share it steps as the web `sweepPlan` (checked against it), except that a share
+       narrow enough for one step stares. That one step must cover the whole share: a centre on the
+       5 MHz grid within the span's flat part (the first build snapped it without checking and left
+       1 MHz unheard).
+   - **`{"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P}`** applies the plan.
+     - It goes to every open adapter at the hub and on its connected nodes: a `set`, then a `sweep` on
+       one shared grid (`t0`), each carrying the plan's version as `assignment`.
+     - A `plan` event (`assignments`, `revisit_s`) reaches the UIs.
+     - The 2 Hz tick plans again (a new version) when the set of adapters changes: plugged, unplugged, a
+       node joining or leaving.
+     - `{"cmd":"plan","stop":true}` stops the sweeps.
+   - **Checked**, with the BU at the hub and the CU on a node over 36–80:
+     - v1 gave the BU 5170–5380 MHz and the CU 5380–5410 MHz, 7 steps each.
+     - Stopping the node gave v2 within 0.3 s, the BU alone over the whole range.
+     - Its return gave v3, shared again.
+     - Each adapter's status reported the version it ran.
+   - **Not done:**
+     - A coverage count per slot (k adapters on purpose).
+     - Gapped spans in a plan.
+     - Keeping each adapter in its bring-up band (IQK).
+6. **Band view: built** (`web/src/BandView.tsx`, mode **Band**).
+   - **Data:** every live row of every stream, local and remote, as Panorama takes them. Each adapter
+     keeps, per MHz, the newest power in that MHz and when it was heard.
+     - A staring adapter updates its part at its row rate (25 rows/s); a sweeping one updates each part
+       while it is on that step. (First built from the server's held step rows, one per step: a part
+       refreshed once a pass, and a staring adapter showed nothing.)
+     - The Mean line is smoothed across a run's rows by the Smoothing setting, as in the other views.
+     - The first 80 ms after a retune are left out (the server's step rows do the same).
+     - Checked with two 8812BUs: both staring at 5190 MHz, and both sweeping ch 36-48 in lockstep, the
+       lines track each other live, with some differences between the two (antennas).
+     - Its bins are summed, so a 5 MS/s and a 40 MS/s adapter agree.
+     - Its fixed gain is taken off; with AGC the gain stays in.
+     - Checked: the BU and the CU agree within a few dB on quiet channels, where they were about 20 dB
+       apart in raw dBFS per bin.
+   - **Display:**
+     - The merged spectrum (the max over adapters heard within 10 s / 1 min / 5 min), with each adapter's
+       line as a layer.
+     - One lane per adapter, faded by age, under a merged lane.
+     - An A − B difference lane for two picked adapters.
+     - A table with each adapter's plan share and when its last row came.
+     - Two traces, toggled by the same average / peak buttons as the other views: the average (smoothed,
+       in the colour of the adapter that gave it; what A − B and the layers use) and a floating peak
+       (the peak detector per MHz, held and sinking 10 dB/s by time, so a swept part sinks between
+       visits and is caught again on the next pass). The lanes show the floating peak by default (strong signals stand out, however seldom they send), or the average (how busy each channel is), with their own toggle.
+     - A coverage readout over the plot: over the plan's range (or what has been heard), how often
+       every MHz is heard (the stalest, held 3 s, up to the half second), or how many MHz were not
+       heard within the window. Two 8812BUs over all of 5 GHz (11 and 10 steps at 300 ms): "every MHz
+       of the plan heard at least every 3.5 s".
+     - Click-through: a click on the plot (or an adapter's lane) opens that frequency's live rows at
+       full resolution under the plot (`BandDetail.tsx`, drawn as the Single view), from the adapter
+       heard there most recently; buttons switch to the others that heard it, remote ones included. A
+       sweeping adapter's rows count only while its step holds the frequency. It only watches.
+   - **Controls:** Plan / Stop plan, and a per-adapter Sweep when no plan runs.
+   - **An A − B readout** gives the median difference of two adapters within the window, with signals
+     (6 dB over each one's own floor) and the noise floor kept apart.
+   - **Levels across rates and units** (2026-12-05, 8812BU at 20 dB fixed gain, Mean detector unless
+     noted; the CU was on a USB 2 port, so 5 MS/s only):
+     - **Signals convert right at every rate.** The ch 36 AP's beacon peak-hold, 5186–5187.5 MHz, centre
+       5185 MHz, per MHz:
+
+       | Rate | 40 MS/s | 20 MS/s | 10 MS/s | 5 MS/s |
+       |---|---|---|---|---|
+       | Round 1 | −11.7 | −12.3 | −12.3 | −12.9 dBFS |
+       | Round 2 | −11.1 | −12.9 | −11.7 | −12.9 dBFS |
+
+       Per bin it falls about 3 dB per halving: the chain keeps the power.
+     - **The noise floor is higher at narrow spans.** In the same MHz (5346.5–5347.8, a quiet channel),
+       per MHz, the same in both rounds:
+
+       | Rate | 40 MS/s | 20 MS/s | 10 MS/s | 5 MS/s |
+       |---|---|---|---|---|
+       | Noise per MHz | −57.7 | −56.5 | −55.6 | −52.6 dBFS |
+
+       Per bin it falls only 4 dB from 40 to 5 MS/s, not 9. This is the receiver's narrow modes, not the
+       display. The Band view warns when two compared adapters run different spans.
+     - **Two units at the same span agree.**
+       - 8812CU at 5 MS/s in that MHz: −53.2, against the BU's −52.6.
+       - Both sweeping ch 36–48 in lockstep at 5 MS/s: noise floor A − B 0.0 dB, signals +2.2 dB (spread
+         4.3 dB).
+     - **Gain settings are not exact dB.** They are steps of each chip's gain table. Measured at 2.4 GHz
+       on the same signal, 30/20/10/0:
+       - The 8812BU moved 11, 6 and 12 dB per step.
+       - The 8812CU moved about 6 dB from 30 to 20 (it was clipping), then 21 dB from 20 to 10, then
+         43 dB from 10 to 0 with the C3 close.
+       - "Gain removed" is only good when the adapters compared run the same setting. The Band view
+         warns when they don't.
+     - **2.4 GHz, ESP32-C3 at 1 m from both** (1 Mb/s ESP-NOW, 5 dBm, 300 frames/s, gain 20, 5 MS/s at
+       2437 MHz, mean per MHz):
+       - Steady with the C3 off: the BU −32.0 and the CU −38.6 dBFS. The BU's floor is about 7 dB higher.
+       - With the C3 sending, the CU rose by 30 dB (−8.8 and −6.5 in two rounds). The BU rose by only
+         0.5–3 dB (−28.8 and −31.5).
+       - Both antennas alike. This 8812BU hears 2.4 GHz about 25 dB worse than the 8812CU here: mostly
+         its antennas and their orientation (a second 8812BU heard the C3 6 dB better), not the display. Earlier T-Display-S3 and C3 tests found the same weak link into
+         it.
+       - Peak-hold is no good for this at the desk: nearby bursts moved it by up to 12 dB between runs at
+         the same settings.
+       - With the C3 close, the CU clipped (a reading stuck at +5.7 dBFS/MHz at any gain).
+     - **8812BU against 8812BU** (2026-12-05; both USB 3, gain 20, same moments, different antennas
+       and orientations):
+       - 5 GHz, 40 MS/s at 5190 MHz, channels 36-48, mean per MHz in four 6 MHz stretches, two rounds:
+         within 2.4 dB on both antennas where there is traffic. Up to 5-7 dB apart in the quiet top
+         stretch (5202-5208 MHz), where antenna pattern and weak, bursty signals dominate. Peaks within
+         2.4 dB everywhere.
+       - 2.4 GHz, C3 at 300 frames/s, 5 MS/s at 2437 MHz: the second BU rose 7 dB on both antennas,
+         the first 1 dB. Floors with the C3 off: within 2.4 dB on antenna A, 9.7 dB apart on B.
+       - The units agree. What differs is the antennas: their type and orientation set 2.4 GHz
+         reception (the owner's dongles differ in both). A calibration offset per MAC would carry the
+         antenna as mounted, so it holds only while the antenna stays as it was.
+     - **Not calibrated.** Levels are relative to each adapter's own dBFS less its nominal gain. They are
+       not corrected for antenna, cable or unit. A calibration would be per adapter (MAC), band and gain
+       setting, and covers the antenna as mounted.
+       - A per-adapter offset needs a steady source both hear at once. The desk's pixel-clock lines were
+         too weak on 2026-12-05 (1–5 dB over the floor).
+       - An ESP32-C3 sending frames at 2.4 GHz is the next check.
+   - **Not done:**
+     - A remote stream in the Single / Compare views (they hold this host's two streams): for the
+       mode rework. The Band view's click-through shows one meanwhile.
+     - Per-adapter calibration offsets (stored by MAC at the hub).
+     - **Gapped spans in a plan: deferred.** Multi-station is meant for 8812BUs at USB 3, which have
+       40 MHz continuous. Only a USB 2-only adapter (the 8812CU) would need gapped spans: 20 MHz gapped
+       matched the BU's floor and read beacons the same as 5 MHz continuous. 40 MHz gapped missed
+       beacons in one of two rounds.
 7. **Faster hops.** Option 1 is in: about 21 ms per step. Two further options from the bench, both on the
    streamer side:
    - **Persistent reader:** don't cancel and re-post the URBs, and don't reload the CPU program, between

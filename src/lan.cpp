@@ -102,18 +102,25 @@ struct Hub::Impl {
   udp::socket beacon;
   net::steady_timer beacon_timer, accept_timer;
 
+  // A remote stream is an adapter, known by its efuse MAC wherever it is plugged (MULTISTATION.md), or
+  // a node's stream while it holds no adapter ("NODE/N"). Its number stays while the hub runs.
   struct Remote {
-    std::string node;
-    int node_stream = 0;
+    std::string key;
+    std::string node;     // the node it is on (kept while that node is away)
+    int node_stream = -1; // its stream there; -1: on no node now
     json caps, settings, status; // last seen, for a new UI client
   };
-  std::map<int, Remote> remotes;                              // hub stream -> its node's stream
+  std::map<int, Remote> remotes;                              // hub stream -> where it is
+  std::map<std::string, int> by_key;                          // key -> hub stream
+  std::map<std::string, std::map<int, int>> bound;            // node -> its stream -> hub stream
   std::map<std::string, std::shared_ptr<NodeSession>> nodes; // connected (authenticated) nodes
+  std::map<std::string, std::chrono::steady_clock::time_point> clash_logged; // node-ids two hosts share: last logged
   std::map<std::string, json> node_info;                     // node -> last {"type":"node",...}
   struct Pending {
     std::function<void(const json &)> reply;
     json id; // the UI client's own id
     const NodeSession *session;
+    int stream; // the hub stream it was for (an answer names this one, whatever the node stream holds by then)
   };
   std::map<uint64_t, Pending> pending;
   uint64_t next_rid = 1;
@@ -124,18 +131,64 @@ struct Hub::Impl {
       : io(io), secret(std::move(s)), id(random_hex(8)), cb(std::move(c)), acc(io), beacon(io), beacon_timer(io),
         accept_timer(io) {}
 
-  // The hub stream of (node, node stream); -1 for a node stream out of range or when all are taken.
+  // The hub stream now on (node, node stream); -1 for a node stream out of range or when all are taken.
   int stream_for(const std::string &node, int ns) {
     if (ns < 0 || ns >= kMaxStreams)
       return -1;
-    for (const auto &[s, r] : remotes)
-      if (r.node == node && r.node_stream == ns)
-        return s;
-    if (remotes.size() >= static_cast<size_t>(kMaxRemoteStreams))
-      return -1;
-    const int s = kFirstRemoteStream + static_cast<int>(remotes.size());
-    remotes[s] = Remote{node, ns, {}, {}, {}};
+    const auto &b = bound[node];
+    const auto it = b.find(ns);
+    return it != b.end() ? it->second : bind(node, ns, node + "/" + std::to_string(ns));
+  }
+  // (node, node stream) now carries key (its caps named the adapter): the stream numbered for key moves
+  // there, and what was there before, or where key was before, is left on no node.
+  // mac: key is an efuse MAC. Two open adapters reporting one MAC (clones) are told apart by where they
+  // are, rather than taking the number from each other at every caps.
+  int bind(const std::string &node, int ns, std::string key, bool mac = false) {
+    if (const auto k = by_key.find(key); mac && k != by_key.end()) {
+      const Remote &o = remotes[k->second];
+      const std::string *om = str(o.caps, "mac");
+      if (o.node_stream >= 0 && (o.node != node || o.node_stream != ns) && open_caps(o.caps) && om && *om == key)
+        key += "@" + node + "/" + std::to_string(ns);
+    }
+    int s;
+    if (const auto k = by_key.find(key); k != by_key.end()) {
+      s = k->second;
+    } else {
+      if (remotes.size() >= static_cast<size_t>(kMaxRemoteStreams)) {
+        if (const auto it = bound[node].find(ns); it != bound[node].end())
+          detach(it->second); // (what was there is not there now; the new one gets no number)
+        return -1;
+      }
+      s = kFirstRemoteStream + static_cast<int>(remotes.size());
+      remotes[s].key = key;
+      by_key[key] = s;
+    }
+    auto &b = bound[node];
+    if (const auto it = b.find(ns); it != b.end() && it->second != s)
+      detach(it->second);
+    Remote &r = remotes[s];
+    if (r.node_stream >= 0 && (r.node != node || r.node_stream != ns))
+      detach(s); // (it moved: another port or node)
+    r.node = node;
+    r.node_stream = ns;
+    b[ns] = s;
     return s;
+  }
+  void detach(int s) {
+    Remote &r = remotes[s];
+    if (r.node_stream < 0)
+      return;
+    bound[r.node].erase(r.node_stream);
+    r.node_stream = -1;
+    r.caps = r.settings = r.status = json();
+    cb.event(dump_safe({{"type", "caps"}, {"open", false}, {"stream", s}, {"slot", s}, {"node", r.node}, {"node_name", node_name(r.node)},
+                        {"detached", true}}));
+  }
+  static bool open_caps(const json &c) {
+    if (!c.is_object())
+      return false;
+    const auto o = c.find("open");
+    return o != c.end() && o->is_boolean() && o->get<bool>();
   }
   std::string node_name(const std::string &node) const {
     const auto it = node_info.find(node);
@@ -144,6 +197,7 @@ struct Hub::Impl {
   }
   void accept();
   void send_beacon();
+  bool admit(const std::string &node, const std::string &host);
   void node_up(const std::shared_ptr<NodeSession> &s);
   void node_down(const NodeSession *s);
   void fail_pending(const NodeSession *s);
@@ -154,7 +208,7 @@ struct Hub::Impl {
 class NodeSession : public std::enable_shared_from_this<NodeSession> {
 public:
   NodeSession(tcp::socket &&s, Hub::Impl &hub) : _ws(std::move(s)), _hub(hub), _timer(hub.io) {}
-  std::string node, name;
+  std::string node, name, host; // host: the node's address (a reconnect comes from the same one)
 
   // (counted in hub.unauthed until it authenticates or closes)
   void accept(http::request<http::string_body> req) {
@@ -246,6 +300,9 @@ private:
     const std::string link = endpoint(sock.remote_endpoint(e1)) + ">" + endpoint(sock.local_endpoint(e2));
     if (e1 || e2 || !same_secret(*proof, node_proof(_hub.secret, _nonce, *nn, *n, link)))
       return false;
+    host = sock.remote_endpoint(e1).address().to_string();
+    if (!_hub.admit(*n, host))
+      return false;
     node = *n;
     name = nm && !nm->empty() ? nm->substr(0, 64) : node;
     _authed = true;
@@ -328,6 +385,26 @@ void Hub::Impl::send_beacon() {
   });
 }
 
+// A second link of a node-id from another host while the first one is up: two nodes share the id (a
+// cloned SD card or VM image copies config_dir()/node-id). The first keeps its place; the second is
+// refused (each would otherwise drop the other's link, over and over). From the same host it is a
+// reconnect: node_up() replaces the old link.
+bool Hub::Impl::admit(const std::string &node, const std::string &host) {
+  const auto it = nodes.find(node);
+  if (it == nodes.end() || it->second->host == host)
+    return true;
+  const auto now = std::chrono::steady_clock::now();
+  auto &logged = clash_logged[node];
+  if (now - logged > std::chrono::minutes(1)) {
+    logged = now;
+    std::fprintf(stderr,
+                 "wsdr-studiod: hub: node-id %s is already up from %s; %s, which uses it too, is refused. Two nodes "
+                 "share a node-id (a copied image?): on one, delete ~/.config/wsdr-studio/node-id and restart it\n",
+                 node.c_str(), it->second->host.c_str(), host.c_str());
+  }
+  return false;
+}
+
 void Hub::Impl::node_up(const std::shared_ptr<NodeSession> &s) {
   if (auto it = nodes.find(s->node); it != nodes.end()) { // the same node again (or two sharing a node-id)
     std::fprintf(stderr, "wsdr-studiod: hub: node %s joined again; its previous link is dropped\n", s->node.c_str());
@@ -348,6 +425,12 @@ void Hub::Impl::node_down(const NodeSession *s) {
     return; // (replaced by a newer link of the same node)
   nodes.erase(it);
   fail_pending(s);
+  // its adapters are on no node now (back, they bind again by MAC and keep their numbers)
+  std::vector<int> held;
+  for (const auto &[ns, hs] : bound[s->node])
+    held.push_back(hs);
+  for (int hs : held)
+    detach(hs);
   node_info[s->node]["state"] = "down";
   cb.event(dump_safe(node_info[s->node]));
 }
@@ -373,7 +456,7 @@ void Hub::Impl::from_node(const NodeSession &s, json e) {
     if (!p->second.id.is_null())
       e["id"] = p->second.id;
     if (const auto st = e.find("stream"); st != e.end() && st->is_number_integer())
-      e["stream"] = e["slot"] = stream_for(s.node, st->get<int>());
+      e["stream"] = e["slot"] = p->second.stream;
     p->second.reply(e);
     pending.erase(p);
     return;
@@ -388,7 +471,22 @@ void Hub::Impl::from_node(const NodeSession &s, json e) {
     return;
   }
   const auto st = e.find("stream");
-  const int hs = st != e.end() && st->is_number_integer() ? stream_for(s.node, st->get<int>()) : -1;
+  if (st == e.end() || !st->is_number_integer() || st->get<int>() < 0 || st->get<int>() >= kMaxStreams)
+    return;
+  const int ns = st->get<int>();
+  int hs;
+  if (*type == "caps") { // which adapter the node's stream holds now
+    const std::string *mac = str(e, "mac");
+    const auto &b = bound[s.node];
+    if (mac && !mac->empty())
+      hs = bind(s.node, ns, *mac, true);
+    else if (const auto it = b.find(ns); it != b.end() && !open_caps(e))
+      hs = it->second; // closed (stopped, unplugged): still the adapter it held, until another opens there
+    else
+      hs = bind(s.node, ns, s.node + "/" + std::to_string(ns));
+  } else {
+    hs = stream_for(s.node, ns);
+  }
   if (hs < 0)
     return;
   e["stream"] = e["slot"] = hs;
@@ -464,10 +562,12 @@ void Hub::submit(int stream, json cmd, std::function<void(const json &)> reply) 
   const auto &r = _impl->remotes.at(stream);
   const json id = cmd.contains("id") ? cmd["id"] : json();
   const auto n = _impl->nodes.find(r.node);
+  if (r.node_stream < 0)
+    return reply(error_reply("away", "adapter " + r.key + " is on no node now", id));
   if (n == _impl->nodes.end())
     return reply(error_reply("away", "node " + _impl->node_name(r.node) + " is not connected", id));
   const uint64_t rid = _impl->next_rid++;
-  _impl->pending[rid] = {std::move(reply), id, n->second.get()};
+  _impl->pending[rid] = {std::move(reply), id, n->second.get(), stream};
   cmd.erase("slot");
   cmd["id"] = rid;
   cmd["stream"] = r.node_stream;
@@ -479,9 +579,22 @@ std::vector<std::string> Hub::snapshot() const {
   for (const auto &[n, info] : _impl->node_info)
     v.push_back(dump_safe(info));
   for (const auto &[s, r] : _impl->remotes)
-    for (const json *e : {&r.caps, &r.settings, &r.status})
+    for (const json *e : {&r.caps, &r.settings, &r.status}) // (empty for one on no node now)
       if (!e->is_null())
         v.push_back(dump_safe(*e));
+  return v;
+}
+
+bool Hub::reachable(int stream) const {
+  const auto it = _impl->remotes.find(stream);
+  return it != _impl->remotes.end() && it->second.node_stream >= 0 && _impl->nodes.count(it->second.node);
+}
+
+std::vector<std::pair<int, json>> Hub::adapters() const {
+  std::vector<std::pair<int, json>> v;
+  for (const auto &[s, r] : _impl->remotes)
+    if (r.node_stream >= 0 && _impl->nodes.count(r.node) && Impl::open_caps(r.caps))
+      v.emplace_back(s, r.caps);
   return v;
 }
 

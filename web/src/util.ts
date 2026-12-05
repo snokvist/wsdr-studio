@@ -75,7 +75,7 @@ const PREFS_KEY = 'wsdr-studio.prefs';
 export type Scale = { dbMin: number; dbMax: number; wfFloor: number };
 export type Tuning = { freq: number; rate_sel: number; gain_db: number; agc: boolean };
 export type Locks = { freq: boolean; span: boolean; gain: boolean };
-export type Mode = 'single' | 'panorama' | 'compare' | 'map';
+export type Mode = 'single' | 'panorama' | 'compare' | 'map' | 'band';
 export const isDual = (m: Mode) => m === 'panorama' || m === 'compare'; // both views shown
 export type Prefs = {
   smooth: number; wfMode: 'max' | 'avg'; scale: Scale | null; retuned: boolean; fft: number;
@@ -85,6 +85,7 @@ export type Prefs = {
   sidebar: boolean;                               // sidebar shown
   showAvg: boolean; showPeak: boolean;            // traces drawn
   mapRange: Range; mapDwell: number; mapGapped: boolean; // Spectral Map: what it sweeps, ms per step, gapped steps allowed
+  bandRange: Range; bandPeriod: number;           // Band: the range shown, ms per sweep step
   wifiMarks: boolean;                             // mark the Wi-Fi frames decoded from the samples
   recFormat: RecFormat;                           // what ● Rec writes
 };
@@ -102,7 +103,7 @@ export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
-    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, wifiMarks: false,
+    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, wifiMarks: false,
     recFormat: 'sigmf',
   };
   try {

@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
 
@@ -35,6 +36,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,6 +44,7 @@
 #include "engine.h"
 #include "lan.h"
 #include "lan_auth.h"
+#include "planner.h"
 #include "protocol.h"
 #include "server.h"
 
@@ -349,6 +352,114 @@ int main(int argc, char **argv) {
         a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims);
     engs[i]->set_usb3_default(a.usb3); // also for Start pressed in the app
   };
+  // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P}
+  // shares a range between every adapter here and on the hub's nodes, sweeping on one grid, and plans
+  // again (a new version) whenever that set of adapters changes; {"cmd":"plan","stop":true} ends it.
+  struct ActivePlan {
+    bool on = false;
+    std::vector<std::pair<double, double>> stretches;
+    double period_ms = 300;
+    int version = 0;
+    std::string sig; // the adapters it was made for
+    json event;      // the last "plan" event, for a new client
+  } pl;
+  pl.event = {{"type", "plan"}, {"on", false}};
+  // The adapters a plan may use now: open, with their widest continuous span (at most 40 MHz), and
+  // their part of the signature that notices a change.
+  const auto plan_adapters = [&] {
+    std::vector<std::pair<PlanAdapter, std::string>> v;
+    const auto add = [&](int s, const json &c) {
+      try {
+        double fs = 0;
+        for (const auto &r : c.value("rates", json::array()))
+          if (r.is_object() && !r.value("gapped", false))
+            fs = std::max(fs, r.value("fs", 0.0));
+        if (fs < 1e6)
+          return;
+        const bool eu = c.value("pid", 0) == 0xa81a; // (the 8812EU receives 5 GHz only)
+        v.push_back({PlanAdapter{s, std::min(fs, 40e6), !eu, true}, std::to_string(s) + ":" + std::to_string(fs) + ":" + c.value("mac", "")});
+      } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
+      }
+    };
+    for (const auto &[i, e] : engs)
+      if (const json c = e->caps(); c.value("open", false))
+        add(i, c);
+    if (hub)
+      for (const auto &[s, c] : hub->adapters())
+        add(s, c);
+    return v;
+  };
+  // A command to a stream, here or on a node; an error is logged (the plan goes on without it).
+  const auto send_to = [&](int stream, json cmd) {
+    const auto done = [stream](const json &r) {
+      if (r.value("type", "") == "error")
+        std::fprintf(stderr, "wsdr-studiod: plan: stream %d: %s\n", stream, r.value("msg", "").c_str());
+    };
+    if (stream >= kFirstRemoteStream) {
+      if (hub && hub->has_stream(stream))
+        hub->submit(stream, std::move(cmd), done);
+    } else if (engs.count(stream)) {
+      engs[stream]->submit(std::move(cmd), done);
+    }
+  };
+  // Streams told to stop sweeping while their node was away: told again once it is back.
+  std::set<int> stop_owed;
+  const auto stop_sweep = [&](int stream) {
+    if (stream >= kFirstRemoteStream && !(hub && hub->reachable(stream)))
+      stop_owed.insert(stream);
+    else
+      send_to(stream, {{"cmd", "sweep"}, {"stream", stream}, {"centres", json::array()}});
+  };
+  const auto apply_plan = [&] {
+    // adapters of the plan before this one, and every adapter that could take a share (one sweeping on
+    // its own too): those that get no share now stop
+    std::set<int> before;
+    for (const auto &a : pl.event.value("assignments", json::array()))
+      before.insert(a.value("stream", -1));
+    const bool g24 = !pl.stretches.empty() && pl.stretches.front().first < 3.7e9;
+    std::vector<PlanAdapter> ad;
+    std::string sig;
+    for (const auto &[a, part] : plan_adapters()) {
+      ad.push_back(a), sig += part + ";";
+      if (g24 ? a.has24 : a.has5)
+        before.insert(a.stream);
+    }
+    pl.sig = sig;
+    const auto as = plan(pl.stretches, ad);
+    pl.version++;
+    const double t0 = std::floor(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count()) + 2;
+    json list = json::array();
+    size_t most = 0;
+    for (const auto &x : as) {
+      before.erase(x.stream);
+      stop_owed.erase(x.stream);
+      json c = json::array();
+      for (double f : x.centres)
+        c.push_back(f);
+      most = std::max(most, x.centres.size());
+      list.push_back({{"stream", x.stream}, {"lo", x.lo}, {"hi", x.hi}, {"fs", x.fs}, {"rate_sel", x.rate_sel}, {"centres", c}});
+      send_to(x.stream, {{"cmd", "set"}, {"stream", x.stream}, {"freq", x.centres.front()}, {"rate_sel", x.rate_sel}, {"wide", true},
+                         {"assignment", pl.version}});
+      // more than one step: it sweeps on the plan's grid (all adapters change step together); one: it stares
+      send_to(x.stream, x.centres.size() > 1
+                            ? json{{"cmd", "sweep"}, {"stream", x.stream}, {"centres", c}, {"period_ms", pl.period_ms}, {"t0", t0},
+                                   {"assignment", pl.version}}
+                            : json{{"cmd", "sweep"}, {"stream", x.stream}, {"centres", json::array()}, {"assignment", pl.version}});
+    }
+    for (int s : before)
+      stop_sweep(s);
+    pl.event = {{"type", "plan"}, {"on", true}, {"version", pl.version}, {"period_ms", pl.period_ms},
+                {"revisit_s", static_cast<double>(most) * pl.period_ms / 1e3}, {"stretches", pl.stretches}, {"assignments", list}};
+    srv->broadcast_text(dump_safe(pl.event));
+  };
+  const auto stop_plan = [&] {
+    if (pl.on)
+      for (const auto &a : pl.event.value("assignments", json::array()))
+        stop_sweep(a.value("stream", -1));
+    pl.on = false;
+    pl.event = {{"type", "plan"}, {"on", false}, {"version", pl.version}};
+    srv->broadcast_text(dump_safe(pl.event));
+  };
   Server::Handlers h;
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
@@ -366,6 +477,7 @@ int main(int argc, char **argv) {
     if (hub)
       for (std::string &l : hub->snapshot())
         srv->send_text(w, std::move(l));
+    srv->send_text(w, dump_safe(pl.event));
   };
   h.on_text = [&](const Server::ClientPtr &c, const std::string &t) {
     try {
@@ -394,6 +506,52 @@ int main(int argc, char **argv) {
           r["id"] = cmd["id"];
         return reply(r);
       }
+      if (name == "plan") {
+        json r = {{"type", "ack"}, {"cmd", "plan"}};
+        if (cmd.contains("id"))
+          r["id"] = cmd["id"];
+        if (cmd.contains("stop") && cmd["stop"].is_boolean() && cmd["stop"].get<bool>()) {
+          stop_plan();
+          return reply(r);
+        }
+        // stretches: whole Hz, each within 2.3-2.6 GHz or 5.0-6.2 GHz (all in the same one), at least 1 MHz;
+        // sorted, and ones that overlap merged
+        std::vector<std::pair<double, double>> st;
+        bool ok = cmd.contains("stretches") && cmd["stretches"].is_array() && !cmd["stretches"].empty() && cmd["stretches"].size() <= 16;
+        for (const auto &x : ok ? cmd["stretches"] : json::array()) {
+          if (!x.is_array() || x.size() != 2 || !x[0].is_number() || !x[1].is_number()) {
+            ok = false;
+            break;
+          }
+          const double lo = std::round(x[0].get<double>()), hi = std::round(x[1].get<double>());
+          const bool g24 = lo >= 2.3e9 && hi <= 2.6e9, g5 = lo >= 5.0e9 && hi <= 6.2e9;
+          if (!(g24 || g5) || hi - lo < 1e6 || (!st.empty() && (st.front().first < 3.7e9) != g24)) {
+            ok = false;
+            break;
+          }
+          st.emplace_back(lo, hi);
+        }
+        if (!ok)
+          return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6 or 5.0-6.2 GHz");
+        std::sort(st.begin(), st.end());
+        std::vector<std::pair<double, double>> merged;
+        for (const auto &x : st)
+          if (!merged.empty() && x.first <= merged.back().second)
+            merged.back().second = std::max(merged.back().second, x.second);
+          else
+            merged.push_back(x);
+        st = std::move(merged);
+        const double period = cmd.contains("period_ms") && cmd["period_ms"].is_number() ? cmd["period_ms"].get<double>() : 300;
+        if (period < 100 || period > 60000)
+          return refuse("bad_request", "period_ms must be 100..60000");
+        pl.stretches = std::move(st);
+        pl.period_ms = period;
+        pl.on = true;
+        apply_plan();
+        r["version"] = pl.version;
+        r["assignments"] = pl.event["assignments"];
+        return reply(r);
+      }
       int stream = 0;
       for (const char *k : {"stream", "slot"}) {
         if (!cmd.contains(k))
@@ -415,6 +573,20 @@ int main(int argc, char **argv) {
           return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
         add_engine(stream);
         srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
+        // an open that fails takes the stream away again (an engine holds a ~32 MiB ring and 4 threads:
+        // failed opens must not pile them up); its reply comes on the engine's thread, the I/O thread
+        // removes it
+        Engine *const made = engs[stream].get();
+        return made->submit(std::move(cmd), [&, reply, stream, made](const json &r) {
+          reply(r);
+          if (r.value("type", "") == "error")
+            net::post(io, [&, stream, made] {
+              if (const auto it = engs.find(stream); it != engs.end() && it->second.get() == made && !made->caps().value("open", false)) {
+                engs.erase(it);
+                srv->broadcast_text(tagged({{"type", "caps"}, {"open", false}}, stream));
+              }
+            });
+        });
       }
       // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
       engs[stream]->submit(std::move(cmd), reply);
@@ -487,6 +659,24 @@ int main(int argc, char **argv) {
         return;
       if (hub)
         hub->want_rows(srv->clients() > 0); // (nobody watching: the nodes pause their rows)
+      try {
+        if (pl.on) { // an adapter came or went (plugged, unplugged, a node joined or left): plan again
+          std::string sig;
+          for (const auto &[a, part] : plan_adapters())
+            sig += part + ";";
+          if (sig != pl.sig)
+            apply_plan();
+        }
+        for (auto it = stop_owed.begin(); it != stop_owed.end();) // (its node is back: stop it now)
+          if (hub && hub->reachable(*it)) {
+            send_to(*it, {{"cmd", "sweep"}, {"stream", *it}, {"centres", json::array()}});
+            it = stop_owed.erase(it);
+          } else {
+            ++it;
+          }
+      } catch (const std::exception &x) {
+        std::fprintf(stderr, "wsdr-studiod: plan: %s\n", x.what());
+      }
       for (const auto &[i, e] : engs) {
         e->poll(); // notices an unplugged adapter
         if (srv->clients()) {

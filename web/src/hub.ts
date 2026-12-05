@@ -12,6 +12,7 @@ export type Sub = {
   other?: (r: Row) => void;       // the other slot's rows
   all?: (r: Row) => void;         // every row (the stitched Panorama plot)
   steps?: (r: Row) => void;       // every sweep step's held row, any stream (Row.stepRow; they reach no other callback)
+  any?: (r: Row) => void;         // every live row of every stream, here and on a hub's nodes (the Band view)
   tap?: (f: TapFrame) => void;    // this slot's tap frames (taps/index.ts)
   event?: (e: any) => void;
   connection?: (up: boolean) => void;
@@ -19,7 +20,7 @@ export type Sub = {
 };
 
 const VIEWS = 2; // streams 0 and 1 are views A and B
-const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap']);
+const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap', 'node', 'plan']); // node: a hub's nodes (one each)
 
 export class Hub {
   private client: Client | null = null;
@@ -42,6 +43,7 @@ export class Hub {
               s.steps?.(r);
               continue;
             }
+            s.any?.(r);
             if (r.slot >= VIEWS) continue; // a stream past the app's views A and B (a script's): not theirs
             s.all?.(r);
             if (s.slot === r.slot) s.row?.(r);
@@ -75,7 +77,7 @@ export class Hub {
             }
           }
           if (KEPT.has(e.type)) {
-            const k = `${e.slot ?? '-'}:${e.type}${e.type === 'tap' ? `:${e.kind}` : ''}`; // (one per tap kind)
+            const k = `${e.slot ?? '-'}:${e.type}${e.type === 'tap' ? `:${e.kind}` : e.type === 'node' ? `:${e.node}` : ''}`; // (one per tap kind, per node)
             // settings may carry rx or dsp alone: keep both
             this.kept.set(k, e.type === 'settings' ? { ...this.kept.get(k), ...e } : e);
           }

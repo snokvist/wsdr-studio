@@ -289,10 +289,32 @@ button.rtab.s1 { background: var(--view-b); }
 
 /* Spectral Map (SpectralMap.tsx): the views are hidden, the map fills the workspace; a hidden view's
    notes and notices still show over the map */
-.mode-map .views { position: relative; }
-.mode-map .views > .view { position: absolute; inset: 0; z-index: 7; visibility: hidden; pointer-events: none; }
-.mode-map .views > .view canvas, .mode-map .views > .view .vfoot, .mode-map .views > .view .vcard { display: none; }
-.mode-map .views > .view .toasts, .mode-map .views > .view .strips { visibility: visible; pointer-events: auto; }
+.mode-map .views, .mode-band .views { position: relative; }
+.mode-map .views > .view, .mode-band .views > .view { position: absolute; inset: 0; z-index: 7; visibility: hidden; pointer-events: none; }
+.mode-map .views > .view canvas, .mode-map .views > .view .vfoot, .mode-map .views > .view .vcard,
+.mode-band .views > .view canvas, .mode-band .views > .view .vfoot, .mode-band .views > .view .vcard { display: none; }
+.mode-map .views > .view .toasts, .mode-map .views > .view .strips,
+.mode-band .views > .view .toasts, .mode-band .views > .view .strips { visibility: visible; pointer-events: auto; }
+/* Band (BandView.tsx): the map's layout, lanes under the spectrum and the adapters' table */
+.smap-plots canvas.lanes { flex: none; width: 100%; background: #0b0e13; }
+.band-compare { margin: 8px 12px 0; font-size: 12px; }
+.band-plots { overflow-y: auto; } /* (the detail and the table below the plots scroll) */
+.band-plots > canvas.spectrum { flex-shrink: 0; }
+.band-detail { flex: none; border-top: 1px solid var(--line); }
+.band-detail-head { display: flex; align-items: center; gap: 6px; margin: 6px 12px; font-size: 12px; }
+.band-detail-head .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.band-detail-head button { margin-left: 4px; }
+.band-detail-head button:last-child { margin-left: auto; }
+.band-detail-plots { display: flex; flex-direction: column; height: 320px; }
+.band-detail-plots canvas.spectrum { flex: 0 0 50%; min-height: 120px; }
+.band-detail-plots canvas.waterfall { flex: 1; min-height: 100px; }
+.band-compare .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+.band-stations { margin: 8px 12px; border-collapse: collapse; font-size: 12px; }
+.band-stations th { text-align: left; font-weight: 500; color: var(--muted, #8d99a8); padding: 2px 8px; }
+.band-stations td { padding: 3px 8px; border-top: 1px solid var(--line, #1b222c); white-space: nowrap; }
+.band-stations .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.band-stations td button { margin-right: 4px; }
+.band-stations td button.on { outline: 1px solid #e6ebf1; }
 .smap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .maphead .mtitle { font-weight: 600; color: #e6ebf1; white-space: nowrap; }
 .smap-plots { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
