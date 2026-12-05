@@ -24,6 +24,14 @@ uint8_t q(float db) {
 
 double utc_to_now_s(double t_utc) { return now_s() - (wsdr::utc_now() - t_utc); }
 
+void retag_row(std::vector<uint8_t> &f, int stream) {
+  put_le<uint16_t>(f, 56, static_cast<uint16_t>(stream));
+  if (const double t_utc = get_le<double>(f.data(), 48); t_utc > 0)
+    put_le<double>(f, 16, utc_to_now_s(t_utc)); // (the sender's own monotonic t means nothing here)
+}
+
+std::string dump_safe(const nlohmann::json &j) { return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
+
 std::vector<uint8_t> encode_row(const Row &r, const RowTags &g) {
   const uint32_t bins = static_cast<uint32_t>(r.avg.size());
   std::vector<uint8_t> b(kRowHeader + 2 * bins);

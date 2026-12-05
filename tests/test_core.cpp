@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "dsp.h"
+#include "lan_auth.h"
 #include "protocol.h"
 #include "receiver.h"
 #include "pk48.h"
@@ -2360,6 +2361,30 @@ static int wifi_scan(const char *path) {
   return 0;
 }
 
+// The LAN handshake's crypto (lan_auth.h): FIPS 180-4 and RFC 4231 vectors, and the proofs' binding.
+static void test_lan_auth() {
+  CHECK(sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  CHECK(sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  CHECK(sha256_hex(std::string(1000000, 'a')) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+  CHECK(hmac_sha256_hex(std::string(20, '\x0b'), "Hi There") ==
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"); // RFC 4231 case 1
+  CHECK(hmac_sha256_hex("Jefe", "what do ya want for nothing?") ==
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"); // case 2
+  CHECK(hmac_sha256_hex(std::string(131, '\xaa'), "Test Using Larger Than Block-Size Key - Hash Key First") ==
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"); // case 6 (key > block)
+  const std::string k = "0123456789abcdef0123456789abcdef";
+  const std::string L = "10.0.0.2:40000>10.0.0.1:8090";
+  const std::string p = node_proof(k, "hn", "nn", "node1", L);
+  CHECK(p != node_proof(k, "hn", "nn", "node2", L));       // bound to the node's id
+  CHECK(p != node_proof(k, "hn2", "nn", "node1", L));      // and to the hub's fresh nonce (no replay)
+  CHECK(p != node_proof(k, "hn", "nn", "node1", "10.0.0.3:40000>10.0.0.1:8090")); // and to the connection (no relay)
+  CHECK(p != hub_proof(k, "nn", "hn", "node1", L));        // a node's proof is not a hub's
+  CHECK(p != node_proof(k + "x", "hn", "nn", "node1", L)); // and needs the secret
+  CHECK(is_nonce(random_hex(16)) && !is_nonce("") && !is_nonce("abc") && !is_nonce(std::string(32, 'g')));
+  CHECK(same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", ""));
+  CHECK(random_hex(16).size() == 32 && random_hex(16) != random_hex(16));
+}
+
 int main(int argc, char **argv) {
   if (argc > 3 && std::string(argv[1]) == "--video")
     return video_scan(argv[2], std::atof(argv[3]), argc > 4 ? argv[4] : nullptr);
@@ -2375,6 +2400,7 @@ int main(int argc, char **argv) {
   test_reduce_and_frame();
   test_row_golden();
   test_step_hold();
+  test_lan_auth();
   test_recorder();
   test_gapped();
   test_crop();

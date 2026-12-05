@@ -192,6 +192,10 @@ void Engine::cmd_loop() {
     try {
       r = run(c);
       r["type"] = "ack";
+      // The tuning a hub's planner gave this stream (MULTISTATION.md): the version of the last accepted
+      // open / set / sweep / close; one without a version (a local change) clears it.
+      if (const std::string k = c["cmd"]; k == "open" || k == "set" || k == "sweep" || k == "close")
+        _assignment = c.contains("assignment") && c["assignment"].is_number_integer() ? c["assignment"].get<int>() : -1;
     } catch (const CmdError &e) {
       r = {{"type", "error"}, {"kind", e.kind}, {"msg", e.what()}};
     } catch (const json::exception &e) {
@@ -864,7 +868,7 @@ json Engine::caps() const {
 }
 
 json Engine::status() const {
-  json j = {{"type", "status"}};
+  json j = {{"type", "status"}, {"assignment", _assignment.load()}};
   {
     std::lock_guard<std::mutex> l(_sm);
     j["state"] = _state;

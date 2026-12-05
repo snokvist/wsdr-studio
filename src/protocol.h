@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "dsp.h"
 
 namespace studio {
@@ -41,6 +43,20 @@ constexpr int kProtocolVersion = 2;
 constexpr uint32_t kRowMagic = 0x57525357u; // "WSRW" little-endian
 constexpr size_t kRowHeader = 64;
 constexpr float kDbMin = -150.f, kDbStep = 0.6f; // u8 0..255 covers -150 .. +3 dBFS
+
+// Streams: 0 .. kMaxStreams - 1 are this process's engines; a hub numbers its nodes' streams from
+// kFirstRemoteStream (lan.h).
+constexpr int kMaxStreams = 16, kFirstRemoteStream = kMaxStreams, kMaxRemoteStreams = 240;
+
+// A row frame (magic, a whole header, and 2 * bins bytes after it when whole).
+inline bool is_row(const uint8_t *p, size_t n) { return n >= kRowHeader && get_le<uint32_t>(p, 0) == kRowMagic; }
+inline bool is_whole_row(const uint8_t *p, size_t n) {
+  return is_row(p, n) && n == kRowHeader + 2 * static_cast<size_t>(get_le<uint32_t>(p, 12));
+}
+// A relayed row (lan.cpp): another stream number, and t on this host's clock (from t_utc, when known).
+void retag_row(std::vector<uint8_t> &frame, int stream);
+// JSON as text, bad UTF-8 replaced (never thrown on).
+std::string dump_safe(const nlohmann::json &j);
 
 // What a row frame carries besides the Row: when, from which stream, which sweep step.
 struct RowTags {
