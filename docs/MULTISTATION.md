@@ -237,15 +237,26 @@ unless noted.
        - Steady with the C3 off: the BU −32.0 and the CU −38.6 dBFS. The BU's floor is about 7 dB higher.
        - With the C3 sending, the CU rose by 30 dB (−8.8 and −6.5 in two rounds). The BU rose by only
          0.5–3 dB (−28.8 and −31.5).
-       - Both antennas alike. This 8812BU hears 2.4 GHz about 25 dB worse than the 8812CU: its antennas
-         or front end, not the display. Earlier T-Display-S3 and C3 tests found the same weak link into
+       - Both antennas alike. This 8812BU hears 2.4 GHz about 25 dB worse than the 8812CU here: mostly
+         its antennas and their orientation (a second 8812BU heard the C3 6 dB better), not the display. Earlier T-Display-S3 and C3 tests found the same weak link into
          it.
        - Peak-hold is no good for this at the desk: nearby bursts moved it by up to 12 dB between runs at
          the same settings.
        - With the C3 close, the CU clipped (a reading stuck at +5.7 dBFS/MHz at any gain).
+     - **8812BU against 8812BU** (2026-12-05; both USB 3, gain 20, same moments, different antennas
+       and orientations):
+       - 5 GHz, 40 MS/s at 5190 MHz, channels 36-48, mean per MHz in four 6 MHz stretches, two rounds:
+         within 2.4 dB on both antennas where there is traffic. Up to 5-7 dB apart in the quiet top
+         stretch (5202-5208 MHz), where antenna pattern and weak, bursty signals dominate. Peaks within
+         2.4 dB everywhere.
+       - 2.4 GHz, C3 at 300 frames/s, 5 MS/s at 2437 MHz: the second BU rose 7 dB on both antennas,
+         the first 1 dB. Floors with the C3 off: within 2.4 dB on antenna A, 9.7 dB apart on B.
+       - The units agree. What differs is the antennas: their type and orientation set 2.4 GHz
+         reception (the owner's dongles differ in both). A calibration offset per MAC would carry the
+         antenna as mounted, so it holds only while the antenna stays as it was.
      - **Not calibrated.** Levels are relative to each adapter's own dBFS less its nominal gain. They are
        not corrected for antenna, cable or unit. A calibration would be per adapter (MAC), band and gain
-       setting. For a fleet of 8812BUs it needs a second 8812BU to check unit against unit.
+       setting, and covers the antenna as mounted.
        - A per-adapter offset needs a steady source both hear at once. The desk's pixel-clock lines were
          too weak on 2026-12-05 (1–5 dB over the floor).
        - An ESP32-C3 sending frames at 2.4 GHz is the next check.
