@@ -164,11 +164,17 @@ unless noted.
        kept the number.
 5. **Planner: built** (`src/planner.{h,cpp}`, the `plan` command; branch `multistation-band-view`).
    - **`plan(stretches, adapters)`** is pure and unit-tested.
-     - Each adapter that can tune the band (the 8812EU: 5 GHz only) gets one contiguous share, sized by
-       its step (0.875 of its widest continuous span, at most 40 MHz). They all finish a pass in about
-       the same number of steps.
-     - Within its share it steps exactly as the web `sweepPlan` (checked against it).
-     - A share of one step stares.
+     - All adapters step at the same period, so the revisit time is the most steps any adapter takes.
+       The planner finds the fewest steps per adapter that cover the range. Then each adapter that can
+       tune the band (the 8812EU: 5 GHz only), widest span first, gets one contiguous share: as much as
+       it covers in that many steps, ends on whole MHz. An adapter that is not needed gets nothing.
+     - Two 8812BUs at 40 MHz over channels 36-64 and 100-144 (400 MHz): 6 steps each, a 1.8 s revisit
+       at 300 ms per step, against 12 steps and 3.6 s for one, all 400 MHz seen (measured 2026-12-05).
+       Sizing shares by MHz, as first built, gave 7 and 6 steps: the cut after the gap cost a step.
+     - Within its share it steps as the web `sweepPlan` (checked against it), except that a share
+       narrow enough for one step stares. That one step must cover the whole share: a centre on the
+       5 MHz grid within the span's flat part (the first build snapped it without checking and left
+       1 MHz unheard).
    - **`{"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P}`** applies the plan.
      - It goes to every open adapter at the hub and on its connected nodes: a `set`, then a `sweep` on
        one shared grid (`t0`), each carrying the plan's version as `assignment`.

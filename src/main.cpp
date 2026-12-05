@@ -410,13 +410,19 @@ int main(int argc, char **argv) {
       send_to(stream, {{"cmd", "sweep"}, {"stream", stream}, {"centres", json::array()}});
   };
   const auto apply_plan = [&] {
-    std::set<int> before; // (adapters of the plan before this one that get no share now: they stop)
+    // adapters of the plan before this one, and every adapter that could take a share (one sweeping on
+    // its own too): those that get no share now stop
+    std::set<int> before;
     for (const auto &a : pl.event.value("assignments", json::array()))
       before.insert(a.value("stream", -1));
+    const bool g24 = !pl.stretches.empty() && pl.stretches.front().first < 3.7e9;
     std::vector<PlanAdapter> ad;
     std::string sig;
-    for (const auto &[a, part] : plan_adapters())
+    for (const auto &[a, part] : plan_adapters()) {
       ad.push_back(a), sig += part + ";";
+      if (g24 ? a.has24 : a.has5)
+        before.insert(a.stream);
+    }
     pl.sig = sig;
     const auto as = plan(pl.stretches, ad);
     pl.version++;
@@ -442,7 +448,7 @@ int main(int argc, char **argv) {
     for (int s : before)
       stop_sweep(s);
     pl.event = {{"type", "plan"}, {"on", true}, {"version", pl.version}, {"period_ms", pl.period_ms},
-                {"revisit_s", static_cast<double>(most) * pl.period_ms / 1e3}, {"assignments", list}};
+                {"revisit_s", static_cast<double>(most) * pl.period_ms / 1e3}, {"stretches", pl.stretches}, {"assignments", list}};
     srv->broadcast_text(dump_safe(pl.event));
   };
   const auto stop_plan = [&] {

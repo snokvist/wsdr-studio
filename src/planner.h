@@ -2,12 +2,16 @@
 // The multi-station planner (docs/MULTISTATION.md step 5): which adapter sweeps which part of a range.
 // Pure: adapters and a range in, one assignment per adapter out; the hub applies it (main.cpp, "plan").
 //
-// The range is a list of stretches (channel groups that touch merged, as the web UI's sweepPlan). Each
-// adapter that can tune them gets one contiguous share, sized by its step (0.875 of its continuous span,
-// on a 5 MHz grid), so all of them finish a pass in about the same number of steps: the band's revisit
-// time is about that number times the period. Within its share an adapter steps as sweepPlan does: the
-// outer centres a MHz inside the share's ends, the others spread evenly, on the 5 MHz grid, within what
-// the radio tunes at 5 GHz; a share no wider than its span gets one centre (it stares).
+// The range is a list of stretches (channel groups that touch merged, as the web UI's sweepPlan). All
+// adapters step at the same period, so the band's revisit time is the most steps any of them takes times
+// the period. The planner finds the fewest steps per adapter that cover the range, then gives each
+// adapter in turn (widest span first) one contiguous share: as much as it covers in that many steps, its
+// ends on whole MHz. An adapter that is not needed gets nothing. Within its share an adapter steps as
+// sweepPlan does: the outer centres a MHz inside the share's ends, the others spread evenly, on the 5 MHz
+// grid, within what the radio tunes at 5 GHz; a share no wider than its span's flat part gets one centre
+// (it stares) if a grid centre's flat part holds it all, else two. Shares are heard whole when any
+// adapter can do it: a 40 MHz span cannot centre below 5090 or above 6155 MHz, so near those ends a
+// narrower adapter takes the part it cannot hear.
 #pragma once
 
 #include <string>
@@ -18,7 +22,7 @@ namespace studio {
 
 struct PlanAdapter {
   int stream = 0;
-  double fs = 0;          // its widest continuous span (Hz), at most 40 MHz
+  double fs = 0;          // its widest continuous span (Hz), at most 40 MHz; under 5 MHz it is not planned
   bool has24 = true, has5 = true; // what its front end receives
 };
 

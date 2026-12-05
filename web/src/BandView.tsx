@@ -27,7 +27,7 @@ const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
 
 // An adapter that sweeps (or may): stream at this hub, who it is, and what it has heard.
 type Share = { stream: number; lo: number; hi: number; fs: number; centres: number[] };
-type PlanEvent = { on: boolean; version?: number; period_ms?: number; revisit_s?: number; assignments?: Share[] };
+type PlanEvent = { on: boolean; version?: number; period_ms?: number; revisit_s?: number; stretches?: [number, number][]; assignments?: Share[] };
 type Station = {
   stream: number; label: string; detail: string; mac: string; dev: Device | null; open: boolean;
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
@@ -433,6 +433,15 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
   const cmp = compare();
   const dB = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)} dB`;
 
+  // a running plan that reaches outside this view (one started elsewhere, or for another range): the
+  // smallest view that holds all of it (narrowest first), or none
+  const planSt = planEv.on ? planEv.stretches ?? [] : [];
+  const pLo = planSt[0]?.[0] ?? 0, pHi = planSt.at(-1)?.[1] ?? 0;
+  const planOut = planSt.length > 0 && (pLo < lo || pHi > hi);
+  const planFit = planOut
+    ? (Object.keys(RANGES) as Range[]).filter((r) => RANGES[r].edge[0] <= pLo && RANGES[r].edge[1] >= pHi)
+        .sort((x, y) => RANGES[x].edge[1] - RANGES[x].edge[0] - (RANGES[y].edge[1] - RANGES[y].edge[0]))[0]
+    : undefined;
   const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
 
   const list = shown();
@@ -469,6 +478,13 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
             v{planEv.version} · every {(planEv.revisit_s ?? 0).toFixed(1)} s
           </span>
         )}
+        {planOut && (planFit ? (
+          <button className="amber" onClick={() => p.setRange(planFit)} title={`The plan covers ${mhz(pLo, 0)}–${mhz(pHi, 0)} MHz; this view shows ${mhz(lo, 0)}–${mhz(hi, 0)} MHz`}>
+            plan reaches outside this view: show {RANGES[planFit].label}
+          </button>
+        ) : (
+          <span className="amber">plan covers {mhz(pLo, 0)}–{mhz(pHi, 0)} MHz, outside every view</span>
+        ))}
       </header>
       <div className="smap-plots">
         <canvas ref={spRef} className="spectrum" onMouseMove={(e) => onMove(e, false)} onMouseLeave={() => setHover(null)} />

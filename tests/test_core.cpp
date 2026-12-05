@@ -2393,17 +2393,21 @@ static void test_planner() {
   const auto one = plan(u12, {{0, 40e6, true, true}});
   CHECK(one.size() == 1 && one[0].rate_sel == 1);
   CHECK(one.size() == 1 && one[0].centres == std::vector<double>({5185e6, 5220e6, 5255e6, 5290e6, 5325e6, 5360e6, 5395e6}));
-  // a 40 MHz and a 5 MHz adapter: shares by step (35 : 5 MHz), so about the same number of steps each
-  const auto two = plan(u12, {{18, 5e6, true, true}, {0, 40e6, true, true}});
-  CHECK(two.size() == 2 && two[0].stream == 0 && two[1].stream == 18); // (the wider one takes the low end)
-  if (two.size() == 2) {
-    CHECK(two[0].lo == 5170e6 && two[0].hi == two[1].lo && two[1].hi == 5410e6); // adjacent, the whole range
-    const int a = static_cast<int>(two[0].centres.size()), b = static_cast<int>(two[1].centres.size());
-    CHECK(std::abs(a - b) <= 2);
-    CHECK(two[1].rate_sel == 4); // 5 MS/s
-    for (double c : two[1].centres)
-      CHECK(c - 2.5e6 >= two[1].lo - 2.5e6 && c + 2.5e6 <= two[1].hi + 2.5e6);
+  // a 40 MHz and two 5 MHz adapters (a USB 2 one): adjacent shares over the whole range, never more steps
+  // than the 40 MHz one alone; a 5 MHz share at rate_sel 4 keeps its centres within it
+  const auto mix = plan(u12, {{18, 5e6, true, true}, {0, 40e6, true, true}, {19, 5e6, true, true}});
+  CHECK(!mix.empty() && mix[0].stream == 0 && mix[0].lo == 5170e6 && mix.back().hi == 5410e6); // (the wider one takes the low end)
+  for (size_t i = 0; i < mix.size(); i++) {
+    CHECK(mix[i].centres.size() <= one[0].centres.size());
+    if (i > 0)
+      CHECK(mix[i].lo == mix[i - 1].hi);
+    if (mix[i].fs == 5e6) {
+      CHECK(mix[i].rate_sel == 4);
+      for (double c : mix[i].centres)
+        CHECK(c >= mix[i].lo - 2.5e6 && c <= mix[i].hi + 2.5e6);
+    }
   }
+  CHECK(mix.size() == 3 && mix[2].fs == 5e6 && mix[1].fs == 5e6); // (two narrow ones do save a step here)
   // 2.4 GHz: an adapter without it (8812EU) gets nothing; none able: empty
   const std::vector<std::pair<double, double>> g24{{2401e6, 2483e6}};
   const auto p24 = plan(g24, {{0, 40e6, false, true}, {1, 20e6, true, true}});
@@ -2418,18 +2422,58 @@ static void test_planner() {
     for (double c : x.centres)
       covered = std::max(covered, c + x.fs / 2);
   CHECK(covered >= 5895e6 - 1e6);
-  // a share narrower than the span: one step (five 20 MHz adapters over 2.4 GHz: 15 MHz shares, they
-  // stare; the last takes the rest)
-  std::vector<PlanAdapter> five;
-  for (int i = 0; i < 5; i++)
-    five.push_back({i, 20e6, true, true});
-  const auto p5 = plan(g24, five);
-  CHECK(p5.size() == 5);
-  for (size_t i = 0; i + 1 < p5.size(); i++)
-    CHECK(p5[i].hi - p5[i].lo < 20e6 && p5[i].centres.size() == 1);
+  // a share narrower than the span: one step (six 20 MHz adapters over 2.4 GHz: shares of 15-18 MHz
+  // around a grid centre, they all stare; five would need two steps)
+  std::vector<PlanAdapter> six;
+  for (int i = 0; i < 6; i++)
+    six.push_back({i, 20e6, true, true});
+  const auto p6 = plan(g24, six);
+  CHECK(p6.size() == 6);
+  for (const auto &x : p6)
+    CHECK(x.hi - x.lo < 20e6 && x.centres.size() == 1);
+  // two 40 MHz adapters over channels 36-64 and 100-144: 6 steps each, half of one adapter's 12
+  const std::vector<std::pair<double, double>> gap{{5170e6, 5330e6}, {5490e6, 5730e6}};
+  CHECK(plan(gap, {{0, 40e6, true, true}}).at(0).centres.size() == 12);
+  const auto pair = plan(gap, {{0, 40e6, true, true}, {18, 40e6, true, true}});
+  CHECK(pair.size() == 2 && pair[0].centres.size() == 6 && pair[1].centres.size() == 6);
+  CHECK(pair.size() == 2 && pair[0].hi == pair[1].lo && pair[1].hi == 5730e6);
+  // more adapters than the range needs: the rest get nothing
+  const auto spare = plan({{5171e6, 5209e6}}, {{0, 40e6, true, true}, {1, 40e6, true, true}}); // (centre 5190)
+  CHECK(spare.size() == 1 && spare[0].centres.size() == 1);
+  // the 5 GHz tuning limits: a 40 MHz span cannot centre below 5090 MHz, so a 20 MHz adapter takes what it
+  // cannot hear; every MHz is heard (the review's case: the 20 MHz one sat idle and 5000-5070 went unheard)
+  for (const auto &rng : {std::vector<std::pair<double, double>>{{5000e6, 5100e6}}, std::vector<std::pair<double, double>>{{6100e6, 6200e6}}}) {
+    const auto edge = plan(rng, {{0, 40e6, true, true}, {1, 20e6, true, true}});
+    double at = rng[0].first;
+    for (const auto &x : edge) {
+      const double flat = x.fs / 2 - (x.fs >= 20e6 ? 1e6 : 0);
+      CHECK(x.lo == at && x.centres.front() - flat <= x.lo && x.centres.back() + flat >= x.hi);
+      at = x.hi;
+    }
+    CHECK(at == rng[0].second);
+  }
+  // only 40 MHz adapters there: as well as the radio tunes, not nothing
+  CHECK(!plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}}).empty());
+  // under 5 MHz: not planned (its steps would be wider than its span)
+  CHECK(plan(u12, {{0, 2.5e6, true, true}}).empty());
   // a stretch end off the whole-Hz grid across 2^32 Hz never loops (the review's hang)
   for (int j = 0; j < 200; j++)
     CHECK(!plan({{2.3e9 + j * std::ldexp(1.0, -21), 6.2e9}}, {{0, 40e6, true, true}, {1, 5e6, true, true}}).empty());
+  // every stretch is covered edge to edge by the steps' flat parts (span less 1 MHz a side from 20 MS/s),
+  // without holes between them (a one-step share once lost its edge MHz to the 5 MHz grid)
+  for (double fs : {5e6, 10e6, 20e6, 40e6}) {
+    const double m = fs >= 20e6 ? 1e6 : 0;
+    for (double lo = 5170e6; lo < 5200e6; lo += 1e6)
+      for (double w = 1e6; w <= 120e6; w += 1e6) {
+        const auto c = centres_for(lo, lo + w, fs);
+        bool ok = !c.empty() && c.front() - fs / 2 + m <= lo && c.back() + fs / 2 - m >= lo + w;
+        for (size_t i = 1; i < c.size(); i++)
+          ok = ok && c[i] > c[i - 1] && c[i] - c[i - 1] <= fs - 2 * m;
+        if (!ok)
+          std::fprintf(stderr, "centres_for(%.0f, %.0f, %.0f) leaves a hole\n", lo / 1e6, (lo + w) / 1e6, fs / 1e6);
+        CHECK(ok);
+      }
+  }
   // the 5 GHz tuning limit: a 40 MHz centre stays within 5090-6155 MHz
   for (double c : centres_for(5080e6, 5200e6, 40e6))
     CHECK(c >= 5090e6);
