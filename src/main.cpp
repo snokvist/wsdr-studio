@@ -353,8 +353,9 @@ int main(int argc, char **argv) {
     engs[i]->set_usb3_default(a.usb3); // also for Start pressed in the app
   };
   // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P}
-  // shares a range between every adapter here and on the hub's nodes, sweeping on one grid, and plans
-  // again (a new version) whenever that set of adapters changes; {"cmd":"plan","stop":true} ends it.
+  // shares a range between the fleet's adapters (this host's streams kSlots.. and the hub's nodes'; never
+  // views A and B), sweeping on one grid, and plans again (a new version) whenever that set of adapters
+  // changes; {"cmd":"plan","stop":true} ends it.
   struct ActivePlan {
     bool on = false;
     std::vector<std::pair<double, double>> stretches;
@@ -381,8 +382,8 @@ int main(int argc, char **argv) {
       } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
       }
     };
-    for (const auto &[i, e] : engs)
-      if (const json c = e->caps(); c.value("open", false))
+    for (const auto &[i, e] : engs) // (the fleet: never views A and B, streams 0 .. kSlots-1)
+      if (const json c = e->caps(); i >= kSlots && c.value("open", false))
         add(i, c);
     if (hub)
       for (const auto &[s, c] : hub->adapters())
@@ -404,6 +405,14 @@ int main(int argc, char **argv) {
   };
   // Streams told to stop sweeping while their node was away: told again once it is back.
   std::set<int> stop_owed;
+  // Clients that show the fleet ({"cmd":"fleet","watch":true}): the hub's nodes send rows only while one does
+  // (~5.6 Mbit/s per node adapter at 40 MS/s, of no use to a client showing its own views).
+  std::map<const WsClient *, std::weak_ptr<WsClient>> fleet_watch;
+  const auto fleet_watched = [&] {
+    for (auto it = fleet_watch.begin(); it != fleet_watch.end();)
+      it = it->second.expired() ? fleet_watch.erase(it) : std::next(it); // (gone without saying so)
+    return !fleet_watch.empty();
+  };
   const auto stop_sweep = [&](int stream) {
     if (stream >= kFirstRemoteStream && !(hub && hub->reachable(stream)))
       stop_owed.insert(stream);
@@ -499,6 +508,18 @@ int main(int argc, char **argv) {
       const std::string name = cmd["cmd"];
       if (name.rfind('_', 0) == 0)
         return refuse("bad_request", "unknown command"); // internal commands (_lost, _rec_stop) are the engine's own
+      if (name == "fleet") { // {"cmd":"fleet","watch":bool}: this client shows the fleet (its nodes' rows flow)
+        if (cmd.value("watch", false))
+          fleet_watch[c.get()] = c;
+        else
+          fleet_watch.erase(c.get());
+        if (hub)
+          hub->want_rows(fleet_watched());
+        json r = {{"type", "ack"}, {"cmd", "fleet"}};
+        if (cmd.contains("id"))
+          r["id"] = cmd["id"];
+        return srv->send_text(c, r.dump());
+      }
       if (name == "rows") { // this client's row frames on or off (a hub pauses its nodes' rows: lan.h)
         srv->set_rows(c, !cmd.contains("on") || !cmd["on"].is_boolean() || cmd["on"].get<bool>());
         json r = {{"type", "ack"}, {"cmd", "rows"}};
@@ -658,7 +679,7 @@ int main(int argc, char **argv) {
       if (ec)
         return;
       if (hub)
-        hub->want_rows(srv->clients() > 0); // (nobody watching: the nodes pause their rows)
+        hub->want_rows(fleet_watched()); // (nobody shows the fleet: the nodes pause their rows)
       try {
         if (pl.on) { // an adapter came or went (plugged, unplugged, a node joined or left): plan again
           std::string sig;

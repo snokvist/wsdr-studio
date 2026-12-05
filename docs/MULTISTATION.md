@@ -132,7 +132,7 @@ unless noted.
      - Each (node, node stream) becomes stream 16+ (`kFirstRemoteStream`), carrying `node` and `node_name`.
        Commands to it go to the node, and the answer comes back with the client's own `id`.
      - `{"type":"node"}` events report each node up or down, with its adapters.
-     - While no UI client is connected, the hub tells its nodes to pause their rows
+     - While no UI client shows the fleet (`{"cmd":"fleet","watch":true}`; at first: while none was connected), the hub tells its nodes to pause their rows
        (`{"cmd":"rows","on":false}`). That saves about 13 Mbit/s per node at 40 MS/s with an FFT of 16384.
    - **Assignment:** a command may carry `"assignment": N`. Each stream's `status` reports the version of the
      last accepted open, set, sweep or close. A refused command does not change it; a command without a
@@ -191,8 +191,14 @@ unless noted.
      - A coverage count per slot (k adapters on purpose).
      - Gapped spans in a plan.
      - Keeping each adapter in its bring-up band (IQK).
-6. **Band view: built** (`web/src/BandView.tsx`, mode **Band**).
-   - **Data:** every live row of every stream, local and remote, as Panorama takes them. Each adapter
+6. **Fleet view: built** (`web/src/BandView.tsx`, mode **Fleet**; first called Band).
+   - **Ownership (mode rework, 2026-12-05):** streams 0 and 1 are views A and B and are never planned.
+     The fleet is this PC's adapters added to it in the Fleet view (opened on streams 2-15) and every
+     node's adapters (16+); the plan takes only these (`plan_adapters`). Switching mode closes the old
+     mode: entering Fleet stops views A and B, leaving it stops the plan and closes this PC's fleet
+     adapters (kept in the prefs, `fleetLocal`, and opened again on coming back). A switch that would end a
+     recording asks first. The per-adapter ▶ Sweep went: one adapter sweeping is a plan of one.
+   - **Data:** every live row of every fleet stream, as Panorama takes them. Each adapter
      keeps, per MHz, the newest power in that MHz and when it was heard.
      - A staring adapter updates its part at its row rate (25 rows/s); a sweeping one updates each part
        while it is on that step. (First built from the server's held step rows, one per step: a part
@@ -286,8 +292,8 @@ unless noted.
          too weak on 2026-12-05 (1–5 dB over the floor).
        - An ESP32-C3 sending frames at 2.4 GHz is the next check.
    - **Not done:**
-     - A remote stream in the Single / Compare views (they hold this host's two streams): for the
-       mode rework. The Band view's click-through shows one meanwhile.
+     - A remote stream in the Single / Compare views (they hold this host's two streams). The Fleet
+       view's click-through shows one meanwhile.
      - Per-adapter calibration offsets (stored by MAC at the hub).
      - **Gapped spans in a plan: deferred.** Multi-station is meant for 8812BUs at USB 3, which have
        40 MHz continuous. Only a USB 2-only adapter (the 8812CU) would need gapped spans: 20 MHz gapped

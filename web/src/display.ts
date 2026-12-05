@@ -233,6 +233,7 @@ export class Display {
         this.sp.width = sw;
         this.sp.height = sh;
       }
+      this.placeSeps(); // (the waterfall may have moved: the spectrum above it changed height)
       this.drawSeps();
       this.dirty = true;
       return;

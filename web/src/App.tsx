@@ -43,8 +43,8 @@ const MODES: [Mode, string, string][] = [
   ['single', 'Single', 'One view'],
   ['panorama', 'Panorama', 'Two adapters, one picture: B continues where A ends'],
   ['compare', 'Compare', 'Two adapters on the same frequencies, one above the other'],
-  ['map', 'Map', 'One adapter sweeps the band: a heatmap of what each channel had'],
-  ['band', 'Band', 'Every adapter that sweeps, here and on the hub’s nodes: the band as each heard it, merged'],
+  ['map', 'Sweep', 'One adapter sweeps the band: a heatmap of what each channel had'],
+  ['band', 'Fleet', 'The fleet’s adapters (this PC’s added ones and the nodes’) share the band: as each heard it, merged'],
 ];
 
 // afterClose: the view is being closed (stopped before the map): its tuning goes back once it is
@@ -67,7 +67,7 @@ export default function App() {
   const [openKey, setOpenKey] = useState<(string | null)[]>([null, null]); // the adapter open in each slot
   const [views, setViews] = useState<(ViewInfo | null)[]>([null, null]);
   const [selSlot, setSelSlot] = useState(0);
-  const [confirm, setConfirm] = useState<{ to: Mode; slot: number } | null>(null); // stop that view first?
+  const [confirm, setConfirm] = useState<{ to: Mode; slots: number[] } | null>(null); // views whose recording a switch would end
   const [mapSlot, setMapSlot] = useState(0);   // Map: the view whose adapter sweeps
   const [mapRun, setMapRun] = useState(false); // Map: sweeping
   const [mapStep, setMapStep] = useState<{ c: number; fs: number } | null>(null); // where the sweep is
@@ -282,24 +282,23 @@ export default function App() {
     else a.notice(`View B stays: ${(want / 1e6).toFixed(0)} MHz is outside the band`);
     if (Object.keys(args).length) b.linkedSet(args);
   }, [mode, views]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Switching modes. Single and Map show one view: a running other view is stopped first (asked).
+  // Switching modes closes the old one: what the new mode does not show stops. View A carries over
+  // between Single and Two views; B stops for Single; the Sweep takes the selected view's adapter and
+  // stops the other (it starts again on leaving the Sweep); Fleet stops both (and leaving Fleet stops
+  // the plan and closes this PC's fleet adapters: BandView). Asked first only if a recording would end.
   const setMode = (m: Mode) => {
     setConfirm(null);
     if (m === mode) return;
     if (m === 'map') {
       const slot = dual ? selSlot : 0;
-      if (views[slot]?.recording) return handles.current[slot]?.notice('End the recording first: the map retunes this adapter');
+      if (views[slot]?.recording) return handles.current[slot]?.notice('End the recording first: the sweep retunes this adapter');
     }
-    // (Band leaves both views running, either may sweep: leaving it for one view, the Map included, asks
-    // about B as well; from Band the Map takes view A, as Single does)
-    if ((dual || mode === 'band') && !isDual(m) && m !== 'band') {
-      const other = m === 'single' || !dual ? 1 : selSlot ^ 1;
-      if (views[other]?.locked || openKey[other]) {
-        setConfirm({ to: m, slot: other }); // that view is running: ask first
-        return;
-      }
-    }
-    enter(m, null);
+    const stops = (m === 'band' ? [0, 1] : m === 'single' || (m === 'map' && !dual) ? [1] : m === 'map' ? [selSlot ^ 1] : []).filter(
+      (i) => views[i]?.locked || openKey[i],
+    );
+    if (!stops.length) return enter(m, null);
+    if (stops.some((i) => views[i]?.recording)) return setConfirm({ to: m, slots: stops }); // that ends a recording: ask
+    stopAndEnter(m, stops);
   };
   // stopped: the view stopped for it (Map starts it again on leaving); the map sweeps with the other one
   const enter = (m: Mode, stopped: number | null) => {
@@ -338,6 +337,7 @@ export default function App() {
     const pidOf = (k: string | null) => devices.find((d) => devKey(d) === k)?.pid ?? null;
     const queue = () => {
       if (seq !== mapSeq.current) return; // entered the map again meanwhile
+      if (to === 'band') return; // (Fleet runs no view: the views stay closed)
       const at = Date.now();
       const items: RestoreItem[] = [];
       const gappedOk = !!r?.gapped; // (a span the user picked gapped: see enter)
@@ -385,14 +385,21 @@ export default function App() {
   }, [views, mode, restoreKick, devices]);
   // the close waits for a Start still running (the engine's queue is serial); on failure the view stays
   // (its recording note may come after the reply: it goes to a shown view for a few seconds more)
-  const stopAndEnter = (to: Mode, slot: number) => {
+  const stopAndEnter = (to: Mode, slots: number[]) => {
     setConfirm(null);
     leaving.current++;
     const from = mode;
-    hub
-      .request('close', { slot })
-      .then(() => now.current.mode === from && enter(to, slot)) // unless the user picked a mode meanwhile
-      .catch((e: Error) => handles.current[slot]?.notice(`Could not stop view ${SLOT_NAME[slot]}: ${e.message}`))
+    Promise.all(
+      slots.map((slot) =>
+        hub.request('close', { slot }).catch((e: Error) => {
+          handles.current[slot]?.notice(`Could not stop view ${SLOT_NAME[slot]}: ${e.message}`);
+          throw e;
+        }),
+      ),
+    )
+      // unless the user picked a mode meanwhile (the Sweep: the view stopped for it starts again after)
+      .then(() => now.current.mode === from && enter(to, to === 'map' ? slots[0] : null))
+      .catch(() => {}) // (the view said why; the mode stays)
       .finally(() => window.setTimeout(() => leaving.current--, 5000));
   };
   // n steps of the selected view along the tuning grid (5 MHz; at the 2.4 GHz edges and channel 14,
@@ -426,7 +433,7 @@ export default function App() {
   // Stop's close if one is still in flight; Stop closes it, opening or open.
   const mapStart = () => {
     const v = views[mapSlot];
-    if (v?.recording) return handles.current[mapSlot]?.notice('End the recording first: the map retunes this adapter');
+    if (v?.recording) return handles.current[mapSlot]?.notice('End the recording first: the sweep retunes this adapter');
     setMapRun(true);
     setMapNote(null);
     const seq = mapSeq.current;
@@ -509,7 +516,7 @@ export default function App() {
       if (typing) return; // typing there
       const onButton = !!t.closest('button') && !focusByPointer.current;
       if (inBand) {
-        // the views are hidden (their adapters sweep): no key may retune or stop them
+        // the fleet: no view runs, nothing for the keys to tune
         if (k === '?') setHelp((v) => !v);
         else return;
         e.preventDefault();
@@ -607,11 +614,10 @@ export default function App() {
           ?
         </button>
         {confirm && (
-          <div className="confirm" role="alertdialog" aria-label="Leave the two-view mode">
-            View {SLOT_NAME[confirm.slot]} is {views[confirm.slot]?.recording ? 'recording' : views[confirm.slot]?.open ? 'running' : 'starting'}.{' '}
-            {confirm.to === 'map' ? 'Map stops it (it starts again when you leave Map)' : 'Single stops it'}
-            {views[confirm.slot]?.recording ? ' and saves the recording' : ''}.
-            <button onClick={() => stopAndEnter(confirm.to, confirm.slot)}>Stop {SLOT_NAME[confirm.slot]}</button>
+          <div className="confirm" role="alertdialog" aria-label="Switching mode ends a recording">
+            View {confirm.slots.filter((i) => views[i]?.recording).map((i) => SLOT_NAME[i]).join(' and ')} is recording.{' '}
+            {MODES.find((x) => x[0] === confirm.to)![1]} stops it and saves the recording.
+            <button onClick={() => stopAndEnter(confirm.to, confirm.slots)}>Stop and switch</button>
             <button autoFocus onClick={() => setConfirm(null)}>
               Cancel
             </button>
@@ -630,7 +636,7 @@ export default function App() {
                 </div>
               ))}
             </dl>
-            <p className="note">{inMap ? 'Keys act on the map' : `Keys act on the selected view${dual ? ' (the coloured header)' : ''}`}; not while typing in a field.</p>
+            <p className="note">{inMap ? 'Keys act on the sweep' : `Keys act on the selected view${dual ? ' (the coloured header)' : ''}`}; not while typing in a field.</p>
             <button autoFocus onClick={() => setHelp(false)}>
               Close
             </button>
@@ -702,7 +708,7 @@ export default function App() {
                   {mapPlan && (
                     <span className="note">
                       {mapPlan.centres.length} steps of {mapPlan.fs / 1e6} MHz. Each: retune ~120 ms, then listen{' '}
-                      {prefs.mapDwell >= 1000 ? '1 s' : `${prefs.mapDwell} ms`}. Leaving Map puts view {SLOT_NAME[mapSlot]} back where it was.
+                      {prefs.mapDwell >= 1000 ? '1 s' : `${prefs.mapDwell} ms`}. Leaving the Sweep puts view {SLOT_NAME[mapSlot]} back where it was.
                     </span>
                   )}
                 </section>
@@ -845,7 +851,7 @@ export default function App() {
           />
           <div className={`views ${mode}`}>
             {[0, 1]
-              .filter((i) => (inMap ? i === mapSlot || i === mapOther : i === 0 || dual || (inBand && !!views[1]?.open)))
+              .filter((i) => (inMap ? i === mapSlot || i === mapOther : i === 0 || dual))
               .map((i) => (
                 <Station
                   key={i}
@@ -866,7 +872,15 @@ export default function App() {
             {inBand && (
               <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} period={prefs.bandPeriod} scale={prefs.scale}
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}
-                toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })} />
+                toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })}
+                devices={devices} fleetLocal={prefs.fleetLocal}
+                updateFleetLocal={(f) =>
+                  setPrefs((old) => {
+                    const n = { ...old, fleetLocal: f(old.fleetLocal) }; // (from the newest: two Adds may land together)
+                    savePrefs(n);
+                    return n;
+                  })
+                } />
             )}
             {inMap && (
               <SpectralMap

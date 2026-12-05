@@ -19,7 +19,7 @@ export type Sub = {
   giveUp?: (why: string) => void;
 };
 
-const VIEWS = 2; // streams 0 and 1 are views A and B
+export const VIEWS = 2; // streams 0 and 1 are views A and B; 2 and up are the fleet's (this PC's, then the nodes')
 const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap', 'node', 'plan']); // node: a hub's nodes (one each)
 
 export class Hub {

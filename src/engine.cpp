@@ -556,7 +556,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   }
   // Always open one specific device (the first match when bus/port are not given), so caps can say
   // which one is open (a client that did not start it shows the right adapter).
-  // (an adapter the other view has open is skipped, or refused when asked for by bus/port)
+  // (an adapter another stream has open is skipped, or refused when asked for by bus/port)
   const auto key = [](int b, const std::string &p) { return std::to_string(b) + "-" + p; };
   std::unique_lock<std::mutex> serial(_claims->open_mutex); // until this slot has claimed its adapter
   // a failure once 'opening' is shown: back to closed, with the reason (the view must not stay 'starting')
@@ -576,7 +576,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
     if (d.pid == pid && (bus < 0 || d.bus == bus) && (port.empty() || d.port == port)) {
       if (_claims->held_by_other(key(d.bus, d.port), _slot)) {
         if (bus >= 0)
-          throw CmdError("busy", "this adapter is open in the other view");
+          throw CmdError("busy", "this adapter is in use in " + _claims->holder_name(key(d.bus, d.port)));
         skipped = true;
         continue;
       }
@@ -586,13 +586,13 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
       break;
     }
   if (bus < 0 && skipped)
-    throw CmdError("busy", "every adapter of this kind is open in the other view");
+    throw CmdError("busy", "every adapter of this kind is in use (a view or the fleet)");
   if (bus < 0)
     fail("not_found", "no such adapter is plugged in");
   if (dev.five_ghz_only && s.freq < 3.7e9) // (nothing claimed yet; the UI offers 5 GHz only for it)
     throw CmdError("bad_request", dev.model + " receives 5 GHz only");
   if (!_claims->take(key(bus, port), _slot))
-    throw CmdError("busy", "this adapter is open in the other view");
+    throw CmdError("busy", "this adapter is in use in " + _claims->holder_name(key(bus, port)));
   {
     std::lock_guard<std::mutex> l(_sm);
     _state = "opening";
@@ -657,7 +657,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
     _five_ghz_only = dev.five_ghz_only;
   }
   if (!_claims->take(key(bus, port), _slot)) // its bus may have changed (USB 3 switch)
-    fail("busy", "this adapter is open in the other view");
+    fail("busy", "this adapter is in use in " + _claims->holder_name(key(bus, port)));
   serial.unlock();
   try {
     r->open(pid, hw_for(s), bus, port);

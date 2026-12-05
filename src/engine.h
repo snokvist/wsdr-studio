@@ -62,6 +62,14 @@ public:
     const auto it = _held.find(key);
     return it != _held.end() && it->second != slot;
   }
+  // Who holds it, for a "busy" message: "view A", "view B", or the stream (2+: the fleet's, or a script's)
+  std::string holder_name(const std::string &key) const {
+    std::lock_guard<std::mutex> l(_m);
+    const auto it = _held.find(key);
+    if (it == _held.end())
+      return "another stream";
+    return it->second == 0 ? "view A" : it->second == 1 ? "view B" : "the fleet (stream " + std::to_string(it->second) + ")";
+  }
 
 private:
   mutable std::mutex _m;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Band: the whole range from every adapter that sweeps it, on this host and on the hub's nodes
-// (docs/MULTISTATION.md step 6). Built from every live row of every stream, as Panorama is (a sweeping
+// Fleet: the whole range from every adapter of the fleet: this PC's adapters added to it (streams 2-15,
+// never views A and B) and the hub's nodes' (16+) (docs/MULTISTATION.md step 6). Leaving it closes it
+// down: the plan stops and this PC's fleet adapters close (they open again on coming back).
+// Built from every live row of every fleet stream, as Panorama is (a sweeping
 // adapter's part moves with it, a staring one's updates at its row rate; the first 80 ms after a retune
 // are left out, as the server's step rows do): each adapter keeps the newest value of each MHz, smoothed
 // across rows like the other views' average, and when it was heard, shaded by age, and a floating peak
@@ -11,15 +13,15 @@
 // their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
 // Above, the merged spectrum (the max over adapters heard within the age window) and, as layers, each
 // adapter's own line. Below, one lane per adapter, the merged lane on top and, for two picked adapters
-// on the same channels, the difference A − B. An adapter sweeps when told to here (one sweep of the whole
-// range each) or by the planner (Plan: the hub shares the range between all of them, planner.h).
+// on the same channels, the difference A − B. The adapters sweep by the planner (Plan: the hub shares the
+// range between all of them, planner.h); otherwise each stares where it was opened or left.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { RANGES, freqAt, pos, stretchesOf, sweepPlan, type Range } from './bands';
 import { TURBO } from './colormap';
-import type { Hub } from './hub';
+import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
-import { mhz, type Scale } from './util';
+import { devKey, devLabel, mhz, type Scale } from './util';
 import { BandDetail } from './BandDetail';
 
 const AXIS_W = 46; // CSS px gutter on the left, as the other plots (the band ruler above lines up with it)
@@ -34,7 +36,8 @@ const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
 type Share = { stream: number; lo: number; hi: number; fs: number; centres: number[] };
 type PlanEvent = { on: boolean; version?: number; period_ms?: number; revisit_s?: number; stretches?: [number, number][]; assignments?: Share[] };
 type Station = {
-  stream: number; label: string; detail: string; mac: string; dev: Device | null; open: boolean;
+  stream: number; label: string; detail: string; mac: string; open: boolean;
+  key: string; // this PC's adapter: its bus-port ('' on a node)
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
   // the last row's capture time (UTC s, the station's own clock), first bin and antenna: the other
@@ -46,17 +49,6 @@ type Station = {
   fs: number; // its span now (Hz; 0 unknown)
   gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
 };
-
-// What sweepPlan needs of an adapter, from its caps (a remote one has no entry in this host's device list).
-function devOf(caps: any): Device | null { // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (!caps?.open || !Array.isArray(caps.rates)) return null;
-  let cont = 0, gapped = 0;
-  for (const r of caps.rates) if (r.gapped) gapped = Math.max(gapped, r.fs); else cont = Math.max(cont, r.fs);
-  return {
-    pid: caps.pid, model: caps.chip ?? '', chip: caps.chip ?? '', bus: caps.bus ?? 0, port: caps.port ?? '', speed_mbps: caps.superspeed ? 5000 : 480,
-    controller: '', driver: '', can_open: true, max_msps: cont / 1e6, gapped_msps: gapped / 1e6, bands: caps.pid === 0xa81a ? ['5'] : ['2.4', '5'],
-  };
-}
 
 const SETTLE_MS = 80; // a retune's transient (the server's StepHold.kSettle_s)
 // How fast a held peak sinks while its MHz is heard (the Single view's: 0.4 dB a row at 25 rows/s); it
@@ -71,6 +63,8 @@ export function BandView(p: {
   hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number; period: number;
   scale: Scale | null; // the user's scale; null: Auto
   showAvg: boolean; showPeak: boolean; toggleTrace: (t: 'avg' | 'peak') => void; // the traces (shared with the other views)
+  devices: Device[]; // this PC's adapters
+  fleetLocal: string[]; updateFleetLocal: (f: (k: string[]) => string[]) => void; // which of them are in the fleet (bus-port)
 }) {
   const [lo, hi] = RANGES[p.range].edge;
   const n = Math.ceil((hi - lo) / 1e6);
@@ -91,7 +85,9 @@ export function BandView(p: {
   const opts = useRef({ age, layers, diff, pkLanes, wfMode: p.wfMode, smooth: p.smooth });
   const planRef = useRef<PlanEvent>({ on: false });
   const drawRef = useRef<() => void>(() => {});
-  const gridT0 = useRef(0); // the sweep grid's start (UTC s) shared by this page's ▶ Sweep buttons
+  const opening = useRef(new Map<number, string>()); // stream -> adapter an Add is opening (not open yet: neither picked again)
+  const mine = useRef(new Set<number>()); // the streams this view opened: leaving closes these (not another window's or a script's)
+  const gone = useRef(false); // left: an open still in flight is closed when it lands
   const coverRef = useRef({ v: 0, t: 0 }); // the coverage readout's stalest age, held 3 s (it does not flicker)
   const fitRef = useRef<{ dbMin: number; dbMax: number; off: number } | null>(null); // Auto's scale now; off: since when the fit is away
   useEffect(() => {
@@ -103,7 +99,7 @@ export function BandView(p: {
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
       m.set(stream, s);
     }
     return s;
@@ -126,6 +122,7 @@ export function BandView(p: {
       p.hub.subscribe({
         slot: null,
         any: (r) => {
+          if (r.slot < VIEWS) return; // (views A and B are never the fleet's)
           const s = station(r.slot);
           const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2);
           // the other antenna's row of the same samples (one bank's rows all share tUtc: the antenna tells)
@@ -146,20 +143,14 @@ export function BandView(p: {
           // the MHz cells this row covers: the mean linear power of its bins there (average and peak
           // detector), times bins per MHz (a cell the kept part covers only partly counts as whole), in
           // dB, less the gain
-          const sum = new Map<number, [number, number, number]>();
-          for (let i = 0; i < r.bins; i++) {
-            const f = r.f0 + i * r.df;
-            if (Math.abs(f - c) > EDGE * fs) continue;
-            const k = Math.floor((f - lo) / 1e6);
-            if (k < 0 || k >= n || !Number.isFinite(r.avg[i]) || !Number.isFinite(r.max[i])) continue;
-            const a = sum.get(k) ?? [0, 0, 0];
-            a[0] += 10 ** (r.avg[i] / 10);
-            a[1] += 10 ** (r.max[i] / 10);
-            a[2]++;
-            sum.set(k, a);
-          }
+          // (bins run up in frequency, so a row's cells come in order: one running sum, no map)
           const perMhz = 10 * Math.log10(1e6 / r.df);
-          for (const [k, [lin, linPk, cnt]] of sum) {
+          let k = -1, lin = 0, linPk = 0, cnt = 0;
+          const cell = () => {
+            if (cnt) put(k, lin, linPk, cnt);
+            lin = linPk = cnt = 0;
+          };
+          const put = (k: number, lin: number, linPk: number, cnt: number) => {
             const raw = 10 * Math.log10(lin / cnt) + perMhz - s.gain, rawPk = 10 * Math.log10(linPk / cnt) + perMhz - s.gain;
             const pair = same && s.at[k] === when; // (the other antenna's row of the same samples)
             const sink = pair ? 0 : (PEAK_DB_S * Math.min(ROW_MAX_MS, Math.max(0, when - s.at[k]))) / 1000;
@@ -173,12 +164,28 @@ export function BandView(p: {
             }
             const v = Number.isFinite(s.prev[k]) ? sm * s.prev[k] + (1 - sm) * raw : raw;
             if (!(s.val[k] >= v)) s.val[k] = v; // (both antennas: the max)
+          };
+          for (let i = 0; i < r.bins; i++) {
+            const f = r.f0 + i * r.df;
+            if (Math.abs(f - c) > EDGE * fs) continue;
+            const kk = Math.floor((f - lo) / 1e6);
+            if (kk < 0 || kk >= n || !Number.isFinite(r.avg[i]) || !Number.isFinite(r.max[i])) continue;
+            if (kk !== k) {
+              cell();
+              k = kk;
+            }
+            lin += 10 ** (r.avg[i] / 10);
+            linPk += 10 ** (r.max[i] / 10);
+            cnt++;
           }
+          cell();
           s.rowT = r.tUtc;
           s.rowF0 = r.f0;
           s.rowPath = r.path;
           requestDraw();
         },
+        // (each time the socket comes up: a reconnected client is a new one at the server)
+        connection: (up) => void (up && p.hub.request('fleet', { watch: true }).catch(() => {})),
         event: (e) => {
           const t = st.current;
           if (e.type === 'plan') {
@@ -191,15 +198,16 @@ export function BandView(p: {
             t.nodes.set(e.node, { name: e.name ?? e.node, up: e.state === 'up' });
             return;
           }
-          if (typeof e.slot !== 'number') return;
+          if (typeof e.slot !== 'number' || e.slot < VIEWS) return;
           if (e.type === 'caps') {
             const s = station(e.slot);
             s.open = !!e.open;
-            s.dev = devOf(e);
+            s.key = !e.node && e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : '';
             s.mac = e.mac ?? s.mac;
-            const where = e.node_name ?? e.node ?? (e.slot < 2 ? `this host · view ${'AB'[e.slot]}` : 'this host');
-            s.label = `${where}${e.slot >= 16 || e.slot >= 2 ? ` · #${e.slot}` : ''}`;
-            s.detail = e.open ? `${e.chip ?? ''} ${e.mac ?? ''}`.trim() : e.detached ? 'not on any node now' : 'no adapter open';
+            // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
+            const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
+            s.label = `${e.node_name ?? e.node ?? 'this PC'} · ${who}`;
+            s.detail = e.open ? [e.mac, !e.node && e.bus >= 0 ? `bus ${e.bus}` : '', `stream ${e.slot}`].filter(Boolean).join(' · ') : e.detached ? 'not on any node now' : 'no adapter open';
           } else if (e.type === 'settings' && e.rx) {
             const s = station(e.slot);
             s.gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
@@ -212,6 +220,28 @@ export function BandView(p: {
       }),
     [p.hub, n, lo], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  // Leaving closes the fleet down: the plan stops (the hub's one plan: with two windows on one hub,
+  // leaving Fleet in either stops it), the streams this view opened close (fleetLocal keeps them for
+  // next time), and the hub's nodes stop sending rows if no other window shows the fleet.
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      void p.hub.request('fleet', { watch: false }).catch(() => {});
+      if (planRef.current.on) void p.hub.request('plan', { stop: true }).catch(() => {});
+      for (const stream of mine.current) void p.hub.request('close', { stream }).catch(() => {});
+      mine.current.clear();
+    };
+  }, [p.hub]);
+  // ... and coming back opens this PC's fleet adapters again (once, when the adapter list is known; on
+  // the stream each had, so a close still on its way runs first)
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (reopened.current || !p.devices.length) return;
+    reopened.current = true;
+    for (const d of p.devices) if (p.fleetLocal.includes(devKey(d))) void add(d);
+  }, [p.devices]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const id = setInterval(() => {
       setTick((x) => x + 1);
@@ -502,22 +532,42 @@ export function BandView(p: {
     if (s) setDetail({ stream: s.stream, freq: Math.round(f / 1e5) * 1e5 });
   };
 
-  // one adapter sweeps the whole range on a grid shared with the others (same period: steps change together)
-  async function sweep(s: Station, on: boolean) {
+  // This PC's adapter into the fleet: opened on the stream it last had (a reopen), else the lowest free
+  // one 2-15, on the range's first step at its widest continuous span (a running plan takes it in at
+  // once: the hub plans again). Kept by the key its caps give once open (an 8812BU switched to USB 3
+  // comes back on another bus).
+  async function add(d: Device) {
     setNote(null);
+    const k = devKey(d), stations = [...st.current.stations.values()];
+    let stream = stations.find((x) => x.key === k)?.stream ?? VIEWS;
+    if (stream === VIEWS) {
+      const used = new Set(stations.filter((x) => x.open).map((x) => x.stream));
+      while (stream < 16 && (used.has(stream) || opening.current.has(stream))) stream++;
+    }
+    if (stream >= 16) return setNote('The fleet holds at most 14 of this PC\'s adapters');
+    const plan = sweepPlan(p.range, d, false);
+    if (!plan) return setNote(`${devLabel(d)}: cannot tune ${RANGES[p.range].label}`);
+    opening.current.set(stream, k);
     try {
-      if (!on) {
-        await p.hub.request('sweep', { stream: s.stream, centres: [] });
-        return;
-      }
-      const plan = sweepPlan(p.range, s.dev ?? undefined, false);
-      if (!plan) throw new Error('no adapter open');
-      await p.hub.request('set', { stream: s.stream, freq: plan.centres[0], rate_sel: plan.rate_sel, wide: true });
-      // one grid for all of this page's sweeps (the same t0), so adapters started apart step together
-      gridT0.current ||= Math.floor(Date.now() / 1000) + 2;
-      await p.hub.request('sweep', { stream: s.stream, centres: plan.centres, period_ms: p.period, t0: gridT0.current });
+      await p.hub.request('open', { stream, pid: d.pid, bus: d.bus, port: d.port, freq: plan.centres[0], rate_sel: plan.rate_sel, wide: true });
+      if (gone.current) return void p.hub.request('close', { stream }).catch(() => {}); // (left meanwhile)
+      mine.current.add(stream);
+      const now = st.current.stations.get(stream)?.key || k;
+      p.updateFleetLocal((l) => [...l.filter((x) => x !== k && x !== now), now]);
     } catch (e) {
-      setNote(`${s.label}: ${(e as Error).message}`);
+      setNote(`${devLabel(d)}: ${(e as Error).message}`);
+    } finally {
+      opening.current.delete(stream);
+    }
+  }
+  async function remove(x: Station) {
+    setNote(null);
+    p.updateFleetLocal((l) => l.filter((k) => k !== x.key));
+    mine.current.delete(x.stream);
+    try {
+      await p.hub.request('close', { stream: x.stream });
+    } catch (e) {
+      setNote(`${x.label}: ${(e as Error).message}`);
     }
   }
 
@@ -566,12 +616,16 @@ export function BandView(p: {
         .sort((x, y) => RANGES[x].edge[1] - RANGES[x].edge[0] - (RANGES[y].edge[1] - RANGES[y].edge[0]))[0]
     : undefined;
   const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
+  // this PC's adapters not in the fleet (views A and B are closed while it shows)
+  const inFleet = new Set([...[...st.current.stations.values()].filter((x) => x.open).map((x) => x.key), ...opening.current.values()]);
+  const free = p.devices.filter((d) => d.can_open && !inFleet.has(devKey(d)));
+  const SETUP = 'Let other PCs join this fleet:\n1. Start this studio with --hub (it listens on TCP/UDP 8090 on the LAN).\n2. Copy ~/.config/wsdr-studio/lan-token from this PC to the same place on each other PC.\n3. On each other PC run: wsdr-studiod --node   (it finds this hub by its beacon; or --node-url ws://THIS-PC:8090)';
 
   const list = shown();
   return (
-    <main className="smap" aria-label="Band">
+    <main className="smap" aria-label="Fleet">
       <header className="vhead maphead">
-        <span className="mtitle">Band</span>
+        <span className="mtitle">Fleet</span>
         <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')}</span>
         {note && <span className="warn-note">{note}</span>}
         <span className="spacer" />
@@ -603,7 +657,7 @@ export function BandView(p: {
           Layers
         </button>
         <button className={planEv.on ? 'on' : ''} aria-pressed={planEv.on} onClick={planToggle}
-          title="The hub shares this range between every adapter, here and on its nodes, sweeping on one grid; it plans again when an adapter comes or goes">
+          title="Share this range between the fleet's adapters (this PC's added ones and the nodes'), sweeping on one grid; it plans again when an adapter comes or goes, and stops when you leave Fleet">
           {planEv.on ? '■ Stop plan' : '▶ Plan'}
         </button>
         {planEv.on && (
@@ -708,24 +762,41 @@ export function BandView(p: {
                   ))}
                 </td>
                 <td>
-                  {s.open && !planEv.on &&
-                    (s.sweeping ? (
-                      <button onClick={() => sweep(s, false)}>■ Stop sweep</button>
-                    ) : (
-                      <button onClick={() => sweep(s, true)} title={`Sweep all of ${RANGES[p.range].label} with this adapter, ${p.period} ms per step`}>
-                        ▶ Sweep
-                      </button>
-                    ))}
+                  {s.key && s.open && (
+                    <button onClick={() => remove(s)} title="Close it and take it out of the fleet (it is free for the views again)">
+                      Remove
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
             {!list.length && (
               <tr>
                 <td colSpan={6} className="muted">
-                  No adapter yet: start one in Single, or connect nodes to this hub (wsdr-studiod --hub / --node).
+                  No adapters in the fleet yet: add one of this PC's below, or let other PCs join as nodes.
                 </td>
               </tr>
             )}
+            <tr className="fleet-add">
+              <td />
+              <td colSpan={5}>
+                {free.length ? (
+                  <>
+                    <span className="muted">Add this PC's: </span>
+                    {free.map((d) => (
+                      <button key={devKey(d)} onClick={() => add(d)} title="Open it for the fleet (views A and B cannot use it while it is in)">
+                        + {devLabel(d)}
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <span className="muted">No free adapter on this PC</span>
+                )}{' '}
+                <button onClick={() => (navigator.clipboard ? void navigator.clipboard.writeText(SETUP).then(() => setNote('Setup steps copied'), () => setNote(SETUP)) : setNote(SETUP))} title={SETUP}>
+                  Other PCs: copy setup
+                </button>
+              </td>
+            </tr>
           </tbody>
         </table>
         {hover && (

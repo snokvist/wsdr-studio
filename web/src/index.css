@@ -305,7 +305,7 @@ button.rtab.s1 { background: var(--view-b); }
 .band-detail-head .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .band-detail-head button { margin-left: 4px; }
 .band-detail-head button:last-child { margin-left: auto; }
-.band-detail-plots { display: flex; flex-direction: column; height: 320px; }
+.band-detail-plots { display: flex; flex-direction: column; height: 320px; position: relative; } /* (the waterfall's label overlay is placed in it: it scrolls with the pane) */
 .band-detail-plots canvas.spectrum { flex: 0 0 50%; min-height: 120px; }
 .band-detail-plots canvas.waterfall { flex: 1; min-height: 100px; }
 .band-compare .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
