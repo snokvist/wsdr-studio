@@ -70,7 +70,7 @@ let nextId = 1;
 ws.onmessage = (m) => {
   if (m.data instanceof ArrayBuffer) {
     const v = new DataView(m.data);
-    if (v.getUint32(0, true) === 0x57525357 && !(v.getUint8(6) & 0x10)) rows.push({ slot: 0, path: v.getUint8(6) & 0x0f, bins: v.getUint32(12, true), f0: v.getFloat64(24, true), df: v.getFloat64(32, true), len: m.data.byteLength });
+    if (v.getUint32(0, true) === 0x57525357 && v.getUint16(56, true) === 0 && !(v.getUint8(6) & 0x20)) rows.push({ slot: 0, path: v.getUint8(6) & 0x0f, bins: v.getUint32(12, true), f0: v.getFloat64(24, true), df: v.getFloat64(32, true), len: m.data.byteLength });
     return;
   }
   const e = JSON.parse(m.data);
@@ -113,7 +113,7 @@ check(s1.dsp.fft === settings0.dsp.fft, 'a rejected dsp request changes nothing'
 try {
   if (!open) throw null;
   check(rows.length > 5, `rows arriving (${rows.length} in 0.8 s)`);
-  check(rows.every((r) => r.len === 48 + 2 * r.bins), 'row frame length = header + 2 * bins');
+  check(rows.every((r) => r.len === 64 + 2 * r.bins), 'row frame length = header + 2 * bins');
   const target = f_orig + 40e6;
   check((await req('set', { freq: target })).type === 'ack', `retune to ${target / 1e6} MHz acked`);
   await sleep(1500);

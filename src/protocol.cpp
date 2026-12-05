@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "protocol.h"
 
+#include "receiver.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,22 +22,26 @@ uint8_t q(float db) {
 }
 } // namespace
 
-std::vector<uint8_t> encode_row(const Row &r, double t, int slot) {
+double utc_to_now_s(double t_utc) { return now_s() - (wsdr::utc_now() - t_utc); }
+
+std::vector<uint8_t> encode_row(const Row &r, const RowTags &g) {
   const uint32_t bins = static_cast<uint32_t>(r.avg.size());
   std::vector<uint8_t> b(kRowHeader + 2 * bins);
   put_le<uint32_t>(b, 0, kRowMagic);
   put_le<uint16_t>(b, 4, kProtocolVersion);
-  if (slot < 0)
-    slot = r.slot;
-  put_le<uint8_t>(b, 6, static_cast<uint8_t>(r.path | (slot ? 0x10 : 0) | (r.gapped ? 0x80 : 0) | (r.offset ? 0x40 : 0)));
+  put_le<uint8_t>(b, 6, static_cast<uint8_t>((r.path & 0x0f) | (r.gapped ? 0x80 : 0) | (r.offset ? 0x40 : 0) | (g.step_row ? 0x20 : 0)));
   put_le<uint8_t>(b, 7, r.gen);
   put_le<uint32_t>(b, 8, r.seq);
   put_le<uint32_t>(b, 12, bins);
-  put_le<double>(b, 16, t);
+  put_le<double>(b, 16, g.t);
   put_le<double>(b, 24, r.f0);
   put_le<double>(b, 32, r.df);
   put_le<float>(b, 40, kDbMin);
   put_le<float>(b, 44, kDbStep);
+  put_le<double>(b, 48, g.t_utc);
+  put_le<uint16_t>(b, 56, static_cast<uint16_t>(g.stream));
+  put_le<uint16_t>(b, 58, static_cast<uint16_t>(g.step < 0 ? 0xffff : g.step));
+  put_le<uint32_t>(b, 60, g.pass);
   for (uint32_t i = 0; i < bins; i++) {
     b[kRowHeader + i] = q(r.avg[i]);
     b[kRowHeader + bins + i] = q(r.max[i]);
@@ -47,9 +53,9 @@ bool decode_row(const uint8_t *p, size_t n, DecodedRow &o) {
   if (n < kRowHeader || get_le<uint32_t>(p, 0) != kRowMagic || get_le<uint16_t>(p, 4) != kProtocolVersion)
     return false;
   o.path = p[6] & 0x0f;
-  o.slot = (p[6] >> 4) & 1;
   o.gapped = (p[6] & 0x80) != 0;
   o.offset = (p[6] & 0x40) != 0;
+  o.step_row = (p[6] & 0x20) != 0;
   o.gen = p[7];
   o.seq = get_le<uint32_t>(p, 8);
   o.bins = get_le<uint32_t>(p, 12);
@@ -60,6 +66,11 @@ bool decode_row(const uint8_t *p, size_t n, DecodedRow &o) {
   o.df = get_le<double>(p, 32);
   o.db_min = get_le<float>(p, 40);
   o.db_step = get_le<float>(p, 44);
+  o.t_utc = get_le<double>(p, 48);
+  o.stream = get_le<uint16_t>(p, 56);
+  const uint16_t step = get_le<uint16_t>(p, 58);
+  o.step = step == 0xffff ? -1 : step;
+  o.pass = get_le<uint32_t>(p, 60);
   o.avg.resize(o.bins);
   o.max.resize(o.bins);
   for (uint32_t i = 0; i < o.bins; i++) {

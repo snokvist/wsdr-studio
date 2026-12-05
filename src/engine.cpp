@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "engine.h"
+
+#include "step_hold.h"
 #include "video.h"
 #include "usbmode.h"
 #include "signals.h"
@@ -155,11 +157,11 @@ void Engine::poll() {
   // Fatal only when the worker has ended (a retune error is retried and passes).
   const wsdr::RxStatus st = r->status();
   if (st.restarts > _seen_restarts) { // (the only record of why: the stream restarts by itself)
-    std::fprintf(stderr, "wsdr-studiod: view %c: stream fault %llu, restarted: %s\n", 'A' + _slot, static_cast<unsigned long long>(st.restarts), st.last_fault.c_str());
+    std::fprintf(stderr, "wsdr-studiod: stream %d: stream fault %llu, restarted: %s\n", _slot, static_cast<unsigned long long>(st.restarts), st.last_fault.c_str());
     _seen_restarts = st.restarts;
   }
   if (st.reopens > _seen_reopens) {
-    std::fprintf(stderr, "wsdr-studiod: view %c: adapter re-opened after repeated stream faults (%llu so far)\n", 'A' + _slot,
+    std::fprintf(stderr, "wsdr-studiod: stream %d: adapter re-opened after repeated stream faults (%llu so far)\n", _slot,
                  static_cast<unsigned long long>(st.reopens));
     _seen_reopens = st.reopens;
   }
@@ -259,10 +261,13 @@ json Engine::run(const json &c) {
     return {};
   }
   // {"centres": [Hz, ...], "dwell_ms", and any "set" field but freq}: step the radio through the
-  // centres, dwell_ms each (gap_ms idle between steps, default 30), round and round; no centres (or an
+  // centres, dwell_ms each (gap_ms idle between steps, default 0), round and round; no centres (or an
   // empty list) stops it. Every step is a
   // stream run of its own: a "sweep_step" event names the step before the first row of its run, and
-  // every row of that run carries its run byte.
+  // every row of that run carries its run byte. When a step ends, its held rows follow (step_hold.h).
+  // "period_ms" (and "t0", s since the Unix epoch; default: the second after next) puts the steps on a
+  // shared clock instead (wsdr::SweepGrid): slot n is step n mod centres, and dwell_ms is not used.
+  // Adapters given the same t0 and period step together.
   if (cmd == "sweep") {
     const auto r = rx();
     if (!r || !r->is_open())
@@ -283,9 +288,18 @@ json Engine::run(const json &c) {
       centres.push_back(f.get<double>());
     }
     const double dwell_ms = c.contains("dwell_ms") ? num(c, "dwell_ms", kSweepDwellMs[0], kSweepDwellMs[1]) : 150.0;
-    // idle between steps: MEASURED (8812BU, 40 MS/s, 14 centres, 160 ms dwell, 5 min each) 5 RX-DMA
-    // stalls with no gap, 2 with 30 ms (0.17 % of runs, about what a settle-paced set loop sees)
-    const double gap_ms = c.contains("gap_ms") ? num(c, "gap_ms", 0, 1000) : 30.0;
+    // idle between steps. MEASURED (8812BU, 40 MS/s): on one host port (a known bad one) 5 RX-DMA stalls
+    // in 5 min with no gap, 2 with 30 ms (0.17 % of runs); on a good port, with the receiver's FastRetune
+    // steps, 1000 steps without a gap and no fault (wifi-sdr evidence/fast-retune/). 0 by default: a step
+    // then costs ~21 ms without listening at 40 MS/s instead of ~51. A stall is recovered by a restart.
+    const double gap_ms = c.contains("gap_ms") ? num(c, "gap_ms", 0, 1000) : 0.0;
+    wsdr::SweepGrid grid;
+    if (c.contains("period_ms")) {
+      grid.period_s = num(c, "period_ms", gap_ms + 51, 60000) / 1e3;
+      grid.t0_utc = c.contains("t0") ? num(c, "t0", 0, 1e11) : wsdr::SweepGrid::default_t0();
+    } else if (c.contains("t0")) {
+      throw CmdError("bad_request", "t0 needs period_ms");
+    }
     json sc = c;
     std::optional<bool> offset;
     wsdr::RxSettings s;
@@ -314,11 +328,16 @@ json Engine::run(const json &c) {
     const bool caps_changed = (offset && _offset_tuning.exchange(false)) || band_moved;
     r->set(s);
     set_view(s, r->settings());
-    r->sweep(centres, dwell_ms / 1e3, gap_ms / 1e3);
+    r->sweep(centres, dwell_ms / 1e3, gap_ms / 1e3, grid);
     const wsdr::RxSettings applied = r->settings();
     _cb.event(settings());
-    _cb.event({{"type", "sweep"}, {"active", true}, {"centres", centres}, {"dwell_ms", dwell_ms}, {"gap_ms", gap_ms},
-               {"rate_sel", applied.rate_sel}, {"fs", wsdr::Receiver::rate_of(applied.rate_sel)}});
+    json ev = {{"type", "sweep"}, {"active", true}, {"centres", centres}, {"dwell_ms", dwell_ms}, {"gap_ms", gap_ms},
+               {"rate_sel", applied.rate_sel}, {"fs", wsdr::Receiver::rate_of(applied.rate_sel)}};
+    if (grid.period_s > 0) {
+      ev["t0"] = grid.t0_utc;
+      ev["period_ms"] = grid.period_s * 1e3;
+    }
+    _cb.event(ev);
     if (caps_changed)
       _cb.event(caps());
     return {};
@@ -829,6 +848,7 @@ json Engine::caps() const {
                        {"hw_fs", wsdr::Receiver::rate_of(offset_hw(v, _caps.cu, _offset_tuning).rate_sel)}});
     }
     j["adapter"] = _adapter;
+    j["mac"] = _caps.mac; // the adapter's efuse MAC: who it is wherever it is plugged ("" if unread)
     j["pid"] = _caps.pid;
     j["bus"] = _open_bus;
     j["port"] = _open_port;
@@ -1095,8 +1115,16 @@ void Engine::dsp_loop() {
   };
   uint64_t rec_next = 0; // next bank seq expected in the file (0 = not started)
   Crop applied;          // the crop window in use, and the hardware run it belongs to
+  // sweep steps' held rows (step_hold.h), stamped with the step's first sample
+  StepHold hold;
+  StepHold::Step step; // the run's
+  const auto emit_step = [&](const Row &r, const StepHold::Step &s) {
+    _cb.row(encode_row(r, {s.t, s.t_utc, _slot, s.step, s.pass, true}));
+  };
   while (!_dsp_quit) {
     Bank *b = _ring.pop(std::chrono::milliseconds(100));
+    if (!b) // 100 ms without a bank: the run has ended (a grid step waits for its slot, a stop, a fault)
+      hold.flush(emit_step);
     const auto t0 = clk::now();
     if (b) {
       {
@@ -1117,15 +1145,25 @@ void Engine::dsp_loop() {
         const bool crop = applied.hi > applied.lo && same(applied);
         sp.set_crop(crop ? applied.lo : 0, crop ? applied.hi : 0);
       }
-      if (b->meta.step >= 0 && b->meta.gen != gen) // (posted before the rows of the run: one queue per client)
-        _cb.event({{"type", "sweep_step"}, {"step", b->meta.step}, {"pass", b->meta.pass}, {"run", b->meta.gen & 0xff},
-                   {"centre", b->meta.centre_hz}, {"freq", b->meta.centre_hz + b->meta.shift_hz}, {"fs", b->meta.fs},
-                   {"t", now_s()}});
+      if (b->meta.gen != gen) {
+        hold.flush(emit_step); // the step before ends with its run
+        if (b->meta.step >= 0) {
+          step = {b->meta.gen, b->meta.step, b->meta.pass, utc_to_now_s(b->meta.t_utc), b->meta.t_utc};
+          // (posted before the rows of the run: one queue per client)
+          _cb.event({{"type", "sweep_step"}, {"step", b->meta.step}, {"pass", b->meta.pass}, {"run", b->meta.gen & 0xff},
+                     {"centre", b->meta.centre_hz}, {"freq", b->meta.centre_hz + b->meta.shift_hz}, {"fs", b->meta.fs},
+                     {"t", now_s()}});
+        }
+      }
       gen = b->meta.gen;
       cfg = b->meta.cfg;
+      // (a row's t_utc: the bank's last sample, as t is when the row's last samples are processed)
+      const double row_utc = b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs;
       sp.process(b->data.data(), b->bytes, b->meta, [&](const Row &r) {
         _rows++;
-        _cb.row(encode_row(r, now_s(), _slot));
+        _cb.row(encode_row(r, {now_s(), row_utc, _slot, b->meta.step, b->meta.pass}));
+        if (b->meta.step >= 0)
+          hold.add(r, step, row_utc, emit_step);
       });
       // Path A, unpacked once into a pooled buffer that the Wi-Fi finder and the taps that want it share
       // (read-only, no copies; not unpacked at all when nobody takes it). Wi-Fi frames are stamped on the

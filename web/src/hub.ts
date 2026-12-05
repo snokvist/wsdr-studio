@@ -2,7 +2,7 @@
 // One socket for the window, shared by both views. Rows and events tagged with a slot go to that
 // view (rows also reach the other view, for its overlay); untagged events go to everyone. The latest
 // state events are kept, so a view that appears later (entering a two-adapter mode) starts current.
-import { Client, type Row } from './protocol';
+import { Client, PROTOCOL, type Row } from './protocol';
 import type { TapFrame } from './taps/index';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -11,12 +11,14 @@ export type Sub = {
   row?: (r: Row) => void;         // this slot's rows
   other?: (r: Row) => void;       // the other slot's rows
   all?: (r: Row) => void;         // every row (the stitched Panorama plot)
+  steps?: (r: Row) => void;       // every sweep step's held row, any stream (Row.stepRow; they reach no other callback)
   tap?: (f: TapFrame) => void;    // this slot's tap frames (taps/index.ts)
   event?: (e: any) => void;
   connection?: (up: boolean) => void;
   giveUp?: (why: string) => void;
 };
 
+const VIEWS = 2; // streams 0 and 1 are views A and B
 const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap']);
 
 export class Hub {
@@ -36,6 +38,11 @@ export class Hub {
         c.onRow = (r) => {
           if (gen !== this.gen) return; // a stopped client's late callbacks
           for (const s of this.subs) {
+            if (r.stepRow) {
+              s.steps?.(r);
+              continue;
+            }
+            if (r.slot >= VIEWS) continue; // a stream past the app's views A and B (a script's): not theirs
             s.all?.(r);
             if (s.slot === r.slot) s.row?.(r);
             else if (s.slot !== null) s.other?.(r);
@@ -54,6 +61,10 @@ export class Hub {
         c.onGiveUp = (why) => gen === this.gen && this.giveUp(why);
         c.onEvent = (e) => {
           if (gen !== this.gen) return;
+          if (e.type === 'hello' && e.version !== PROTOCOL) {
+            this.giveUp(`the backend speaks protocol ${e.version}, this page ${PROTOCOL}: restart the app`);
+            return;
+          }
           // a closed adapter has no live settings: the last run's must not come back to a late view
           if (e.type === 'caps' && !e.open) {
             const k = `${e.slot ?? '-'}:settings`, kept = this.kept.get(k);
