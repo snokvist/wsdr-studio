@@ -214,7 +214,7 @@ unless noted.
      - Two traces, toggled by the same average / peak buttons as the other views: the average (smoothed,
        in the colour of the adapter that gave it; what A − B and the layers use) and a floating peak
        (the peak detector per MHz, held and sinking 10 dB/s by time, so a swept part sinks between
-       visits and is caught again on the next pass). The lanes follow the Waterfall setting.
+       visits and is caught again on the next pass). The lanes show the floating peak by default (strong signals stand out, however seldom they send), or the average (how busy each channel is), with their own toggle.
      - A coverage readout over the plot: over the plan's range (or what has been heard), how often
        every MHz is heard (the stalest, held 3 s, up to the half second), or how many MHz were not
        heard within the window. Two 8812BUs over all of 5 GHz (11 and 10 steps at 300 ms): "every MHz
