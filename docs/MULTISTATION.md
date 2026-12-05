@@ -37,6 +37,7 @@ see "Bench checks".
 |---|---|---|
 | 1 Time and identity | `BankMeta::t_utc`: the bank's first sample, on the system clock. `CaptureClock` subtracts the chip's own shipping delay (`end_us`, guard included). It anchors a continuous run on the least-delayed bank, allowing 100 ppm drift, so a host backlog does not make stamps late. `Session::mac()` / `RxCaps::mac`: efuse MAC, read at open. | `caps.mac` |
 | 2 Grid sweep and step rows | `Receiver::sweep(..., SweepGrid{t0_utc, period_s})`. Each step is tuned before its slot, streams from the slot's start, and stops `gap_s` (30 ms) before its end. A late step takes the rest of its slot if more than gap + 50 ms is left. A bank captured after the slot is dropped. Missed slots are skipped. `wsdr_rxtest --sweep … --grid-ms P [--t0 S]` measures it. | The `sweep` command takes `period_ms` and `t0`. `StepHold` (`src/step_hold.h`) sends one held row per step and antenna when the step ends: the mean of the averages and the max of the maxima, with the first 80 ms left out. It is flagged as a step row. |
+| Fast steps (option 1 of the fast-retune bench) | On the 8812BU a sweep step retunes with devourer's `FastRetune` where the width stays (`Session::hop`, 0.31 ms instead of 5.7) and restarts with a 2 ms drain (`StreamCfg::drain_ms`). Bench: 86 → 21 ms without listening per step at 40 MS/s, 0 faults in 1000 steps, floors within 0.07 dB. The gap stays a setting. `wsdr_rxtest --gap-ms` and `dead_*` measure it. | The `sweep` default `gap_ms` is 0 (was 30). |
 | 3 Streams and row frame v2 | none | Engines are streams. 0 and 1 (views A and B) always exist; `open` with `"stream": n` (up to 15) creates another. Events carry `stream` (and `slot`, the same number). Row frame v2 (`src/protocol.h`) has a 64-byte header: u16 stream, f64 t_utc, u16 step (0xffff for none), u32 pass. The web UI decodes it; rows of streams 2 and up reach no view yet. |
 
 ## Bench checks (to do on the bench host)
@@ -49,10 +50,13 @@ cmake -S . -B build && cmake --build build -j && build/recording_test | tail -4
 # step 1: stamps and MAC (the MAC must survive a replug and another port)
 sudo build/wsdr_rxtest --pid 0xb812 --freq 5190e6 --rate 1 --seconds 20
 sudo build/wsdr_rxtest --pid 0xc812 --rate 4 --seconds 20          # or 0xa81a
-# step 2: grid sweep, 5 GHz, 40 MHz steps
+# step 2 + fast steps: grid sweep, 5 GHz, 40 MHz steps (FastRetune + 2 ms drain on every same-width step)
 sudo build/wsdr_rxtest --pid 0xb812 --rate 1 --sweep 5190e6:5750e6:40e6 --grid-ms 300 --seconds 60
-sudo build/wsdr_rxtest --pid 0xb812 --rate 1 --sweep 5190e6:5750e6:40e6 --grid-ms 1000 --seconds 60
-sudo build/wsdr_rxtest --pid 0xb812 --rate 1 --sweep 5190e6:5750e6:40e6 --dwell-ms 270 --seconds 60   # restarts to compare
+sudo build/wsdr_rxtest --pid 0xb812 --rate 2 --sweep 5190e6:5750e6:40e6 --grid-ms 300 --seconds 60
+sudo build/wsdr_rxtest --pid 0xb812 --rate 1 --sweep 5190e6:5750e6:40e6 --grid-ms 1000 --seconds 300   # restarts over 5 min
+sudo build/wsdr_rxtest --pid 0xb812 --rate 1 --sweep 5190e6:5750e6:40e6 --grid-ms 300 --gap-ms 30 --seconds 300   # the old gap, to compare
+sudo build/wsdr_rxtest --pid 0xb812 --rate 1 --sweep 5190e6:5750e6:40e6 --dwell-ms 270 --seconds 60   # set() per dwell (the Map's way)
+# (also once on the host port that stalled before, gap 0 vs 30: does it still need the gap?)
 # two adapters on one grid: T0=$(( $(date +%s) + 10 )), then both with --t0 $T0 (within 10 s)
 ```
 
@@ -65,8 +69,10 @@ What to expect:
 
 **Step 2 (`grid` line)**
 - `late_min_ms` ≥ 0.
-- `late_med_ms` / `late_max_ms`: the dead time at the start of each slot. This is the number the fast
-  retune would shrink.
+- `late_med_ms` / `late_max_ms`: with gap 0 the tune and restart happen inside the slot, so this is the
+  step's cost. Expect about 21 ms at 40 MS/s and 27 at 20 MS/s, as on the bench (it was ~86 before).
+- `dead_*`: the time between one step's last sample and the next step's first. It includes the slot's
+  unused tail.
 - `listened`: the share of each slot listened to.
 - Grid restarts no more often than with dwell.
 
@@ -99,13 +105,34 @@ What to expect:
    - Merged (max across stations), per-station layers, and a difference view (A − B) for two sites on
      the same frequency.
    - Click to drill into an adapter's full-rate stream.
-7. **Fast hop** (after the bench result on devourer's `FastRetune`). Today a step costs about 140 ms
-   of not listening.
+7. **Faster hops.** Option 1 is in: about 21 ms per step. Two further options from the bench, both on the
+   streamer side:
+   - **Persistent reader:** don't cancel and re-post the URBs, and don't reload the CPU program, between
+     steps. Estimated about 6 ms saved.
+   - **Live hop (about 5 ms; the stream stays up):**
+     - a hop request handled like the live gain change;
+     - per-channel write words, ideally from a devourer API that returns FastRetune's write list;
+     - the IGI toggle when 0x958 changes;
+     - banks flagged until settled;
+     - a live hop still bumps `gen` ("new tuning"), so the Spectrum, StepHold and taps keep working.
 
 Deferred: history in SQLite (per-station occupancy), cue-and-focus (a temporary one-slot override),
 cross-station frame matching (t_utc ± ms + channel + content; BSSIDs are only a hint because MACs are
 randomised), and position from signal level (needs each unit calibrated against a reference first).
 TDOA is not possible with free-running crystals and USB timing.
+
+## Tasks for the local session (the bench host)
+
+1. **Run the bench checks above** (steps 1–2 and the fast steps) and put the numbers in both PRs.
+2. **File the devourer issue** from `wifi-sdr/notes/devourer-issue-fastretune-igi.md`. Then send the small
+   fix it proposes (`igi_toggle()` in `HalJaguar2::fast_retune` when 0x958 changes) as a devourer PR,
+   with the before/after check from the draft. Write the issue and PR numbers into that note and here.
+   Once the fix is merged upstream, re-pin `external/devourer`.
+3. **Turn `fast-retune-probe` (3559d2b) into a wifi-sdr PR**, rebased on this branch (#35). It conflicts
+   only in `src/stream88xx.{h,cpp}`, where both add `StreamCfg::drain_ms`: keep this branch's field and
+   comment, and the probe's `marks` and `tab_words`. It brings `wsdr_hop`, `tools/hop_check.py`, the
+   evidence and the FINDINGS section "Sweep steps in milliseconds".
+4. **Merge order:** wifi-sdr #35, the probe PR, then wsdr-studio #49, re-pinned to wifi-sdr main.
 
 ## Review notes left open (decided, with reasons)
 

@@ -261,7 +261,7 @@ json Engine::run(const json &c) {
     return {};
   }
   // {"centres": [Hz, ...], "dwell_ms", and any "set" field but freq}: step the radio through the
-  // centres, dwell_ms each (gap_ms idle between steps, default 30), round and round; no centres (or an
+  // centres, dwell_ms each (gap_ms idle between steps, default 0), round and round; no centres (or an
   // empty list) stops it. Every step is a
   // stream run of its own: a "sweep_step" event names the step before the first row of its run, and
   // every row of that run carries its run byte. When a step ends, its held rows follow (step_hold.h).
@@ -288,9 +288,11 @@ json Engine::run(const json &c) {
       centres.push_back(f.get<double>());
     }
     const double dwell_ms = c.contains("dwell_ms") ? num(c, "dwell_ms", kSweepDwellMs[0], kSweepDwellMs[1]) : 150.0;
-    // idle between steps: MEASURED (8812BU, 40 MS/s, 14 centres, 160 ms dwell, 5 min each) 5 RX-DMA
-    // stalls with no gap, 2 with 30 ms (0.17 % of runs, about what a settle-paced set loop sees)
-    const double gap_ms = c.contains("gap_ms") ? num(c, "gap_ms", 0, 1000) : 30.0;
+    // idle between steps. MEASURED (8812BU, 40 MS/s): on one host port (a known bad one) 5 RX-DMA stalls
+    // in 5 min with no gap, 2 with 30 ms (0.17 % of runs); on a good port, with the receiver's FastRetune
+    // steps, 1000 steps without a gap and no fault (wifi-sdr evidence/fast-retune/). 0 by default: a step
+    // then costs ~21 ms without listening at 40 MS/s instead of ~51. A stall is recovered by a restart.
+    const double gap_ms = c.contains("gap_ms") ? num(c, "gap_ms", 0, 1000) : 0.0;
     wsdr::SweepGrid grid;
     if (c.contains("period_ms")) {
       grid.period_s = num(c, "period_ms", gap_ms + 51, 60000) / 1e3;
