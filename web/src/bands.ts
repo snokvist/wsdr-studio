@@ -76,11 +76,9 @@ export type SweepPlan = { centres: number[]; rate_sel: number; fs: number; step:
 // The Spectral Map's steps for a range on this adapter: the widest continuous span it has (gapped 40 MHz
 // only when allowed); groups that touch are swept as one stretch, and each stretch gets evenly spaced
 // steps a little closer than the span (its edges roll off), the outer ones a span's half inside its ends.
-export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boolean): SweepPlan | null {
-  if (!dev) return null;
-  const cont = Math.min(40e6, dev.max_msps * 1e6), wide = (dev.gapped_msps ?? 0) * 1e6;
-  const fs = gappedOk && wide > cont ? wide : cont; // gapped: 40 MHz steps on an 8812CU, 80 on an 8812BU
-  const step = Math.max(5e6, Math.floor((fs * 0.875) / 5e6) * 5e6);
+// A range's channel groups as stretches [lo, hi] (Hz): groups that touch are merged. The hub's planner
+// takes these (planner.h).
+export function stretchesOf(range: Range): [number, number][] {
   const stretches: [number, number][] = [];
   for (const g of RANGES[range].groups) {
     const lo = centre(g.chans[0]) - g.half, hi = centre(g.chans[g.chans.length - 1]) + g.half;
@@ -88,6 +86,14 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
     if (last && lo <= last[1] + 5e6) last[1] = Math.max(last[1], hi);
     else stretches.push([lo, hi]);
   }
+  return stretches;
+}
+export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boolean): SweepPlan | null {
+  if (!dev) return null;
+  const cont = Math.min(40e6, dev.max_msps * 1e6), wide = (dev.gapped_msps ?? 0) * 1e6;
+  const fs = gappedOk && wide > cont ? wide : cont; // gapped: 40 MHz steps on an 8812CU, 80 on an 8812BU
+  const step = Math.max(5e6, Math.floor((fs * 0.875) / 5e6) * 5e6);
+  const stretches = stretchesOf(range);
   // 2.4 GHz: any span centres on any channel; 5 GHz: a 40 MHz span within 5090-6155 MHz, an 80 MHz
   // one within 5110-6135 MHz
   const clamp = (c: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, c));

@@ -290,7 +290,8 @@ export default function App() {
       const slot = dual ? selSlot : 0;
       if (views[slot]?.recording) return handles.current[slot]?.notice('End the recording first: the map retunes this adapter');
     }
-    if (dual && !isDual(m) && m !== 'band') { // (Band leaves both views running: either may sweep)
+    // (Band leaves both views running, either may sweep: leaving it for one view asks about B as well)
+    if ((dual || (mode === 'band' && m !== 'map')) && !isDual(m) && m !== 'band') {
       const other = m === 'single' ? 1 : selSlot ^ 1;
       if (views[other]?.locked || openKey[other]) {
         setConfirm({ to: m, slot: other }); // that view is running: ask first
@@ -499,13 +500,20 @@ export default function App() {
       }
       if (e.ctrlKey) {
         if (k.toLowerCase() === 'b' && !e.shiftKey) toggleSidebar();
-        else if (k.toLowerCase() === 'r' && !e.shiftKey && !typing && !inMap) h?.toggleRec(); // no recording in a sweep
+        else if (k.toLowerCase() === 'r' && !e.shiftKey && !typing && !inMap && !inBand) h?.toggleRec(); // no recording in a sweep
         else return;
         e.preventDefault();
         return;
       }
       if (typing) return; // typing there
       const onButton = !!t.closest('button') && !focusByPointer.current;
+      if (inBand) {
+        // the views are hidden (their adapters sweep): no key may retune or stop them
+        if (k === '?') setHelp((v) => !v);
+        else return;
+        e.preventDefault();
+        return;
+      }
       if (inMap) {
         // the sweep tunes: Space starts or stops it
         if (k === ' ' && !onButton) mapToggle();
@@ -830,8 +838,8 @@ export default function App() {
             nets={nets}
             linkLabel={dual && locks.freq && distLabel ? distLabel.slice(3) : null}
             otherBusy={dual && views[sel ^ 1]?.recording ? `${SLOT_NAME[sel ^ 1]} paused: recording` : null}
-            onTune={(f) => (inMap ? pickFromMap(f) : handles.current[sel]?.tune(f))}
-            onStep={inMap ? () => {} : stepSel}
+            onTune={(f) => (inMap ? pickFromMap(f) : inBand ? undefined : handles.current[sel]?.tune(f))}
+            onStep={inMap || inBand ? () => {} : stepSel}
             onSelect={setSelSlot}
           />
           <div className={`views ${mode}`}>

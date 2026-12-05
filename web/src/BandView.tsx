@@ -8,9 +8,9 @@
 // Above, the merged spectrum (the max over adapters heard within the age window) and, as layers, each
 // adapter's own line. Below, one lane per adapter, the merged lane on top and, for two picked adapters
 // on the same channels, the difference A − B. An adapter sweeps when told to here (one sweep of the whole
-// range each) or by the hub's planner.
+// range each) or by the planner (Plan: the hub shares the range between all of them, planner.h).
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { RANGES, freqAt, sweepPlan, type Range } from './bands';
+import { RANGES, freqAt, pos, stretchesOf, sweepPlan, type Range } from './bands';
 import { TURBO } from './colormap';
 import type { Hub } from './hub';
 import type { Device } from './protocol';
@@ -26,10 +26,13 @@ const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb
 const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
 
 // An adapter that sweeps (or may): stream at this hub, who it is, and what it has heard.
+type Share = { stream: number; lo: number; hi: number; fs: number; centres: number[] };
+type PlanEvent = { on: boolean; version?: number; period_ms?: number; revisit_s?: number; assignments?: Share[] };
 type Station = {
   stream: number; label: string; detail: string; mac: string; dev: Device | null; open: boolean;
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
+  rowT: number; rowF0: number; lastWhen: number; // the last step row's capture time (its own clock) and first bin: the other antenna's row of a step matches both
 };
 
 // What sweepPlan needs of an adapter, from its caps (a remote one has no entry in this host's device list).
@@ -55,7 +58,10 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
   const [diff, setDiff] = useState<[number | null, number | null]>([null, null]);
   const [hover, setHover] = useState<{ x: number; y: number; text: string; left: boolean } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
   const opts = useRef({ age, layers, diff, wfMode: p.wfMode });
+  const planRef = useRef<PlanEvent>({ on: false });
+  const drawRef = useRef<() => void>(() => {});
   useEffect(() => {
     opts.current = { age, layers, diff, wfMode: p.wfMode };
     requestDraw();
@@ -65,7 +71,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0 };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0 };
       m.set(stream, s);
     }
     return s;
@@ -86,7 +92,9 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
         slot: null,
         steps: (r) => {
           const s = station(r.slot);
-          const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2), when = r.tUtc > 0 ? r.tUtc * 1000 : Date.now();
+          const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2);
+          const when = r.t === s.rowT && r.f0 === s.rowF0 ? s.lastWhen : r.tUtc > 0 ? r.tUtc * 1000 : Date.now();
+          s.lastWhen = when;
           const src = opts.current.wfMode === 'avg' ? r.avg : r.max;
           // the MHz cells this row covers: the mean linear power of its bins there, times bins per MHz
           // (a cell the kept part covers only partly counts as whole), in dB, less the gain
@@ -102,17 +110,26 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
             sum.set(k, a);
           }
           const perMhz = 10 * Math.log10(1e6 / r.df);
+          const same = r.t === s.rowT && r.f0 === s.rowF0;
           for (const [k, [lin, cnt]] of sum) {
             const v = 10 * Math.log10(lin / cnt) + perMhz - s.gain;
-            // the other antenna's row of the same step (same capture time): the max of both
-            if (s.at[k] === when) { if (!(s.val[k] >= v)) s.val[k] = v; }
+            // the other antenna's row of the same step: the max of both
+            if (same && s.at[k] === when) { if (!(s.val[k] >= v)) s.val[k] = v; }
             else { s.val[k] = v; s.at[k] = when; }
           }
+          s.rowT = r.t;
+          s.rowF0 = r.f0;
           s.last = Date.now();
           requestDraw();
         },
         event: (e) => {
           const t = st.current;
+          if (e.type === 'plan') {
+            setPlanEv(e);
+            planRef.current = e;
+            requestDraw();
+            return;
+          }
           if (e.type === 'node' && typeof e.node === 'string') {
             t.nodes.set(e.node, { name: e.name ?? e.node, up: e.state === 'up' });
             return;
@@ -123,7 +140,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
             s.open = !!e.open;
             s.dev = devOf(e);
             s.mac = e.mac ?? s.mac;
-            const where = e.node_name ?? (e.slot < 2 ? `this host · view ${'AB'[e.slot]}` : 'this host');
+            const where = e.node_name ?? e.node ?? (e.slot < 2 ? `this host · view ${'AB'[e.slot]}` : 'this host');
             s.label = `${where}${e.slot >= 16 || e.slot >= 2 ? ` · #${e.slot}` : ''}`;
             s.detail = e.open ? `${e.chip ?? ''} ${e.mac ?? ''}`.trim() : e.detached ? 'not on any node now' : 'no adapter open';
           } else if (e.type === 'settings' && e.rx) {
@@ -148,7 +165,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
     if (s.raf) return;
     s.raf = requestAnimationFrame(() => {
       s.raf = 0;
-      draw();
+      drawRef.current(); // (this render's draw: the 1 s timer's closure is the first render's)
     });
   }
 
@@ -157,18 +174,34 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
   const colourOf = (s: Station) => COLOURS[shown().indexOf(s) % COLOURS.length];
 
   // The merged value of MHz k: the max over stations heard within the age window (NaN: none).
-  const merged = (list: Station[], k: number, now: number, win: number) => {
-    let v = NaN;
-    for (const s of list) if (now - s.at[k] < win && !(v >= s.val[k])) v = s.val[k];
-    return v;
+  const mergedFrom = (list: Station[], k: number, now: number, win: number): [number, Station | null] => {
+    let v = NaN, from: Station | null = null;
+    for (const s of list)
+      if (now - s.at[k] < win && !(v >= s.val[k])) {
+        v = s.val[k];
+        from = s;
+      }
+    return [v, from];
+  };
+  const merged = (list: Station[], k: number, now: number, win: number) => mergedFrom(list, k, now, win)[0];
+  // The two adapters compared: the two picked, or the only two there are.
+  const pairOf = (list: Station[], d: [number | null, number | null]): [Station, Station] | null => {
+    const m = st.current.stations;
+    if (d[0] !== null && d[1] !== null && d[0] !== d[1]) {
+      const a = m.get(d[0]), b = m.get(d[1]);
+      return a && b ? [a, b] : null;
+    }
+    return d[0] === null && d[1] === null && list.length === 2 ? [list[0], list[1]] : null;
   };
 
+  drawRef.current = draw;
   function draw() {
     const sp = spRef.current, ln = lnRef.current;
     if (!sp || !ln) return;
     const { age: ageS, layers: lay, diff: dif } = opts.current, win = ageS * 1000, now = Date.now();
     const list = shown();
-    const lanes = 1 + list.length + (dif[0] !== null && dif[1] !== null ? 1 : 0);
+    const pair = pairOf(list, dif);
+    const lanes = 1 + list.length + (pair ? 1 : 0);
     ln.style.height = `${lanes * LANE_H}px`;
     const d = window.devicePixelRatio || 1;
     for (const c of [sp, ln]) {
@@ -225,8 +258,41 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
       }
       c.stroke();
     };
-    if (lay) for (const s of list) line((k) => (now - s.at[k] < win ? s.val[k] : NaN), colourOf(s), 1);
-    line((k) => merged(list, k, now, win), '#e6ebf1', 1.5);
+    // each adapter's own line, faint; over them the merged one, in the colour of the adapter that gave
+    // each MHz (so whose part is whose, and where two overlap which heard more, reads off the plot)
+    if (lay) {
+      c.globalAlpha = 0.45;
+      for (const s of list) line((k) => (now - s.at[k] < win ? s.val[k] : NaN), colourOf(s), 1);
+      c.globalAlpha = 1;
+    }
+    c.lineWidth = 2 * d;
+    let prev: [number, number, string] | null = null; // the last point drawn and its colour
+    for (let x = 0; x < w; x++) {
+      const [v, from] = col[x] < 0 ? [NaN, null] : mergedFrom(list, col[x], now, win);
+      if (!Number.isFinite(v) || !from) {
+        prev = null;
+        continue;
+      }
+      const y = yOf(Math.max(dbMin, Math.min(dbMax, v))), colour = colourOf(from);
+      if (prev) {
+        c.strokeStyle = colour;
+        c.beginPath();
+        c.moveTo(prev[0], prev[1]);
+        c.lineTo(L + x + 0.5, y);
+        c.stroke();
+      }
+      prev = [L + x + 0.5, y, colour];
+    }
+    // the plan's shares: a bar in each adapter's colour over the part it sweeps
+    const pe = planRef.current;
+    if (pe.on)
+      for (const a of pe.assignments ?? []) {
+        const s = st.current.stations.get(a.stream);
+        if (!s) continue;
+        const x0 = L + w * pos(p.range, a.lo), x1 = L + w * pos(p.range, a.hi);
+        c.fillStyle = colourOf(s);
+        c.fillRect(Math.round(x0), Math.round(T - 5 * d), Math.max(1, Math.round(x1 - x0)), Math.round(3 * d));
+      }
     c.textAlign = 'left';
     c.fillStyle = '#8d99a8';
     c.fillText(list.length ? `dB per MHz, gain removed · merged over ${list.length} adapter${list.length > 1 ? 's' : ''}, heard within ${AGES.find((a) => a[0] === ageS)?.[1]}` : 'no adapter yet', L + 6 * d, 14 * d);
@@ -267,8 +333,8 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
       return Number.isFinite(v) ? [v, a] : null;
     }, 'all', null);
     list.forEach((s, i) => lane(1 + i, (k) => (s.at[k] > 0 && now - s.at[k] < win ? [s.val[k], now - s.at[k]] : null), '', colourOf(s)));
-    if (dif[0] !== null && dif[1] !== null) {
-      const a = st.current.stations.get(dif[0]), b = st.current.stations.get(dif[1]), row = 1 + list.length;
+    if (pair) {
+      const [a, b] = pair, row = 1 + list.length;
       for (let x = 0; x < w; x++) {
         const k = col[x];
         let colour = k < 0 ? 0xff221a14 : 0xff1c1712;
@@ -283,6 +349,10 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
       g.fillStyle = '#8d99a8';
       g.textAlign = 'right';
       g.fillText('A−B', L - 4 * d, row * lh + lh - 4 * d);
+      g.fillStyle = colourOf(a);
+      g.fillRect(L - 44 * d, row * lh + 4 * d, 6 * d, lh - 8 * d);
+      g.fillStyle = colourOf(b);
+      g.fillRect(L - 36 * d, row * lh + 4 * d, 6 * d, lh - 8 * d);
     }
   }
 
@@ -323,12 +393,49 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
     }
   }
 
+  async function planToggle() {
+    setNote(null);
+    try {
+      if (planEv.on) await p.hub.request('plan', { stop: true });
+      else await p.hub.request('plan', { stretches: stretchesOf(p.range), period_ms: p.period });
+    } catch (e) {
+      setNote(`plan: ${(e as Error).message}`);
+    }
+  }
+  // How the two compared adapters agree where both heard within the window: the median and spread of
+  // A − B, apart for MHz where both hear a signal (6 dB over their own floor: what calibration is about)
+  // and where both hear only noise (their noise floors: the receivers' own noise, not the input).
+  const compare = () => {
+    const pair = pairOf(shown(), diff);
+    if (!pair) return null;
+    const [a, b] = pair, now = Date.now(), win = age * 1000;
+    const both: number[] = [];
+    for (let k = 0; k < n; k++) if (now - a.at[k] < win && now - b.at[k] < win && Number.isFinite(a.val[k]) && Number.isFinite(b.val[k])) both.push(k);
+    if (both.length < 5) return { a, b, cells: both.length, sig: null, noise: null };
+    const q = (xs: number[], f: number) => [...xs].sort((x, y) => x - y)[Math.min(xs.length - 1, Math.floor(xs.length * f))];
+    const fa = q(both.map((k) => a.val[k]), 0.2), fb = q(both.map((k) => b.val[k]), 0.2);
+    const stat = (ks: number[]) => {
+      if (ks.length < 3) return null;
+      const ds = ks.map((k) => a.val[k] - b.val[k]);
+      return { med: q(ds, 0.5), spread: q(ds, 0.75) - q(ds, 0.25), mhz: ks.length };
+    };
+    return {
+      a, b, cells: both.length, floors: [fa, fb],
+      sig: stat(both.filter((k) => a.val[k] > fa + 6 && b.val[k] > fb + 6)),
+      noise: stat(both.filter((k) => a.val[k] < fa + 3 && b.val[k] < fb + 3)),
+    };
+  };
+  const cmp = compare();
+  const dB = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)} dB`;
+
+  const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
+
   const list = shown();
   return (
     <main className="smap" aria-label="Band">
       <header className="vhead maphead">
         <span className="mtitle">Band</span>
-        <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')} · every adapter that sweeps it, here and on the hub’s nodes</span>
+        <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')}</span>
         {note && <span className="warn-note">{note}</span>}
         <span className="spacer" />
         <div className="seg" role="group" aria-label="Range">
@@ -348,15 +455,45 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
         <button className={layers ? 'on' : ''} aria-pressed={layers} onClick={() => setLayers(!layers)} title="Each adapter's own line under the merged one">
           Layers
         </button>
+        <button className={planEv.on ? 'on' : ''} aria-pressed={planEv.on} onClick={planToggle}
+          title="The hub shares this range between every adapter, here and on its nodes, sweeping on one grid; it plans again when an adapter comes or goes">
+          {planEv.on ? '■ Stop plan' : '▶ Plan'}
+        </button>
+        {planEv.on && (
+          <span className="muted" title={`Plan version ${planEv.version}: each adapter sweeps its share; the whole range is heard once every ${(planEv.revisit_s ?? 0).toFixed(1)} s`}>
+            v{planEv.version} · every {(planEv.revisit_s ?? 0).toFixed(1)} s
+          </span>
+        )}
       </header>
       <div className="smap-plots">
         <canvas ref={spRef} className="spectrum" onMouseMove={(e) => onMove(e, false)} onMouseLeave={() => setHover(null)} />
         <canvas ref={lnRef} className="lanes" onMouseMove={(e) => onMove(e, true)} onMouseLeave={() => setHover(null)} />
+        {cmp && (
+          <div className="band-compare">
+            <b>A − B</b> <span className="swatch" style={{ background: colourOf(cmp.a) }} /> {cmp.a.label} − <span className="swatch" style={{ background: colourOf(cmp.b) }} /> {cmp.b.label}
+            {cmp.cells < 5 ? (
+              <span className="muted"> · not enough MHz heard by both yet ({cmp.cells})</span>
+            ) : (
+              <>
+                {' · '}
+                <span title="MHz where both heard a signal 6 dB over their own noise floor: how far apart their levels are (a calibration offset)">
+                  signals {cmp.sig ? `${dB(cmp.sig.med)} (spread ${cmp.sig.spread.toFixed(1)} dB over ${cmp.sig.mhz} MHz)` : 'none heard by both'}
+                </span>
+                {' · '}
+                <span title="MHz where both heard only noise: the difference of their noise floors (each receiver's own noise)">
+                  noise floor {cmp.noise ? `${dB(cmp.noise.med)} (over ${cmp.noise.mhz} MHz)` : '—'}
+                </span>
+                {p.wfMode === 'max' && <span className="amber"> · Peaks detector: use Mean (sidebar, Waterfall) to compare levels</span>}
+              </>
+            )}
+          </div>
+        )}
         <table className="band-stations">
           <thead>
             <tr>
               <th />
               <th>Adapter</th>
+              <th>Plan share</th>
               <th>Last step</th>
               <th title="Difference lane: A minus B, where both heard within the window">A / B</th>
               <th />
@@ -371,6 +508,12 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
                 <td>
                   {s.label} <small className="muted">{s.detail}</small>
                 </td>
+                <td>
+                  {(() => {
+                    const a = shareOf(s);
+                    return a ? `${mhz(a.lo, 0)}–${mhz(a.hi, 0)} MHz · ${a.centres.length} step${a.centres.length > 1 ? 's' : ''} of ${a.fs / 1e6} MHz` : '—';
+                  })()}
+                </td>
                 <td>{s.last ? `${Math.round((Date.now() - s.last) / 1000)} s ago` : '—'}</td>
                 <td>
                   {[0, 1].map((i) => (
@@ -381,7 +524,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
                   ))}
                 </td>
                 <td>
-                  {s.open &&
+                  {s.open && !planEv.on &&
                     (s.sweeping ? (
                       <button onClick={() => sweep(s, false)}>■ Stop sweep</button>
                     ) : (
@@ -394,7 +537,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
             ))}
             {!list.length && (
               <tr>
-                <td colSpan={5} className="muted">
+                <td colSpan={6} className="muted">
                   No adapter yet: start one in Single, or connect nodes to this hub (wsdr-studiod --hub / --node).
                 </td>
               </tr>

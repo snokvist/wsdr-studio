@@ -19,7 +19,7 @@ export type Sub = {
 };
 
 const VIEWS = 2; // streams 0 and 1 are views A and B
-const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap', 'node']); // node: a hub's nodes (one each)
+const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap', 'node', 'plan']); // node: a hub's nodes (one each)
 
 export class Hub {
   private client: Client | null = null;

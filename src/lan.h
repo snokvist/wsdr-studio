@@ -54,6 +54,9 @@ public:
   std::vector<std::string> snapshot() const; // what a new UI client needs: nodes, remote caps/settings/status
   std::vector<int> streams() const;
   void want_rows(bool on); // tell the nodes (now, and each that joins) whether anyone watches their rows
+  bool reachable(int stream) const; // on a stream of a connected node now
+  // The remote adapters reachable now (on a stream of a connected node, open): stream and its caps.
+  std::vector<std::pair<int, json>> adapters() const;
 
   struct Impl;
 

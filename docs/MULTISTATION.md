@@ -156,14 +156,52 @@ unless noted.
        with no crash. Of 30 idle connections, 16 were held, then all were dropped after 5 s.
      - Rows paused with no UI client (status only, about 1.5 KB/s). `e2e.mjs` still passes, and `test_core` has
        the SHA-256 (FIPS 180-4) and HMAC (RFC 4231) vectors.
-5. **`plan()`** (port `sweepPlan` to C++).
-   - Caps-aware deal-out, and a replan when an adapter is unplugged (its slots move to the others).
-   - A **coverage count** per slot, so a slot can be given on purpose to k adapters at different sites.
-6. **Live Band view.**
-   - Built from step rows: the latest row per (slot, stream), shaded by age.
-   - Merged (max across stations), per-station layers, and a difference view (A − B) for two sites on
-     the same frequency.
-   - Click to drill into an adapter's full-rate stream.
+   - **Since then (branch `multistation-band-view`):** remote streams are keyed by the adapter's efuse
+     MAC, wherever it is plugged.
+     - A node stream without an adapter is keyed by node and stream.
+     - An adapter that leaves its stream is announced as `{"type":"caps","open":false,"detached":true}`.
+     - Checked: opening the CU on a node moved it from its placeholder number to its MAC's, and a reopen
+       kept the number.
+5. **Planner: built** (`src/planner.{h,cpp}`, the `plan` command; branch `multistation-band-view`).
+   - **`plan(stretches, adapters)`** is pure and unit-tested.
+     - Each adapter that can tune the band (the 8812EU: 5 GHz only) gets one contiguous share, sized by
+       its step (0.875 of its widest continuous span, at most 40 MHz). They all finish a pass in about
+       the same number of steps.
+     - Within its share it steps exactly as the web `sweepPlan` (checked against it).
+     - A share of one step stares.
+   - **`{"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P}`** applies the plan.
+     - It goes to every open adapter at the hub and on its connected nodes: a `set`, then a `sweep` on
+       one shared grid (`t0`), each carrying the plan's version as `assignment`.
+     - A `plan` event (`assignments`, `revisit_s`) reaches the UIs.
+     - The 2 Hz tick plans again (a new version) when the set of adapters changes: plugged, unplugged, a
+       node joining or leaving.
+     - `{"cmd":"plan","stop":true}` stops the sweeps.
+   - **Checked**, with the BU at the hub and the CU on a node over 36–80:
+     - v1 gave the BU 5170–5380 MHz and the CU 5380–5410 MHz, 7 steps each.
+     - Stopping the node gave v2 within 0.3 s, the BU alone over the whole range.
+     - Its return gave v3, shared again.
+     - Each adapter's status reported the version it ran.
+   - **Not done:**
+     - A coverage count per slot (k adapters on purpose).
+     - Gapped spans in a plan.
+     - Keeping each adapter in its bring-up band (IQK).
+6. **Band view: built** (`web/src/BandView.tsx`, mode **Band**).
+   - **Data:** sweep step rows of every stream, local and remote. Each adapter keeps, per MHz, the newest
+     power in that MHz and when it was heard.
+     - Its bins are summed, so a 5 MS/s and a 40 MS/s adapter agree.
+     - Its fixed gain is taken off; with AGC the gain stays in.
+     - Checked: the BU and the CU agree within a few dB on quiet channels, where they were about 20 dB
+       apart in raw dBFS per bin.
+   - **Display:**
+     - The merged spectrum (the max over adapters heard within 10 s / 1 min / 5 min), with each adapter's
+       line as a layer.
+     - One lane per adapter, faded by age, under a merged lane.
+     - An A − B difference lane for two picked adapters.
+     - A table with each adapter's plan share and last step.
+   - **Controls:** Plan / Stop plan, and a per-adapter Sweep when no plan runs.
+   - **Not done:**
+     - Clicking into an adapter's full-rate stream. Remote streams have no view yet.
+     - Calibration between units: levels agree to within a few dB only.
 7. **Faster hops.** Option 1 is in: about 21 ms per step. Two further options from the bench, both on the
    streamer side:
    - **Persistent reader:** don't cancel and re-post the URBs, and don't reload the CPU program, between

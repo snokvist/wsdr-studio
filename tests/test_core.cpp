@@ -20,6 +20,7 @@
 
 #include "dsp.h"
 #include "lan_auth.h"
+#include "planner.h"
 #include "protocol.h"
 #include "receiver.h"
 #include "pk48.h"
@@ -2385,6 +2386,55 @@ static void test_lan_auth() {
   CHECK(random_hex(16).size() == 32 && random_hex(16) != random_hex(16));
 }
 
+// The multi-station planner (planner.h).
+static void test_planner() {
+  // one 40 MHz adapter over channels 36-80 (5170-5410 MHz): what the web UI's sweepPlan gives (checked)
+  const std::vector<std::pair<double, double>> u12{{5170e6, 5410e6}};
+  const auto one = plan(u12, {{0, 40e6, true, true}});
+  CHECK(one.size() == 1 && one[0].rate_sel == 1);
+  CHECK(one.size() == 1 && one[0].centres == std::vector<double>({5185e6, 5220e6, 5255e6, 5290e6, 5325e6, 5360e6, 5395e6}));
+  // a 40 MHz and a 5 MHz adapter: shares by step (35 : 5 MHz), so about the same number of steps each
+  const auto two = plan(u12, {{18, 5e6, true, true}, {0, 40e6, true, true}});
+  CHECK(two.size() == 2 && two[0].stream == 0 && two[1].stream == 18); // (the wider one takes the low end)
+  if (two.size() == 2) {
+    CHECK(two[0].lo == 5170e6 && two[0].hi == two[1].lo && two[1].hi == 5410e6); // adjacent, the whole range
+    const int a = static_cast<int>(two[0].centres.size()), b = static_cast<int>(two[1].centres.size());
+    CHECK(std::abs(a - b) <= 2);
+    CHECK(two[1].rate_sel == 4); // 5 MS/s
+    for (double c : two[1].centres)
+      CHECK(c - 2.5e6 >= two[1].lo - 2.5e6 && c + 2.5e6 <= two[1].hi + 2.5e6);
+  }
+  // 2.4 GHz: an adapter without it (8812EU) gets nothing; none able: empty
+  const std::vector<std::pair<double, double>> g24{{2401e6, 2483e6}};
+  const auto p24 = plan(g24, {{0, 40e6, false, true}, {1, 20e6, true, true}});
+  CHECK(p24.size() == 1 && p24[0].stream == 1);
+  CHECK(plan(g24, {{0, 40e6, false, true}}).empty() && plan(u12, {}).empty());
+  // several stretches (all of 5 GHz) over three adapters: every stretch is covered by someone
+  const std::vector<std::pair<double, double>> g5{{5170e6, 5730e6}, {5735e6, 5895e6}};
+  const auto three = plan(g5, {{0, 40e6, true, true}, {16, 40e6, true, true}, {17, 20e6, true, true}});
+  CHECK(three.size() == 3);
+  double covered = 0;
+  for (const auto &x : three)
+    for (double c : x.centres)
+      covered = std::max(covered, c + x.fs / 2);
+  CHECK(covered >= 5895e6 - 1e6);
+  // a share narrower than the span: one step (five 20 MHz adapters over 2.4 GHz: 15 MHz shares, they
+  // stare; the last takes the rest)
+  std::vector<PlanAdapter> five;
+  for (int i = 0; i < 5; i++)
+    five.push_back({i, 20e6, true, true});
+  const auto p5 = plan(g24, five);
+  CHECK(p5.size() == 5);
+  for (size_t i = 0; i + 1 < p5.size(); i++)
+    CHECK(p5[i].hi - p5[i].lo < 20e6 && p5[i].centres.size() == 1);
+  // a stretch end off the whole-Hz grid across 2^32 Hz never loops (the review's hang)
+  for (int j = 0; j < 200; j++)
+    CHECK(!plan({{2.3e9 + j * std::ldexp(1.0, -21), 6.2e9}}, {{0, 40e6, true, true}, {1, 5e6, true, true}}).empty());
+  // the 5 GHz tuning limit: a 40 MHz centre stays within 5090-6155 MHz
+  for (double c : centres_for(5080e6, 5200e6, 40e6))
+    CHECK(c >= 5090e6);
+}
+
 int main(int argc, char **argv) {
   if (argc > 3 && std::string(argv[1]) == "--video")
     return video_scan(argv[2], std::atof(argv[3]), argc > 4 ? argv[4] : nullptr);
@@ -2401,6 +2451,7 @@ int main(int argc, char **argv) {
   test_row_golden();
   test_step_hold();
   test_lan_auth();
+  test_planner();
   test_recorder();
   test_gapped();
   test_crop();

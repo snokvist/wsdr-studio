@@ -297,6 +297,8 @@ button.rtab.s1 { background: var(--view-b); }
 .mode-band .views > .view .toasts, .mode-band .views > .view .strips { visibility: visible; pointer-events: auto; }
 /* Band (BandView.tsx): the map's layout, lanes under the spectrum and the adapters' table */
 .smap-plots canvas.lanes { flex: none; width: 100%; background: #0b0e13; }
+.band-compare { margin: 8px 12px 0; font-size: 12px; }
+.band-compare .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
 .band-stations { margin: 8px 12px; border-collapse: collapse; font-size: 12px; }
 .band-stations th { text-align: left; font-weight: 500; color: var(--muted, #8d99a8); padding: 2px 8px; }
 .band-stations td { padding: 3px 8px; border-top: 1px solid var(--line, #1b222c); white-space: nowrap; }
