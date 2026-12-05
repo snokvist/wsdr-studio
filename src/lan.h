@@ -11,8 +11,8 @@
 // that holds none: by node and stream), stable while the hub runs and wherever the adapter is plugged,
 // and relays it to its UI clients like a local stream with "node" and "node_name" added; commands to
 // such a stream go to the node and stream that hold it now. One that leaves its stream is announced as
-// {"type":"caps","open":false,"detached":true}. While no UI client is connected to the hub it tells
-// its nodes to pause their rows ({"cmd":"rows","on":false}).
+// {"type":"caps","open":false,"detached":true}. While no UI client shows the fleet ({"cmd":"fleet",
+// "watch":true}, main.cpp) the hub tells its nodes to pause their rows ({"cmd":"rows","on":false}).
 //
 // Discovery: the hub broadcasts a UDP beacon every 2 s ({"wsdr_hub":1,"hub":ID,"port":P} to port
 // kLanPort); a node without --node-url dials the first one it hears. Security: the hub's LAN listener is

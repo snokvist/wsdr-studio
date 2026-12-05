@@ -85,7 +85,8 @@ export type Prefs = {
   sidebar: boolean;                               // sidebar shown
   showAvg: boolean; showPeak: boolean;            // traces drawn
   mapRange: Range; mapDwell: number; mapGapped: boolean; // Spectral Map: what it sweeps, ms per step, gapped steps allowed
-  bandRange: Range; bandPeriod: number;           // Band: the range shown, ms per sweep step
+  bandRange: Range; bandPeriod: number;           // Fleet: the range shown, ms per sweep step
+  fleetLocal: string[];                           // Fleet: this PC's adapters in it (bus-port), opened again on entering
   wifiMarks: boolean;                             // mark the Wi-Fi frames decoded from the samples
   recFormat: RecFormat;                           // what ● Rec writes
 };
@@ -103,7 +104,7 @@ export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
-    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, wifiMarks: false,
+    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], wifiMarks: false,
     recFormat: 'sigmf',
   };
   try {
