@@ -225,14 +225,37 @@ unless noted.
        - 8812CU at 5 MS/s in that MHz: −53.2, against the BU's −52.6.
        - Both sweeping ch 36–48 in lockstep at 5 MS/s: noise floor A − B 0.0 dB, signals +2.2 dB (spread
          4.3 dB).
+     - **Gain settings are not exact dB.** They are steps of each chip's gain table. Measured at 2.4 GHz
+       on the same signal, 30/20/10/0:
+       - The 8812BU moved 11, 6 and 12 dB per step.
+       - The 8812CU moved about 6 dB from 30 to 20 (it was clipping), then 21 dB from 20 to 10, then
+         43 dB from 10 to 0 with the C3 close.
+       - "Gain removed" is only good when the adapters compared run the same setting. The Band view
+         warns when they don't.
+     - **2.4 GHz, ESP32-C3 at 1 m from both** (1 Mb/s ESP-NOW, 5 dBm, 300 frames/s, gain 20, 5 MS/s at
+       2437 MHz, mean per MHz):
+       - Steady with the C3 off: the BU −32.0 and the CU −38.6 dBFS. The BU's floor is about 7 dB higher.
+       - With the C3 sending, the CU rose by 30 dB (−8.8 and −6.5 in two rounds). The BU rose by only
+         0.5–3 dB (−28.8 and −31.5).
+       - Both antennas alike. This 8812BU hears 2.4 GHz about 25 dB worse than the 8812CU: its antennas
+         or front end, not the display. Earlier T-Display-S3 and C3 tests found the same weak link into
+         it.
+       - Peak-hold is no good for this at the desk: nearby bursts moved it by up to 12 dB between runs at
+         the same settings.
+       - With the C3 close, the CU clipped (a reading stuck at +5.7 dBFS/MHz at any gain).
      - **Not calibrated.** Levels are relative to each adapter's own dBFS less its nominal gain. They are
-       not corrected for antenna, cable or unit.
+       not corrected for antenna, cable or unit. A calibration would be per adapter (MAC), band and gain
+       setting. For a fleet of 8812BUs it needs a second 8812BU to check unit against unit.
        - A per-adapter offset needs a steady source both hear at once. The desk's pixel-clock lines were
          too weak on 2026-12-05 (1–5 dB over the floor).
        - An ESP32-C3 sending frames at 2.4 GHz is the next check.
    - **Not done:**
      - Clicking into an adapter's full-rate stream. Remote streams have no view yet.
      - Per-adapter calibration offsets (stored by MAC at the hub).
+     - **Gapped spans in a plan: deferred.** Multi-station is meant for 8812BUs at USB 3, which have
+       40 MHz continuous. Only a USB 2-only adapter (the 8812CU) would need gapped spans: 20 MHz gapped
+       matched the BU's floor and read beacons the same as 5 MHz continuous. 40 MHz gapped missed
+       beacons in one of two rounds.
 7. **Faster hops.** Option 1 is in: about 21 ms per step. Two further options from the bench, both on the
    streamer side:
    - **Persistent reader:** don't cancel and re-post the URBs, and don't reload the CPU program, between
