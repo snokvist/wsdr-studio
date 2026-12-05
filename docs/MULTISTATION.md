@@ -199,9 +199,40 @@ unless noted.
      - An A − B difference lane for two picked adapters.
      - A table with each adapter's plan share and last step.
    - **Controls:** Plan / Stop plan, and a per-adapter Sweep when no plan runs.
+   - **An A − B readout** gives the median difference of two adapters within the window, with signals
+     (6 dB over each one's own floor) and the noise floor kept apart.
+   - **Levels across rates and units** (2026-12-05, 8812BU at 20 dB fixed gain, Mean detector unless
+     noted; the CU was on a USB 2 port, so 5 MS/s only):
+     - **Signals convert right at every rate.** The ch 36 AP's beacon peak-hold, 5186–5187.5 MHz, centre
+       5185 MHz, per MHz:
+
+       | Rate | 40 MS/s | 20 MS/s | 10 MS/s | 5 MS/s |
+       |---|---|---|---|---|
+       | Round 1 | −11.7 | −12.3 | −12.3 | −12.9 dBFS |
+       | Round 2 | −11.1 | −12.9 | −11.7 | −12.9 dBFS |
+
+       Per bin it falls about 3 dB per halving: the chain keeps the power.
+     - **The noise floor is higher at narrow spans.** In the same MHz (5346.5–5347.8, a quiet channel),
+       per MHz, the same in both rounds:
+
+       | Rate | 40 MS/s | 20 MS/s | 10 MS/s | 5 MS/s |
+       |---|---|---|---|---|
+       | Noise per MHz | −57.7 | −56.5 | −55.6 | −52.6 dBFS |
+
+       Per bin it falls only 4 dB from 40 to 5 MS/s, not 9. This is the receiver's narrow modes, not the
+       display. The Band view warns when two compared adapters run different spans.
+     - **Two units at the same span agree.**
+       - 8812CU at 5 MS/s in that MHz: −53.2, against the BU's −52.6.
+       - Both sweeping ch 36–48 in lockstep at 5 MS/s: noise floor A − B 0.0 dB, signals +2.2 dB (spread
+         4.3 dB).
+     - **Not calibrated.** Levels are relative to each adapter's own dBFS less its nominal gain. They are
+       not corrected for antenna, cable or unit.
+       - A per-adapter offset needs a steady source both hear at once. The desk's pixel-clock lines were
+         too weak on 2026-12-05 (1–5 dB over the floor).
+       - An ESP32-C3 sending frames at 2.4 GHz is the next check.
    - **Not done:**
      - Clicking into an adapter's full-rate stream. Remote streams have no view yet.
-     - Calibration between units: levels agree to within a few dB only.
+     - Per-adapter calibration offsets (stored by MAC at the hub).
 7. **Faster hops.** Option 1 is in: about 21 ms per step. Two further options from the bench, both on the
    streamer side:
    - **Persistent reader:** don't cancel and re-post the URBs, and don't reload the CPU program, between

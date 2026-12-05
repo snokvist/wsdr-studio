@@ -32,7 +32,8 @@ type Station = {
   stream: number; label: string; detail: string; mac: string; dev: Device | null; open: boolean;
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
-  rowT: number; rowF0: number; lastWhen: number; // the last step row's capture time (its own clock) and first bin: the other antenna's row of a step matches both
+  rowT: number; rowF0: number; lastWhen: number;
+  fs: number; // its span now (Hz; 0 unknown) // the last step row's capture time (its own clock) and first bin: the other antenna's row of a step matches both
 };
 
 // What sweepPlan needs of an adapter, from its caps (a remote one has no entry in this host's device list).
@@ -71,7 +72,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0 };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0, fs: 0 };
       m.set(stream, s);
     }
     return s;
@@ -144,7 +145,9 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
             s.label = `${where}${e.slot >= 16 || e.slot >= 2 ? ` · #${e.slot}` : ''}`;
             s.detail = e.open ? `${e.chip ?? ''} ${e.mac ?? ''}`.trim() : e.detached ? 'not on any node now' : 'no adapter open';
           } else if (e.type === 'settings' && e.rx) {
-            station(e.slot).gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
+            const s = station(e.slot);
+            s.gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
+            if (typeof e.rx.rate_sel === 'number') s.fs = 80e6 / 2 ** e.rx.rate_sel;
           } else if (e.type === 'status') {
             station(e.slot).sweeping = !!e.rx?.sweep;
           }
@@ -483,6 +486,11 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
                 <span title="MHz where both heard only noise: the difference of their noise floors (each receiver's own noise)">
                   noise floor {cmp.noise ? `${dB(cmp.noise.med)} (over ${cmp.noise.mhz} MHz)` : '—'}
                 </span>
+                {cmp.a.fs > 0 && cmp.b.fs > 0 && cmp.a.fs !== cmp.b.fs && (
+                  <span className="amber" title="Signals compare across spans; noise floors do not: an 8812BU's floor per MHz is about 1, 2 and 5 dB higher at 20, 10 and 5 MS/s than at 40 (docs/MULTISTATION.md)">
+                    {' · '}spans differ ({cmp.a.fs / 1e6} / {cmp.b.fs / 1e6} MHz): the narrower one's noise floor is higher
+                  </span>
+                )}
                 {p.wfMode === 'max' && <span className="amber"> · Peaks detector: use Mean (sidebar, Waterfall) to compare levels</span>}
               </>
             )}
