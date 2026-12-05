@@ -863,7 +863,7 @@ export default function App() {
                 />
               ))}
             {inBand && (
-              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} period={prefs.bandPeriod} />
+              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} period={prefs.bandPeriod} />
             )}
             {inMap && (
               <SpectralMap

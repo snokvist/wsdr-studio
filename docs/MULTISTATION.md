@@ -192,8 +192,15 @@ unless noted.
      - Gapped spans in a plan.
      - Keeping each adapter in its bring-up band (IQK).
 6. **Band view: built** (`web/src/BandView.tsx`, mode **Band**).
-   - **Data:** sweep step rows of every stream, local and remote. Each adapter keeps, per MHz, the newest
-     power in that MHz and when it was heard.
+   - **Data:** every live row of every stream, local and remote, as Panorama takes them. Each adapter
+     keeps, per MHz, the newest power in that MHz and when it was heard.
+     - A staring adapter updates its part at its row rate (25 rows/s); a sweeping one updates each part
+       while it is on that step. (First built from the server's held step rows, one per step: a part
+       refreshed once a pass, and a staring adapter showed nothing.)
+     - The Mean line is smoothed across a run's rows by the Smoothing setting, as in the other views.
+     - The first 80 ms after a retune are left out (the server's step rows do the same).
+     - Checked with two 8812BUs: both staring at 5190 MHz, and both sweeping ch 36-48 in lockstep, the
+       lines track each other live, with some differences between the two (antennas).
      - Its bins are summed, so a 5 MS/s and a 40 MS/s adapter agree.
      - Its fixed gain is taken off; with AGC the gain stays in.
      - Checked: the BU and the CU agree within a few dB on quiet channels, where they were about 20 dB
@@ -203,7 +210,7 @@ unless noted.
        line as a layer.
      - One lane per adapter, faded by age, under a merged lane.
      - An A − B difference lane for two picked adapters.
-     - A table with each adapter's plan share and last step.
+     - A table with each adapter's plan share and when its last row came.
    - **Controls:** Plan / Stop plan, and a per-adapter Sweep when no plan runs.
    - **An A − B readout** gives the median difference of two adapters within the window, with signals
      (6 dB over each one's own floor) and the noise floor kept apart.

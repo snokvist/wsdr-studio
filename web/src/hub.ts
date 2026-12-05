@@ -12,6 +12,7 @@ export type Sub = {
   other?: (r: Row) => void;       // the other slot's rows
   all?: (r: Row) => void;         // every row (the stitched Panorama plot)
   steps?: (r: Row) => void;       // every sweep step's held row, any stream (Row.stepRow; they reach no other callback)
+  any?: (r: Row) => void;         // every live row of every stream, here and on a hub's nodes (the Band view)
   tap?: (f: TapFrame) => void;    // this slot's tap frames (taps/index.ts)
   event?: (e: any) => void;
   connection?: (up: boolean) => void;
@@ -42,6 +43,7 @@ export class Hub {
               s.steps?.(r);
               continue;
             }
+            s.any?.(r);
             if (r.slot >= VIEWS) continue; // a stream past the app's views A and B (a script's): not theirs
             s.all?.(r);
             if (s.slot === r.slot) s.row?.(r);

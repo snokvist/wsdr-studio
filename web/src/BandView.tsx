@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Band: the whole range from every adapter that sweeps it, on this host and on the hub's nodes
-// (docs/MULTISTATION.md step 6). Built from sweep step rows (one held row per step and antenna, any
-// stream): each adapter keeps the newest value of each MHz and when it was heard, shaded by age. A
+// (docs/MULTISTATION.md step 6). Built from every live row of every stream, as Panorama is (a sweeping
+// adapter's part moves with it, a staring one's updates at its row rate; the first 80 ms after a retune
+// are left out, as the server's step rows do): each adapter keeps the newest value of each MHz, smoothed
+// across rows like the other views' average, and when it was heard, shaded by age. A
 // MHz's value is the power in that MHz (its bins summed, so adapters with other bin widths agree) with
 // the adapter's fixed gain taken off: dB per MHz at the input, comparable between adapters to within
 // their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
@@ -32,9 +34,12 @@ type Station = {
   stream: number; label: string; detail: string; mac: string; dev: Device | null; open: boolean;
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
+  // the last row's capture time (UTC s) and first bin: the other antenna's row of the same samples matches both
   rowT: number; rowF0: number; lastWhen: number;
+  prev: Float32Array; // per MHz: the smoothed value before this row's samples (the other antenna's row starts from it too)
+  run: string; runAt: number; // the run (gen:step) of the last row and when it started (ms): a retune starts a new one
   fs: number; // its span now (Hz; 0 unknown)
-  gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one // the last step row's capture time (its own clock) and first bin: the other antenna's row of a step matches both
+  gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
 };
 
 // What sweepPlan needs of an adapter, from its caps (a remote one has no entry in this host's device list).
@@ -48,7 +53,9 @@ function devOf(caps: any): Device | null { // eslint-disable-line @typescript-es
   };
 }
 
-export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; period: number }) {
+const SETTLE_MS = 80; // a retune's transient (the server's StepHold.kSettle_s)
+
+export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number; period: number }) {
   const [lo, hi] = RANGES[p.range].edge;
   const n = Math.ceil((hi - lo) / 1e6);
   const spRef = useRef<HTMLCanvasElement>(null);
@@ -61,11 +68,11 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
   const [hover, setHover] = useState<{ x: number; y: number; text: string; left: boolean } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
-  const opts = useRef({ age, layers, diff, wfMode: p.wfMode });
+  const opts = useRef({ age, layers, diff, wfMode: p.wfMode, smooth: p.smooth });
   const planRef = useRef<PlanEvent>({ on: false });
   const drawRef = useRef<() => void>(() => {});
   useEffect(() => {
-    opts.current = { age, layers, diff, wfMode: p.wfMode };
+    opts.current = { age, layers, diff, wfMode: p.wfMode, smooth: p.smooth };
     requestDraw();
   });
 
@@ -73,7 +80,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0, fs: 0, gainSet: '' };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0, prev: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
       m.set(stream, s);
     }
     return s;
@@ -83,6 +90,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
   useLayoutEffect(() => {
     for (const s of st.current.stations.values()) {
       s.val = new Float32Array(n).fill(NaN);
+      s.prev = new Float32Array(n).fill(NaN);
       s.at = new Float64Array(n);
     }
     requestDraw();
@@ -92,11 +100,22 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
     () =>
       p.hub.subscribe({
         slot: null,
-        steps: (r) => {
+        any: (r) => {
           const s = station(r.slot);
           const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2);
-          const when = r.t === s.rowT && r.f0 === s.rowF0 ? s.lastWhen : r.tUtc > 0 ? r.tUtc * 1000 : Date.now();
+          const same = r.tUtc === s.rowT && r.f0 === s.rowF0; // (the other antenna's row of the same samples)
+          const when = same ? s.lastWhen : r.tUtc > 0 ? r.tUtc * 1000 : Date.now();
           s.lastWhen = when;
+          // a new run (a retune: a sweep step, a set): its first rows carry the transient
+          const run = `${r.gen}:${r.step}`;
+          if (run !== s.run) {
+            s.run = run;
+            s.runAt = when;
+          }
+          s.last = Date.now();
+          if (when - s.runAt < SETTLE_MS) return;
+          // smoothed across this run's rows (the average only, as the other views; peaks stay peaks)
+          const sm = opts.current.wfMode === 'avg' ? opts.current.smooth : 0;
           const src = opts.current.wfMode === 'avg' ? r.avg : r.max;
           // the MHz cells this row covers: the mean linear power of its bins there, times bins per MHz
           // (a cell the kept part covers only partly counts as whole), in dB, less the gain
@@ -112,16 +131,19 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
             sum.set(k, a);
           }
           const perMhz = 10 * Math.log10(1e6 / r.df);
-          const same = r.t === s.rowT && r.f0 === s.rowF0;
           for (const [k, [lin, cnt]] of sum) {
-            const v = 10 * Math.log10(lin / cnt) + perMhz - s.gain;
-            // the other antenna's row of the same step: the max of both
-            if (same && s.at[k] === when) { if (!(s.val[k] >= v)) s.val[k] = v; }
-            else { s.val[k] = v; s.at[k] = when; }
+            const raw = 10 * Math.log10(lin / cnt) + perMhz - s.gain;
+            if (!(same && s.at[k] === when)) {
+              // this run's earlier value (heard since the retune): smoothing goes on from it; else it starts here
+              s.prev[k] = s.at[k] >= s.runAt ? s.val[k] : NaN;
+              s.val[k] = NaN;
+              s.at[k] = when;
+            }
+            const v = Number.isFinite(s.prev[k]) ? sm * s.prev[k] + (1 - sm) * raw : raw;
+            if (!(s.val[k] >= v)) s.val[k] = v; // (both antennas: the max)
           }
-          s.rowT = r.t;
+          s.rowT = r.tUtc;
           s.rowF0 = r.f0;
-          s.last = Date.now();
           requestDraw();
         },
         event: (e) => {
@@ -525,7 +547,7 @@ export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => vo
               <th />
               <th>Adapter</th>
               <th>Plan share</th>
-              <th>Last step</th>
+              <th>Last row</th>
               <th title="Difference lane: A minus B, where both heard within the window">A / B</th>
               <th />
             </tr>
