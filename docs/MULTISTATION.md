@@ -6,8 +6,7 @@ adapters than slots, each adapter hops through several slots, and as adapters ar
 fewer slots, down to one (continuous coverage).
 
 Status: steps 1-3 below are done on branch `ccr-798e8c07-1fcjm1` in both repositories (wifi-sdr first;
-wsdr-studio pins it). They build and their offline tests pass. **They have not run on hardware yet:**
-see "Bench checks".
+wsdr-studio pins it). They build and their offline tests pass, and they have run on the bench host (see "Bench results").
 
 ## The model
 
@@ -89,6 +88,29 @@ What to expect:
 - Without an adapter, `tests/e2e.mjs` reports two failures ("out-of-range frequency", "frequency as a
   string"). Those checks assume an open adapter (`set` answers "closed" first). This is not a regression.
 
+## Bench results (2026-12-05, bench host)
+
+wifi-sdr `6975062` (#35), studio `63d812a` (#49). RTL8812BU on bus 8 (USB 3, the port that never stalled)
+unless noted.
+
+| Check | Result |
+|---|---|
+| `recording_test` | 21/21 ok |
+| Step 1, BU 40 MS/s, 20 s | MAC 40:a5:ef:51:56:61; `stamp_err_max` 24 µs; `stamp_age_max` 3.3 ms (1.1 ms in a 6 s repeat); first stamp 39 ms after `open` printed (the tune and start); 0 restarts |
+| Step 1, CU 5 MS/s, 20 s | MAC 40:a5:ef:2f:22:9b; `stamp_err_max` 11 µs; `stamp_age_max` 3.0 ms; first stamp 157 ms after `open` printed; 0 restarts |
+| Grid 300 ms, 40 MS/s, 60 s | 195 steps; `late_min/med/max` 10.0 / **20.3** / 33.0 ms; `dead_med/p95` 20.2 / 22.9; listened 0.932; 0 restarts |
+| Grid 300 ms, 20 MS/s, 60 s | 197 steps; late 18.2 / **26.8** / 36.5 ms; dead 26.6 / 28.2; listened 0.914; 0 restarts |
+| Grid 1000 ms, 40 MS/s, 5 min | 299 steps; late 10.3 / 18.6 / 23.0 ms; dead 18.5 / 20.4; listened 0.981; **0 restarts**. A first run had 2 restarts (a framing error, then a deadline, both at t = 209 s), during a `-j16` build that filled `/tmp`; the run on a quiet host had none. |
+| Grid 300 ms, gap 30, 40 MS/s, 5 min | 997 steps; late 7.6 / 8.0 / 11.7 ms; dead 37.9 / 38.8; listened 0.873; 0 restarts |
+| Dwell 270 ms (the Map's way), 60 s | 222 tunings; 0 restarts |
+| Port that stalled before (bus 6), gap 0 vs 30 | **Port-dependent, not gap-dependent:** gap 0: 87 and 80 restarts in 5 min (late med 15.8 / 14.6 ms, listened 0.889 / 0.885); gap 30: 82 and 90 (late med 7.1, listened 0.814 / 0.808); 3 restarts in a 10 s stare without a sweep. The gap does not help; the port stalls far more than before (FINDINGS: 9 stalls in 240 s). MAC unchanged after the replug: 40:a5:ef:51:56:61 |
+| Studio: `test_core`, web `npm test` | all passed; 23/23 |
+| Studio: `e2e.mjs --record` (BU in view A) | passed: rows, retune, DSP, a 2 s SigMF recording (1.00x) and a pk48 one (2.68x smaller) |
+| Studio: `e2e-dual.mjs` | skipped (needs a second 8812BU) |
+| Studio: grid `sweep` 3 centres, 500 ms | v2 rows. One step row per step and antenna (paths `a`: A only; `ab`: A and B), no duplicates, step and pass right, centres 5190 / 5230 / 5270, `t_utc` 500 ms apart |
+| Studio: Map-style sweep, then Single | a `dwell_ms` 270 sweep gives step rows for its 4 centres. After `sweep []` + `set`, the rows carry step 0xffff, sit at the set centre and include no step rows. Only checked at the protocol level, not in the UI. |
+| devourer FastRetune IGI | no offset once settled; issue not filed (below) |
+
 ## Next steps (in order)
 
 4. **Node and hub modes.**
@@ -124,15 +146,23 @@ TDOA is not possible with free-running crystals and USB timing.
 ## Tasks for the local session (the bench host)
 
 1. **Run the bench checks above** (steps 1–2 and the fast steps) and put the numbers in both PRs.
-2. **File the devourer issue** from `wifi-sdr/notes/devourer-issue-fastretune-igi.md`. Then send the small
-   fix it proposes (`igi_toggle()` in `HalJaguar2::fast_retune` when 0x958 changes) as a devourer PR,
-   with the before/after check from the draft. Write the issue and PR numbers into that note and here.
-   Once the fix is merged upstream, re-pin `external/devourer`.
-3. **Turn `fast-retune-probe` (3559d2b) into a wifi-sdr PR**, rebased on this branch (#35). It conflicts
+2. **~~File the devourer issue~~: not filed, because the bench found no such bug** (wifi-sdr
+   `evidence/fastretune-igi/`). A devourer test program compared the floor after devourer's own
+   `FastRetune` with the floor after a full `SetMonitorChannel` (IGI 0x30, CCA off, as in the probe),
+   with no streamer in between.
+   - **Settled (2–100 ms):** the floors match within capture noise. At 20 ms, ch 36 / 52 / 100 / 149, a
+     stock run: −0.16 / +0.36 / −0.48 / −0.74 dB.
+   - **Right after the hop:** a transient of −3 to −7 dB on ch 36 and up to +14 dB on ch 100.
+   - **The proposed toggle:**
+     - Settled, it changes nothing: −0.15 / −0.46 / −1.51 / +1.25 dB.
+     - Right after the hop, it does not reliably remove the transient (one run: −11 dB on ch 36).
+   - **The lasting 3.8 dB offset belongs to wifi-sdr's live-hop replica.** Step 7's live hop keeps the
+     toggle. devourer stays pinned as it is.
+3. **Done: wifi-sdr #37.** Turn `fast-retune-probe` (3559d2b) into a wifi-sdr PR, rebased on this branch (#35). It conflicts
    only in `src/stream88xx.{h,cpp}`, where both add `StreamCfg::drain_ms`: keep this branch's field and
    comment, and the probe's `marks` and `tab_words`. It brings `wsdr_hop`, `tools/hop_check.py`, the
    evidence and the FINDINGS section "Sweep steps in milliseconds".
-4. **Merge order:** wifi-sdr #35, the probe PR, then wsdr-studio #49, re-pinned to wifi-sdr main.
+4. **Merge order:** wifi-sdr #35, the probe PR (#37), then wsdr-studio #49, re-pinned to wifi-sdr main.
 
 ## Review notes left open (decided, with reasons)
 
