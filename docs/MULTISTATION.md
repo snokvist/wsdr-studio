@@ -220,7 +220,7 @@ unless noted.
      - Two traces, toggled by the same average / peak buttons as the other views: the average (smoothed,
        in the colour of the adapter that gave it; what A − B and the layers use) and a floating peak
        (the peak detector per MHz, held and sinking 10 dB/s by time, so a swept part sinks between
-       visits and is caught again on the next pass). The lanes show the floating peak by default (strong signals stand out, however seldom they send), or the average (how busy each channel is), with their own toggle.
+       visits and is caught again on the next pass). The lanes show the floating peak by default (strong signals stand out, however seldom they send), or the average (how busy each channel is), by the top bar's colour control (max | mean), shared with the other modes.
      - A coverage readout over the plot: over the plan's range (or what has been heard), how often
        every MHz is heard (the stalest, held 3 s, up to the half second), or how many MHz were not
        heard within the window. Two 8812BUs over all of 5 GHz (11 and 10 steps at 300 ms): "every MHz
@@ -251,7 +251,7 @@ unless noted.
        | Noise per MHz | −57.7 | −56.5 | −55.6 | −52.6 dBFS |
 
        Per bin it falls only 4 dB from 40 to 5 MS/s, not 9. This is the receiver's narrow modes, not the
-       display. The Band view warns when two compared adapters run different spans.
+       display. The Fleet view warns when two compared adapters run different spans.
      - **Two units at the same span agree.**
        - 8812CU at 5 MS/s in that MHz: −53.2, against the BU's −52.6.
        - Both sweeping ch 36–48 in lockstep at 5 MS/s: noise floor A − B 0.0 dB, signals +2.2 dB (spread
@@ -261,7 +261,7 @@ unless noted.
        - The 8812BU moved 11, 6 and 12 dB per step.
        - The 8812CU moved about 6 dB from 30 to 20 (it was clipping), then 21 dB from 20 to 10, then
          43 dB from 10 to 0 with the C3 close.
-       - "Gain removed" is only good when the adapters compared run the same setting. The Band view
+       - "Gain removed" is only good when the adapters compared run the same setting. The Fleet view
          warns when they don't.
      - **2.4 GHz, ESP32-C3 at 1 m from both** (1 Mb/s ESP-NOW, 5 dBm, 300 frames/s, gain 20, 5 MS/s at
        2437 MHz, mean per MHz):

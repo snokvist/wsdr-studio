@@ -74,15 +74,12 @@ export function BandView(p: {
   const [, setTick] = useState(0); // the table below redraws once a second
   const [age, setAge] = useState(60);
   const [layers, setLayers] = useState(true);
-  // the lanes' colour: the floating peak (strong signals stand out, however seldom they send) or the
-  // average (how busy a channel is)
-  const [pkLanes, setPkLanes] = useState(true);
   const [diff, setDiff] = useState<[number | null, number | null]>([null, null]);
   const [hover, setHover] = useState<{ x: number; y: number; text: string; left: boolean } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ stream: number; freq: number } | null>(null); // the clicked frequency's adapter, at full resolution
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
-  const opts = useRef({ age, layers, diff, pkLanes, wfMode: p.wfMode, smooth: p.smooth });
+  const opts = useRef({ age, layers, diff, wfMode: p.wfMode, smooth: p.smooth });
   const planRef = useRef<PlanEvent>({ on: false });
   const drawRef = useRef<() => void>(() => {});
   const opening = useRef(new Map<number, string>()); // stream -> adapter an Add is opening (not open yet: neither picked again)
@@ -91,7 +88,7 @@ export function BandView(p: {
   const coverRef = useRef({ v: 0, t: 0 }); // the coverage readout's stalest age, held 3 s (it does not flicker)
   const fitRef = useRef<{ dbMin: number; dbMax: number; off: number } | null>(null); // Auto's scale now; off: since when the fit is away
   useEffect(() => {
-    opts.current = { age, layers, diff, pkLanes, wfMode: p.wfMode, smooth: p.smooth };
+    opts.current = { age, layers, diff, wfMode: p.wfMode, smooth: p.smooth };
     requestDraw();
   });
 
@@ -468,7 +465,9 @@ export function BandView(p: {
         g.fillRect(L - 12 * d, row * lh + 4 * d, 8 * d, lh - 8 * d);
       } else g.fillText(label, L - 4 * d, row * lh + lh - 4 * d);
     };
-    const pkLanes = opts.current.pkLanes;
+    // the lanes' colour (the top bar's max | mean, labelled Lanes here): the floating peak (strong signals stand out, however
+    // seldom they send) or the average (how busy a channel is)
+    const pkLanes = opts.current.wfMode === 'max';
     lane(0, (k) => {
       const v = pkLanes ? mergedPeak(list, k, now, win) : merged(list, k, now, win);
       let a = Infinity;
@@ -643,15 +642,12 @@ export function BandView(p: {
             </button>
           ))}
         </div>
+        <span className="muted ctl-lbl">Lines</span>
         <button className={p.showAvg ? 'on' : ''} aria-pressed={p.showAvg} onClick={() => p.toggleTrace('avg')} title="The average per MHz, smoothed (Smoothing), in the colour of the adapter that gave it">
           average
         </button>
         <button className={p.showPeak ? 'on' : ''} aria-pressed={p.showPeak} onClick={() => p.toggleTrace('peak')} title={`The floating peak per MHz: held, sinking ${PEAK_DB_S} dB/s while heard, as the Single view's peak trace`}>
           peak
-        </button>
-        <button onClick={() => setPkLanes(!pkLanes)}
-          title={pkLanes ? 'The lanes show the floating peak: strong signals stand out, however seldom they send. Click for the average (how busy each channel is)' : 'The lanes show the average: how busy each channel is. Click for the floating peak (strong signals, however seldom)'}>
-          lanes: {pkLanes ? 'peak' : 'average'}
         </button>
         <button className={layers ? 'on' : ''} aria-pressed={layers} onClick={() => setLayers(!layers)} title="Each adapter's own line under the merged one">
           Layers
