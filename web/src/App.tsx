@@ -337,6 +337,7 @@ export default function App() {
     const pidOf = (k: string | null) => devices.find((d) => devKey(d) === k)?.pid ?? null;
     const queue = () => {
       if (seq !== mapSeq.current) return; // entered the map again meanwhile
+      if (to === 'band') return; // (Fleet runs no view: the views stay closed)
       const at = Date.now();
       const items: RestoreItem[] = [];
       const gappedOk = !!r?.gapped; // (a span the user picked gapped: see enter)
@@ -872,7 +873,14 @@ export default function App() {
               <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} period={prefs.bandPeriod} scale={prefs.scale}
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}
                 toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })}
-                devices={devices} fleetLocal={prefs.fleetLocal} setFleetLocal={(k) => updatePrefs({ fleetLocal: k })} />
+                devices={devices} fleetLocal={prefs.fleetLocal}
+                updateFleetLocal={(f) =>
+                  setPrefs((old) => {
+                    const n = { ...old, fleetLocal: f(old.fleetLocal) }; // (from the newest: two Adds may land together)
+                    savePrefs(n);
+                    return n;
+                  })
+                } />
             )}
             {inMap && (
               <SpectralMap

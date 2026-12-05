@@ -64,7 +64,7 @@ export function BandView(p: {
   scale: Scale | null; // the user's scale; null: Auto
   showAvg: boolean; showPeak: boolean; toggleTrace: (t: 'avg' | 'peak') => void; // the traces (shared with the other views)
   devices: Device[]; // this PC's adapters
-  fleetLocal: string[]; setFleetLocal: (k: string[]) => void; // which of them are in the fleet (bus-port)
+  fleetLocal: string[]; updateFleetLocal: (f: (k: string[]) => string[]) => void; // which of them are in the fleet (bus-port)
 }) {
   const [lo, hi] = RANGES[p.range].edge;
   const n = Math.ceil((hi - lo) / 1e6);
@@ -85,7 +85,9 @@ export function BandView(p: {
   const opts = useRef({ age, layers, diff, pkLanes, wfMode: p.wfMode, smooth: p.smooth });
   const planRef = useRef<PlanEvent>({ on: false });
   const drawRef = useRef<() => void>(() => {});
-  const opening = useRef(new Set<number>()); // streams an Add is opening (not open yet: not picked again)
+  const opening = useRef(new Map<number, string>()); // stream -> adapter an Add is opening (not open yet: neither picked again)
+  const mine = useRef(new Set<number>()); // the streams this view opened: leaving closes these (not another window's or a script's)
+  const gone = useRef(false); // left: an open still in flight is closed when it lands
   const coverRef = useRef({ v: 0, t: 0 }); // the coverage readout's stalest age, held 3 s (it does not flicker)
   const fitRef = useRef<{ dbMin: number; dbMax: number; off: number } | null>(null); // Auto's scale now; off: since when the fit is away
   useEffect(() => {
@@ -182,6 +184,8 @@ export function BandView(p: {
           s.rowPath = r.path;
           requestDraw();
         },
+        // (each time the socket comes up: a reconnected client is a new one at the server)
+        connection: (up) => void (up && p.hub.request('fleet', { watch: true }).catch(() => {})),
         event: (e) => {
           const t = st.current;
           if (e.type === 'plan') {
@@ -200,8 +204,10 @@ export function BandView(p: {
             s.open = !!e.open;
             s.key = !e.node && e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : '';
             s.mac = e.mac ?? s.mac;
-            s.label = `${e.node_name ?? e.node ?? 'this PC'} · #${e.slot}`;
-            s.detail = e.open ? `${e.chip ?? ''} ${e.mac ?? ''}`.trim() : e.detached ? 'not on any node now' : 'no adapter open';
+            // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
+            const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
+            s.label = `${e.node_name ?? e.node ?? 'this PC'} · ${who}`;
+            s.detail = e.open ? [e.mac, !e.node && e.bus >= 0 ? `bus ${e.bus}` : '', `stream ${e.slot}`].filter(Boolean).join(' · ') : e.detached ? 'not on any node now' : 'no adapter open';
           } else if (e.type === 'settings' && e.rx) {
             const s = station(e.slot);
             s.gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
@@ -214,23 +220,26 @@ export function BandView(p: {
       }),
     [p.hub, n, lo], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  // Open: the hub's nodes send rows (only while a client shows the fleet). Leaving closes the fleet down:
-  // the plan stops, this PC's fleet adapters close (fleetLocal keeps them for next time).
+  // Leaving closes the fleet down: the plan stops (the hub's one plan: with two windows on one hub,
+  // leaving Fleet in either stops it), the streams this view opened close (fleetLocal keeps them for
+  // next time), and the hub's nodes stop sending rows if no other window shows the fleet.
   useEffect(() => {
-    void p.hub.request('fleet', { watch: true }).catch(() => {});
+    gone.current = false;
     return () => {
+      gone.current = true;
       void p.hub.request('fleet', { watch: false }).catch(() => {});
       if (planRef.current.on) void p.hub.request('plan', { stop: true }).catch(() => {});
-      for (const x of st.current.stations.values()) if (x.key && x.open) void p.hub.request('close', { stream: x.stream }).catch(() => {});
+      for (const stream of mine.current) void p.hub.request('close', { stream }).catch(() => {});
+      mine.current.clear();
     };
   }, [p.hub]);
-  // ... and coming back opens this PC's fleet adapters again (once, when the adapter list is known)
+  // ... and coming back opens this PC's fleet adapters again (once, when the adapter list is known; on
+  // the stream each had, so a close still on its way runs first)
   const reopened = useRef(false);
   useEffect(() => {
     if (reopened.current || !p.devices.length) return;
     reopened.current = true;
-    const held = new Set([...st.current.stations.values()].map((x) => x.key));
-    for (const d of p.devices) if (p.fleetLocal.includes(devKey(d)) && !held.has(devKey(d))) void add(d, false);
+    for (const d of p.devices) if (p.fleetLocal.includes(devKey(d))) void add(d);
   }, [p.devices]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -523,20 +532,28 @@ export function BandView(p: {
     if (s) setDetail({ stream: s.stream, freq: Math.round(f / 1e5) * 1e5 });
   };
 
-  // This PC's adapter into the fleet: opened on the lowest free stream 2-15, on the range's first step
-  // at its widest continuous span (a running plan takes it in at once: the hub plans again)
-  async function add(d: Device, remember = true) {
+  // This PC's adapter into the fleet: opened on the stream it last had (a reopen), else the lowest free
+  // one 2-15, on the range's first step at its widest continuous span (a running plan takes it in at
+  // once: the hub plans again). Kept by the key its caps give once open (an 8812BU switched to USB 3
+  // comes back on another bus).
+  async function add(d: Device) {
     setNote(null);
-    const used = new Set([...st.current.stations.values()].filter((x) => x.open).map((x) => x.stream));
-    let stream = VIEWS;
-    while (stream < 16 && (used.has(stream) || opening.current.has(stream))) stream++;
+    const k = devKey(d), stations = [...st.current.stations.values()];
+    let stream = stations.find((x) => x.key === k)?.stream ?? VIEWS;
+    if (stream === VIEWS) {
+      const used = new Set(stations.filter((x) => x.open).map((x) => x.stream));
+      while (stream < 16 && (used.has(stream) || opening.current.has(stream))) stream++;
+    }
     if (stream >= 16) return setNote('The fleet holds at most 14 of this PC\'s adapters');
     const plan = sweepPlan(p.range, d, false);
     if (!plan) return setNote(`${devLabel(d)}: cannot tune ${RANGES[p.range].label}`);
-    opening.current.add(stream);
+    opening.current.set(stream, k);
     try {
       await p.hub.request('open', { stream, pid: d.pid, bus: d.bus, port: d.port, freq: plan.centres[0], rate_sel: plan.rate_sel, wide: true });
-      if (remember && !p.fleetLocal.includes(devKey(d))) p.setFleetLocal([...p.fleetLocal, devKey(d)]);
+      if (gone.current) return void p.hub.request('close', { stream }).catch(() => {}); // (left meanwhile)
+      mine.current.add(stream);
+      const now = st.current.stations.get(stream)?.key || k;
+      p.updateFleetLocal((l) => [...l.filter((x) => x !== k && x !== now), now]);
     } catch (e) {
       setNote(`${devLabel(d)}: ${(e as Error).message}`);
     } finally {
@@ -545,7 +562,8 @@ export function BandView(p: {
   }
   async function remove(x: Station) {
     setNote(null);
-    p.setFleetLocal(p.fleetLocal.filter((k) => k !== x.key));
+    p.updateFleetLocal((l) => l.filter((k) => k !== x.key));
+    mine.current.delete(x.stream);
     try {
       await p.hub.request('close', { stream: x.stream });
     } catch (e) {
@@ -599,7 +617,7 @@ export function BandView(p: {
     : undefined;
   const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
   // this PC's adapters not in the fleet (views A and B are closed while it shows)
-  const inFleet = new Set([...st.current.stations.values()].filter((x) => x.open).map((x) => x.key));
+  const inFleet = new Set([...[...st.current.stations.values()].filter((x) => x.open).map((x) => x.key), ...opening.current.values()]);
   const free = p.devices.filter((d) => d.can_open && !inFleet.has(devKey(d)));
   const SETUP = 'Let other PCs join this fleet:\n1. Start this studio with --hub (it listens on TCP/UDP 8090 on the LAN).\n2. Copy ~/.config/wsdr-studio/lan-token from this PC to the same place on each other PC.\n3. On each other PC run: wsdr-studiod --node   (it finds this hub by its beacon; or --node-url ws://THIS-PC:8090)';
 
@@ -774,7 +792,7 @@ export function BandView(p: {
                 ) : (
                   <span className="muted">No free adapter on this PC</span>
                 )}{' '}
-                <button onClick={() => void navigator.clipboard?.writeText(SETUP).then(() => setNote('Setup steps copied'), () => setNote(SETUP))} title={SETUP}>
+                <button onClick={() => (navigator.clipboard ? void navigator.clipboard.writeText(SETUP).then(() => setNote('Setup steps copied'), () => setNote(SETUP)) : setNote(SETUP))} title={SETUP}>
                   Other PCs: copy setup
                 </button>
               </td>
