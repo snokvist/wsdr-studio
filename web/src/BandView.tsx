@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Band: the whole range from every adapter that sweeps it, on this host and on the hub's nodes
+// (docs/MULTISTATION.md step 6). Built from sweep step rows (one held row per step and antenna, any
+// stream): each adapter keeps the newest value of each MHz and when it was heard, shaded by age. A
+// MHz's value is the power in that MHz (its bins summed, so adapters with other bin widths agree) with
+// the adapter's fixed gain taken off: dB per MHz at the input, comparable between adapters to within
+// their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
+// Above, the merged spectrum (the max over adapters heard within the age window) and, as layers, each
+// adapter's own line. Below, one lane per adapter, the merged lane on top and, for two picked adapters
+// on the same channels, the difference A − B. An adapter sweeps when told to here (one sweep of the whole
+// range each) or by the hub's planner.
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { RANGES, freqAt, sweepPlan, type Range } from './bands';
+import { TURBO } from './colormap';
+import type { Hub } from './hub';
+import type { Device } from './protocol';
+import { centre } from './channels';
+import { mhz } from './util';
+
+const AXIS_W = 46; // CSS px gutter on the left, as the other plots (the band ruler above lines up with it)
+const TOP = 22;
+const AXIS_H = 22;
+const LANE_H = 16;
+const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
+const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
+const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
+
+// An adapter that sweeps (or may): stream at this hub, who it is, and what it has heard.
+type Station = {
+  stream: number; label: string; detail: string; mac: string; dev: Device | null; open: boolean;
+  val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
+  last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
+};
+
+// What sweepPlan needs of an adapter, from its caps (a remote one has no entry in this host's device list).
+function devOf(caps: any): Device | null { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (!caps?.open || !Array.isArray(caps.rates)) return null;
+  let cont = 0, gapped = 0;
+  for (const r of caps.rates) if (r.gapped) gapped = Math.max(gapped, r.fs); else cont = Math.max(cont, r.fs);
+  return {
+    pid: caps.pid, model: caps.chip ?? '', chip: caps.chip ?? '', bus: caps.bus ?? 0, port: caps.port ?? '', speed_mbps: caps.superspeed ? 5000 : 480,
+    controller: '', driver: '', can_open: true, max_msps: cont / 1e6, gapped_msps: gapped / 1e6, bands: caps.pid === 0xa81a ? ['5'] : ['2.4', '5'],
+  };
+}
+
+export function BandView(p: { hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; period: number }) {
+  const [lo, hi] = RANGES[p.range].edge;
+  const n = Math.ceil((hi - lo) / 1e6);
+  const spRef = useRef<HTMLCanvasElement>(null);
+  const lnRef = useRef<HTMLCanvasElement>(null);
+  const st = useRef({ stations: new Map<number, Station>(), nodes: new Map<string, { name: string; up: boolean }>(), raf: 0 });
+  const [, setTick] = useState(0); // the table below redraws once a second
+  const [age, setAge] = useState(60);
+  const [layers, setLayers] = useState(true);
+  const [diff, setDiff] = useState<[number | null, number | null]>([null, null]);
+  const [hover, setHover] = useState<{ x: number; y: number; text: string; left: boolean } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const opts = useRef({ age, layers, diff, wfMode: p.wfMode });
+  useEffect(() => {
+    opts.current = { age, layers, diff, wfMode: p.wfMode };
+    requestDraw();
+  });
+
+  const station = (stream: number): Station => {
+    const m = st.current.stations;
+    let s = m.get(stream);
+    if (!s) {
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0 };
+      m.set(stream, s);
+    }
+    return s;
+  };
+
+  // a new range: nothing heard yet on it
+  useLayoutEffect(() => {
+    for (const s of st.current.stations.values()) {
+      s.val = new Float32Array(n).fill(NaN);
+      s.at = new Float64Array(n);
+    }
+    requestDraw();
+  }, [p.range]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(
+    () =>
+      p.hub.subscribe({
+        slot: null,
+        steps: (r) => {
+          const s = station(r.slot);
+          const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2), when = r.tUtc > 0 ? r.tUtc * 1000 : Date.now();
+          const src = opts.current.wfMode === 'avg' ? r.avg : r.max;
+          // the MHz cells this row covers: the mean linear power of its bins there, times bins per MHz
+          // (a cell the kept part covers only partly counts as whole), in dB, less the gain
+          const sum = new Map<number, [number, number]>();
+          for (let i = 0; i < r.bins; i++) {
+            const f = r.f0 + i * r.df;
+            if (Math.abs(f - c) > EDGE * fs) continue;
+            const k = Math.floor((f - lo) / 1e6);
+            if (k < 0 || k >= n || !Number.isFinite(src[i])) continue;
+            const a = sum.get(k) ?? [0, 0];
+            a[0] += 10 ** (src[i] / 10);
+            a[1]++;
+            sum.set(k, a);
+          }
+          const perMhz = 10 * Math.log10(1e6 / r.df);
+          for (const [k, [lin, cnt]] of sum) {
+            const v = 10 * Math.log10(lin / cnt) + perMhz - s.gain;
+            // the other antenna's row of the same step (same capture time): the max of both
+            if (s.at[k] === when) { if (!(s.val[k] >= v)) s.val[k] = v; }
+            else { s.val[k] = v; s.at[k] = when; }
+          }
+          s.last = Date.now();
+          requestDraw();
+        },
+        event: (e) => {
+          const t = st.current;
+          if (e.type === 'node' && typeof e.node === 'string') {
+            t.nodes.set(e.node, { name: e.name ?? e.node, up: e.state === 'up' });
+            return;
+          }
+          if (typeof e.slot !== 'number') return;
+          if (e.type === 'caps') {
+            const s = station(e.slot);
+            s.open = !!e.open;
+            s.dev = devOf(e);
+            s.mac = e.mac ?? s.mac;
+            const where = e.node_name ?? (e.slot < 2 ? `this host · view ${'AB'[e.slot]}` : 'this host');
+            s.label = `${where}${e.slot >= 16 || e.slot >= 2 ? ` · #${e.slot}` : ''}`;
+            s.detail = e.open ? `${e.chip ?? ''} ${e.mac ?? ''}`.trim() : e.detached ? 'not on any node now' : 'no adapter open';
+          } else if (e.type === 'settings' && e.rx) {
+            station(e.slot).gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
+          } else if (e.type === 'status') {
+            station(e.slot).sweeping = !!e.rx?.sweep;
+          }
+        },
+      }),
+    [p.hub, n, lo], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  useEffect(() => {
+    const id = setInterval(() => {
+      setTick((x) => x + 1);
+      requestDraw(); // (ages move on)
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  function requestDraw() {
+    const s = st.current;
+    if (s.raf) return;
+    s.raf = requestAnimationFrame(() => {
+      s.raf = 0;
+      draw();
+    });
+  }
+
+  // Which stations are drawn: open ones, and any that has heard something.
+  const shown = () => [...st.current.stations.values()].filter((s) => s.open || s.at.some((x) => x > 0)).sort((a, b) => a.stream - b.stream);
+  const colourOf = (s: Station) => COLOURS[shown().indexOf(s) % COLOURS.length];
+
+  // The merged value of MHz k: the max over stations heard within the age window (NaN: none).
+  const merged = (list: Station[], k: number, now: number, win: number) => {
+    let v = NaN;
+    for (const s of list) if (now - s.at[k] < win && !(v >= s.val[k])) v = s.val[k];
+    return v;
+  };
+
+  function draw() {
+    const sp = spRef.current, ln = lnRef.current;
+    if (!sp || !ln) return;
+    const { age: ageS, layers: lay, diff: dif } = opts.current, win = ageS * 1000, now = Date.now();
+    const list = shown();
+    const lanes = 1 + list.length + (dif[0] !== null && dif[1] !== null ? 1 : 0);
+    ln.style.height = `${lanes * LANE_H}px`;
+    const d = window.devicePixelRatio || 1;
+    for (const c of [sp, ln]) {
+      const w = Math.max(1, Math.round(c.clientWidth * d)), h = Math.max(1, Math.round(c.clientHeight * d));
+      if (c.width !== w || c.height !== h) [c.width, c.height] = [w, h];
+    }
+    const L = Math.round(AXIS_W * d), w = Math.floor(sp.width - L);
+    if (w <= 0) return;
+    const groups = RANGES[p.range].groups;
+    const col = new Int32Array(w); // the MHz under each pixel column (-1: between channel groups)
+    for (let x = 0; x < w; x++) {
+      const f = freqAt(p.range, (x + 0.5) / w);
+      const inGroup = groups.some((g) => f >= centre(g.chans[0]) - g.half && f <= centre(g.chans[g.chans.length - 1]) + g.half);
+      const k = Math.floor((f - lo) / 1e6);
+      col[x] = inGroup && k >= 0 && k < n ? k : -1;
+    }
+    // the scale: from the merged floor to over its peak
+    const all: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const v = merged(list, k, now, win);
+      if (Number.isFinite(v)) all.push(v);
+    }
+    all.sort((a, b) => a - b);
+    const dbMin = all.length > 10 ? Math.floor((all[Math.floor(all.length * 0.2)] - 8) / 5) * 5 : -110;
+    const dbMax = all.length > 10 ? Math.max(dbMin + 30, Math.ceil((all[all.length - 1] + 5) / 5) * 5) : -30;
+
+    // spectrum: each station's line (layers), the merged line over them
+    const c = sp.getContext('2d')!, H = sp.height, T = TOP * d, ph = H - AXIS_H * d;
+    c.fillStyle = '#0b0e13';
+    c.fillRect(0, 0, sp.width, H);
+    c.fillStyle = '#141a22';
+    for (let x = 0; x < w; x++) if (col[x] < 0) c.fillRect(L + x, T, 1, ph - T);
+    const yOf = (db: number) => T + (ph - T) * (1 - (db - dbMin) / (dbMax - dbMin));
+    c.font = `${11 * d}px system-ui, sans-serif`;
+    c.fillStyle = '#8d99a8';
+    c.textAlign = 'right';
+    for (let db = Math.ceil(dbMin / 10) * 10; db <= dbMax; db += 10) {
+      c.fillText(`${db}`, L - 4 * d, yOf(db) + 4 * d);
+      c.fillStyle = '#1b222c';
+      c.fillRect(L, Math.round(yOf(db)), w, 1);
+      c.fillStyle = '#8d99a8';
+    }
+    const line = (val: (k: number) => number, colour: string, width: number) => {
+      c.strokeStyle = colour;
+      c.lineWidth = width * d;
+      c.beginPath();
+      let pen = false;
+      for (let x = 0; x < w; x++) {
+        const v = col[x] < 0 ? NaN : val(col[x]);
+        if (!Number.isFinite(v)) { pen = false; continue; }
+        const y = yOf(Math.max(dbMin, Math.min(dbMax, v)));
+        if (pen) c.lineTo(L + x + 0.5, y); else c.moveTo(L + x + 0.5, y);
+        pen = true;
+      }
+      c.stroke();
+    };
+    if (lay) for (const s of list) line((k) => (now - s.at[k] < win ? s.val[k] : NaN), colourOf(s), 1);
+    line((k) => merged(list, k, now, win), '#e6ebf1', 1.5);
+    c.textAlign = 'left';
+    c.fillStyle = '#8d99a8';
+    c.fillText(list.length ? `dB per MHz, gain removed · merged over ${list.length} adapter${list.length > 1 ? 's' : ''}, heard within ${AGES.find((a) => a[0] === ageS)?.[1]}` : 'no adapter yet', L + 6 * d, 14 * d);
+
+    // lanes: merged, each station (faded by age), the difference
+    const g = ln.getContext('2d')!, lh = Math.round(LANE_H * d);
+    g.fillStyle = '#0b0e13';
+    g.fillRect(0, 0, ln.width, ln.height);
+    const span = Math.max(1, dbMax - dbMin);
+    const heat = (v: number) => TURBO[Math.max(0, Math.min(255, Math.round(30 + ((v - dbMin) * 225) / span)))];
+    const img = g.createImageData(w, lh);
+    const px = new Uint32Array(img.data.buffer);
+    const lane = (row: number, valAt: (k: number) => [number, number] | null, label: string, swatch: string | null) => {
+      for (let x = 0; x < w; x++) {
+        const k = col[x], va = k < 0 ? null : valAt(k);
+        let colour = k < 0 ? 0xff221a14 : 0xff1c1712; // between groups / not heard
+        if (va && Number.isFinite(va[0])) {
+          const fade = Math.max(0.2, 1 - (0.8 * va[1]) / win); // newest at full colour, at the window's end a fifth
+          const t = heat(va[0]);
+          const r = (t & 0xff) * fade, gg = ((t >> 8) & 0xff) * fade, b = ((t >> 16) & 0xff) * fade;
+          colour = (0xff << 24) | (Math.round(b) << 16) | (Math.round(gg) << 8) | Math.round(r);
+        }
+        for (let y = 0; y < lh - Math.round(d); y++) px[y * w + x] = colour;
+      }
+      g.putImageData(img, L, row * lh);
+      g.fillStyle = '#8d99a8';
+      g.font = `${10 * d}px system-ui, sans-serif`;
+      g.textAlign = 'right';
+      if (swatch) {
+        g.fillStyle = swatch;
+        g.fillRect(L - 12 * d, row * lh + 4 * d, 8 * d, lh - 8 * d);
+      } else g.fillText(label, L - 4 * d, row * lh + lh - 4 * d);
+    };
+    lane(0, (k) => {
+      const v = merged(list, k, now, win);
+      let a = Infinity;
+      for (const s of list) if (now - s.at[k] < win) a = Math.min(a, now - s.at[k]);
+      return Number.isFinite(v) ? [v, a] : null;
+    }, 'all', null);
+    list.forEach((s, i) => lane(1 + i, (k) => (s.at[k] > 0 && now - s.at[k] < win ? [s.val[k], now - s.at[k]] : null), '', colourOf(s)));
+    if (dif[0] !== null && dif[1] !== null) {
+      const a = st.current.stations.get(dif[0]), b = st.current.stations.get(dif[1]), row = 1 + list.length;
+      for (let x = 0; x < w; x++) {
+        const k = col[x];
+        let colour = k < 0 ? 0xff221a14 : 0xff1c1712;
+        if (a && b && k >= 0 && now - a.at[k] < win && now - b.at[k] < win) {
+          const t = Math.max(-1, Math.min(1, (a.val[k] - b.val[k]) / 12)); // ±12 dB to full colour
+          const r = t > 0 ? 255 : Math.round(255 * (1 + t)), bl = t < 0 ? 255 : Math.round(255 * (1 - t)), gg = Math.round(255 * (1 - Math.abs(t)));
+          colour = (0xff << 24) | (bl << 16) | (gg << 8) | r;
+        }
+        for (let y = 0; y < lh - Math.round(d); y++) px[y * w + x] = colour;
+      }
+      g.putImageData(img, L, row * lh);
+      g.fillStyle = '#8d99a8';
+      g.textAlign = 'right';
+      g.fillText('A−B', L - 4 * d, row * lh + lh - 4 * d);
+    }
+  }
+
+  // hover: the MHz and what each adapter has there
+  const onMove = (e: MouseEvent<HTMLCanvasElement>, lanes: boolean) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left - AXIS_W, w = r.width - AXIS_W;
+    if (x < 0 || x > w) return setHover(null);
+    const f = freqAt(p.range, x / w), k = Math.floor((f - lo) / 1e6), now = Date.now(), win = age * 1000;
+    if (k < 0 || k >= n) return setHover(null);
+    const list = shown();
+    const parts = list.map((s) => {
+      const heard = s.at[k] > 0, a = (now - s.at[k]) / 1000;
+      return `${s.label}: ${heard ? `${s.val[k].toFixed(0)} dB/MHz, ${a < 1 ? 'now' : `${a.toFixed(0)} s ago`}${a * 1000 > win ? ' (stale)' : ''}` : 'not heard'}`;
+    });
+    if (lanes) {
+      const row = Math.floor((e.clientY - r.top) / LANE_H);
+      if (row >= 1 && row <= list.length) parts.splice(0, parts.length, parts[row - 1]);
+    }
+    const box = e.currentTarget.parentElement!.getBoundingClientRect(), bx = e.clientX - box.left;
+    setHover({ x: bx, y: e.clientY - box.top, text: `${mhz(lo + k * 1e6, 0)} MHz · ${parts.join(' · ') || 'no adapter'}`, left: bx > box.width - 420 });
+  };
+
+  // one adapter sweeps the whole range on a grid shared with the others (same period: steps change together)
+  async function sweep(s: Station, on: boolean) {
+    setNote(null);
+    try {
+      if (!on) {
+        await p.hub.request('sweep', { stream: s.stream, centres: [] });
+        return;
+      }
+      const plan = sweepPlan(p.range, s.dev ?? undefined, false);
+      if (!plan) throw new Error('no adapter open');
+      await p.hub.request('set', { stream: s.stream, freq: plan.centres[0], rate_sel: plan.rate_sel, wide: true });
+      await p.hub.request('sweep', { stream: s.stream, centres: plan.centres, period_ms: p.period });
+    } catch (e) {
+      setNote(`${s.label}: ${(e as Error).message}`);
+    }
+  }
+
+  const list = shown();
+  return (
+    <main className="smap" aria-label="Band">
+      <header className="vhead maphead">
+        <span className="mtitle">Band</span>
+        <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')} · every adapter that sweeps it, here and on the hub’s nodes</span>
+        {note && <span className="warn-note">{note}</span>}
+        <span className="spacer" />
+        <div className="seg" role="group" aria-label="Range">
+          {(['2.4', '5', 'u12', 'u2e', 'u3'] as Range[]).map((r) => (
+            <button key={r} className={r === p.range ? 'on' : ''} aria-pressed={r === p.range} onClick={() => p.setRange(r)} title={RANGES[r].title}>
+              {RANGES[r].label}
+            </button>
+          ))}
+        </div>
+        <div className="seg" role="group" aria-label="Age window">
+          {AGES.map(([a, l]) => (
+            <button key={a} className={a === age ? 'on' : ''} aria-pressed={a === age} onClick={() => setAge(a)} title={`Show what was heard within ${l}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <button className={layers ? 'on' : ''} aria-pressed={layers} onClick={() => setLayers(!layers)} title="Each adapter's own line under the merged one">
+          Layers
+        </button>
+      </header>
+      <div className="smap-plots">
+        <canvas ref={spRef} className="spectrum" onMouseMove={(e) => onMove(e, false)} onMouseLeave={() => setHover(null)} />
+        <canvas ref={lnRef} className="lanes" onMouseMove={(e) => onMove(e, true)} onMouseLeave={() => setHover(null)} />
+        <table className="band-stations">
+          <thead>
+            <tr>
+              <th />
+              <th>Adapter</th>
+              <th>Last step</th>
+              <th title="Difference lane: A minus B, where both heard within the window">A / B</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((s) => (
+              <tr key={s.stream}>
+                <td>
+                  <span className="swatch" style={{ background: colourOf(s) }} />
+                </td>
+                <td>
+                  {s.label} <small className="muted">{s.detail}</small>
+                </td>
+                <td>{s.last ? `${Math.round((Date.now() - s.last) / 1000)} s ago` : '—'}</td>
+                <td>
+                  {[0, 1].map((i) => (
+                    <button key={i} className={diff[i] === s.stream ? 'on' : ''} aria-pressed={diff[i] === s.stream}
+                      onClick={() => setDiff((d) => (i === 0 ? [d[0] === s.stream ? null : s.stream, d[1]] : [d[0], d[1] === s.stream ? null : s.stream]))}>
+                      {'AB'[i]}
+                    </button>
+                  ))}
+                </td>
+                <td>
+                  {s.open &&
+                    (s.sweeping ? (
+                      <button onClick={() => sweep(s, false)}>■ Stop sweep</button>
+                    ) : (
+                      <button onClick={() => sweep(s, true)} title={`Sweep all of ${RANGES[p.range].label} with this adapter, ${p.period} ms per step`}>
+                        ▶ Sweep
+                      </button>
+                    ))}
+                </td>
+              </tr>
+            ))}
+            {!list.length && (
+              <tr>
+                <td colSpan={5} className="muted">
+                  No adapter yet: start one in Single, or connect nodes to this hub (wsdr-studiod --hub / --node).
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        {hover && (
+          <div className="smap-hover" style={hover.left ? { right: `calc(100% - ${hover.x - 12}px)`, top: hover.y + 12 } : { left: hover.x + 12, top: hover.y + 12 }}>
+            {hover.text}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

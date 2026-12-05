@@ -102,12 +102,17 @@ struct Hub::Impl {
   udp::socket beacon;
   net::steady_timer beacon_timer, accept_timer;
 
+  // A remote stream is an adapter, known by its efuse MAC wherever it is plugged (MULTISTATION.md), or
+  // a node's stream while it holds no adapter ("NODE/N"). Its number stays while the hub runs.
   struct Remote {
-    std::string node;
-    int node_stream = 0;
+    std::string key;
+    std::string node;     // the node it is on (kept while that node is away)
+    int node_stream = -1; // its stream there; -1: on no node now
     json caps, settings, status; // last seen, for a new UI client
   };
-  std::map<int, Remote> remotes;                              // hub stream -> its node's stream
+  std::map<int, Remote> remotes;                              // hub stream -> where it is
+  std::map<std::string, int> by_key;                          // key -> hub stream
+  std::map<std::string, std::map<int, int>> bound;            // node -> its stream -> hub stream
   std::map<std::string, std::shared_ptr<NodeSession>> nodes; // connected (authenticated) nodes
   std::map<std::string, json> node_info;                     // node -> last {"type":"node",...}
   struct Pending {
@@ -124,18 +129,46 @@ struct Hub::Impl {
       : io(io), secret(std::move(s)), id(random_hex(8)), cb(std::move(c)), acc(io), beacon(io), beacon_timer(io),
         accept_timer(io) {}
 
-  // The hub stream of (node, node stream); -1 for a node stream out of range or when all are taken.
+  // The hub stream now on (node, node stream); -1 for a node stream out of range or when all are taken.
   int stream_for(const std::string &node, int ns) {
     if (ns < 0 || ns >= kMaxStreams)
       return -1;
-    for (const auto &[s, r] : remotes)
-      if (r.node == node && r.node_stream == ns)
-        return s;
-    if (remotes.size() >= static_cast<size_t>(kMaxRemoteStreams))
-      return -1;
-    const int s = kFirstRemoteStream + static_cast<int>(remotes.size());
-    remotes[s] = Remote{node, ns, {}, {}, {}};
+    const auto &b = bound[node];
+    const auto it = b.find(ns);
+    return it != b.end() ? it->second : bind(node, ns, node + "/" + std::to_string(ns));
+  }
+  // (node, node stream) now carries key (its caps named the adapter): the stream numbered for key moves
+  // there, and what was there before, or where key was before, is left on no node.
+  int bind(const std::string &node, int ns, const std::string &key) {
+    int s;
+    if (const auto k = by_key.find(key); k != by_key.end()) {
+      s = k->second;
+    } else {
+      if (remotes.size() >= static_cast<size_t>(kMaxRemoteStreams))
+        return -1;
+      s = kFirstRemoteStream + static_cast<int>(remotes.size());
+      remotes[s].key = key;
+      by_key[key] = s;
+    }
+    auto &b = bound[node];
+    if (const auto it = b.find(ns); it != b.end() && it->second != s)
+      detach(it->second);
+    Remote &r = remotes[s];
+    if (r.node_stream >= 0 && (r.node != node || r.node_stream != ns))
+      detach(s); // (it moved: another port or node)
+    r.node = node;
+    r.node_stream = ns;
+    b[ns] = s;
     return s;
+  }
+  void detach(int s) {
+    Remote &r = remotes[s];
+    if (r.node_stream < 0)
+      return;
+    bound[r.node].erase(r.node_stream);
+    r.node_stream = -1;
+    r.caps = r.settings = r.status = json();
+    cb.event(dump_safe({{"type", "caps"}, {"open", false}, {"stream", s}, {"slot", s}, {"node", r.node}, {"detached", true}}));
   }
   std::string node_name(const std::string &node) const {
     const auto it = node_info.find(node);
@@ -388,7 +421,16 @@ void Hub::Impl::from_node(const NodeSession &s, json e) {
     return;
   }
   const auto st = e.find("stream");
-  const int hs = st != e.end() && st->is_number_integer() ? stream_for(s.node, st->get<int>()) : -1;
+  if (st == e.end() || !st->is_number_integer() || st->get<int>() < 0 || st->get<int>() >= kMaxStreams)
+    return;
+  const int ns = st->get<int>();
+  int hs;
+  if (*type == "caps") { // which adapter the node's stream holds now
+    const std::string *mac = str(e, "mac");
+    hs = bind(s.node, ns, mac && !mac->empty() ? *mac : s.node + "/" + std::to_string(ns));
+  } else {
+    hs = stream_for(s.node, ns);
+  }
   if (hs < 0)
     return;
   e["stream"] = e["slot"] = hs;
@@ -464,6 +506,8 @@ void Hub::submit(int stream, json cmd, std::function<void(const json &)> reply) 
   const auto &r = _impl->remotes.at(stream);
   const json id = cmd.contains("id") ? cmd["id"] : json();
   const auto n = _impl->nodes.find(r.node);
+  if (r.node_stream < 0)
+    return reply(error_reply("away", "adapter " + r.key + " is on no node now", id));
   if (n == _impl->nodes.end())
     return reply(error_reply("away", "node " + _impl->node_name(r.node) + " is not connected", id));
   const uint64_t rid = _impl->next_rid++;
@@ -479,7 +523,7 @@ std::vector<std::string> Hub::snapshot() const {
   for (const auto &[n, info] : _impl->node_info)
     v.push_back(dump_safe(info));
   for (const auto &[s, r] : _impl->remotes)
-    for (const json *e : {&r.caps, &r.settings, &r.status})
+    for (const json *e : {&r.caps, &r.settings, &r.status}) // (empty for one on no node now)
       if (!e->is_null())
         v.push_back(dump_safe(*e));
   return v;

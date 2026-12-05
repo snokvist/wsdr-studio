@@ -7,11 +7,12 @@
 // not taps' frames) and sends the same commands a UI sends. The node's own UI stays as it is. If the hub
 // goes away the node keeps running what it was told last and dials again.
 //
-// The hub numbers each remote stream (node, node stream) from kFirstRemoteStream up, stable while it
-// runs, and relays it to its UI clients like a local stream with "node" and "node_name" added; commands
-// to such a stream go to its node. (Keyed by the node's stream, not yet by adapter MAC: the planner of
-// step 5 deals slots to adapters and will re-key it.) While no UI client is connected to the hub it
-// tells its nodes to pause their rows ({"cmd":"rows","on":false}).
+// The hub numbers each remote adapter from kFirstRemoteStream up, by its efuse MAC (a node's stream
+// that holds none: by node and stream), stable while the hub runs and wherever the adapter is plugged,
+// and relays it to its UI clients like a local stream with "node" and "node_name" added; commands to
+// such a stream go to the node and stream that hold it now. One that leaves its stream is announced as
+// {"type":"caps","open":false,"detached":true}. While no UI client is connected to the hub it tells
+// its nodes to pause their rows ({"cmd":"rows","on":false}).
 //
 // Discovery: the hub broadcasts a UDP beacon every 2 s ({"wsdr_hub":1,"hub":ID,"port":P} to port
 // kLanPort); a node without --node-url dials the first one it hears. Security: the hub's LAN listener is

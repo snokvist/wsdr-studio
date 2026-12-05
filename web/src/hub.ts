@@ -19,7 +19,7 @@ export type Sub = {
 };
 
 const VIEWS = 2; // streams 0 and 1 are views A and B
-const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap']);
+const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap', 'node']); // node: a hub's nodes (one each)
 
 export class Hub {
   private client: Client | null = null;
@@ -75,7 +75,7 @@ export class Hub {
             }
           }
           if (KEPT.has(e.type)) {
-            const k = `${e.slot ?? '-'}:${e.type}${e.type === 'tap' ? `:${e.kind}` : ''}`; // (one per tap kind)
+            const k = `${e.slot ?? '-'}:${e.type}${e.type === 'tap' ? `:${e.kind}` : e.type === 'node' ? `:${e.node}` : ''}`; // (one per tap kind, per node)
             // settings may carry rx or dsp alone: keep both
             this.kept.set(k, e.type === 'settings' ? { ...this.kept.get(k), ...e } : e);
           }
