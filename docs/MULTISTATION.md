@@ -211,6 +211,18 @@ unless noted.
      - One lane per adapter, faded by age, under a merged lane.
      - An A − B difference lane for two picked adapters.
      - A table with each adapter's plan share and when its last row came.
+     - Two traces, toggled by the same average / peak buttons as the other views: the average (smoothed,
+       in the colour of the adapter that gave it; what A − B and the layers use) and a floating peak
+       (the peak detector per MHz, held and sinking 10 dB/s by time, so a swept part sinks between
+       visits and is caught again on the next pass). The lanes follow the Waterfall setting.
+     - A coverage readout over the plot: over the plan's range (or what has been heard), how often
+       every MHz is heard (the stalest, held 3 s, up to the half second), or how many MHz were not
+       heard within the window. Two 8812BUs over all of 5 GHz (11 and 10 steps at 300 ms): "every MHz
+       of the plan heard at least every 3.5 s".
+     - Click-through: a click on the plot (or an adapter's lane) opens that frequency's live rows at
+       full resolution under the plot (`BandDetail.tsx`, drawn as the Single view), from the adapter
+       heard there most recently; buttons switch to the others that heard it, remote ones included. A
+       sweeping adapter's rows count only while its step holds the frequency. It only watches.
    - **Controls:** Plan / Stop plan, and a per-adapter Sweep when no plan runs.
    - **An A − B readout** gives the median difference of two adapters within the window, with signals
      (6 dB over each one's own floor) and the noise floor kept apart.
@@ -274,7 +286,8 @@ unless noted.
          too weak on 2026-12-05 (1–5 dB over the floor).
        - An ESP32-C3 sending frames at 2.4 GHz is the next check.
    - **Not done:**
-     - Clicking into an adapter's full-rate stream. Remote streams have no view yet.
+     - A remote stream in the Single / Compare views (they hold this host's two streams): for the
+       mode rework. The Band view's click-through shows one meanwhile.
      - Per-adapter calibration offsets (stored by MAC at the hub).
      - **Gapped spans in a plan: deferred.** Multi-station is meant for 8812BUs at USB 3, which have
        40 MHz continuous. Only a USB 2-only adapter (the 8812CU) would need gapped spans: 20 MHz gapped

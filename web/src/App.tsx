@@ -863,7 +863,9 @@ export default function App() {
                 />
               ))}
             {inBand && (
-              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} period={prefs.bandPeriod} scale={prefs.scale} />
+              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} period={prefs.bandPeriod} scale={prefs.scale}
+                showAvg={prefs.showAvg} showPeak={prefs.showPeak}
+                toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })} />
             )}
             {inMap && (
               <SpectralMap
