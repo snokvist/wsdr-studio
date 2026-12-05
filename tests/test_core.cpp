@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "dsp.h"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <unistd.h>
 #include "signals.h"
+#include "step_hold.h"
 #include "tap.h"
 #include "video.h"
 #include "vendor_frames.h"
@@ -301,6 +303,46 @@ static void test_row_golden() {
   CHECK(std::abs(d.avg[1] + 100.f) <= kDbStep / 2 + 1e-3f && d.max[3] == kDbMin + 255 * kDbStep); // (clamped at the top)
   const auto fa = encode_row(r, 1.5, 0); // the engine's slot wins over the row's
   CHECK(decode_row(fa.data(), fa.size(), d) && d.slot == 0);
+}
+
+// StepHold: a sweep step's rows (settle rows left out) -> one held row per antenna when the run ends,
+// avg the mean and max the max; encoded with the step-row bit and (pass << 8) | step.
+static void test_step_hold() {
+  StepHold h;
+  std::vector<std::tuple<Row, int, uint32_t, double>> out;
+  const StepHold::Emit emit = [&](const Row &r, int step, uint32_t pass, double t) { out.emplace_back(r, step, pass, t); };
+  const auto row = [](int path, float a, float m) {
+    Row r;
+    r.path = path;
+    r.avg = {a, a};
+    r.max = {m, m - 1};
+    return r;
+  };
+  for (int i = 0; i < StepHold::kSettle; i++)
+    h.add(row(0, 0.f, 50.f), 7, 3, 2, 10.0, emit); // settle: left out
+  h.add(row(0, -60.f, -40.f), 7, 3, 2, 10.0, emit);
+  h.add(row(0, -50.f, -45.f), 7, 3, 2, 10.0, emit);
+  h.add(row(1, -70.f, -60.f), 7, 3, 2, 10.0, emit); // antenna B: still settling
+  CHECK(out.empty());
+  h.add(row(0, -90.f, -90.f), 8, 4, 2, 10.3, emit); // the next run ends step 3
+  CHECK(out.size() == 1);
+  if (out.size() == 1) {
+    const auto &[r, step, pass, t] = out[0];
+    CHECK(step == 3 && pass == 2 && t == 10.0 && r.path == 0);
+    CHECK(r.avg[0] == -55.f && r.max[0] == -40.f && r.max[1] == -41.f);
+  }
+  out.clear();
+  h.flush(emit); // step 4 kept no rows past its settle: nothing
+  h.flush(emit);
+  CHECK(out.empty());
+  Row s = row(0, -55.f, -40.f);
+  s.step_row = true;
+  s.seq = (2u << 8) | 3;
+  const auto fr = encode_row(s, 10.0, 0);
+  DecodedRow d;
+  CHECK(decode_row(fr.data(), fr.size(), d) && d.step_row && (d.seq >> 8) == 2 && (d.seq & 0xff) == 3 && !d.gapped);
+  const auto fo = encode_row(row(0, -55.f, -40.f), 10.0, 0);
+  CHECK(decode_row(fo.data(), fo.size(), d) && !d.step_row);
 }
 
 // The recorder (the core library's, with the studio's names), without hardware: a SigMF file of N
@@ -2333,6 +2375,7 @@ int main(int argc, char **argv) {
   test_level_vs_fft();
   test_reduce_and_frame();
   test_row_golden();
+  test_step_hold();
   test_recorder();
   test_gapped();
   test_crop();

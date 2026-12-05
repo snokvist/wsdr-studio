@@ -27,7 +27,8 @@ std::vector<uint8_t> encode_row(const Row &r, double t, int slot) {
   put_le<uint16_t>(b, 4, kProtocolVersion);
   if (slot < 0)
     slot = r.slot;
-  put_le<uint8_t>(b, 6, static_cast<uint8_t>(r.path | (slot ? 0x10 : 0) | (r.gapped ? 0x80 : 0) | (r.offset ? 0x40 : 0)));
+  put_le<uint8_t>(b, 6, static_cast<uint8_t>(r.path | (slot ? 0x10 : 0) | (r.gapped ? 0x80 : 0) | (r.offset ? 0x40 : 0) |
+                                         (r.step_row ? 0x20 : 0)));
   put_le<uint8_t>(b, 7, r.gen);
   put_le<uint32_t>(b, 8, r.seq);
   put_le<uint32_t>(b, 12, bins);
@@ -50,6 +51,7 @@ bool decode_row(const uint8_t *p, size_t n, DecodedRow &o) {
   o.slot = (p[6] >> 4) & 1;
   o.gapped = (p[6] & 0x80) != 0;
   o.offset = (p[6] & 0x40) != 0;
+  o.step_row = (p[6] & 0x20) != 0;
   o.gen = p[7];
   o.seq = get_le<uint32_t>(p, 8);
   o.bins = get_le<uint32_t>(p, 12);

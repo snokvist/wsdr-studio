@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "engine.h"
+
+#include "step_hold.h"
 #include "video.h"
 #include "usbmode.h"
 #include "signals.h"
@@ -262,7 +264,10 @@ json Engine::run(const json &c) {
   // centres, dwell_ms each (gap_ms idle between steps, default 30), round and round; no centres (or an
   // empty list) stops it. Every step is a
   // stream run of its own: a "sweep_step" event names the step before the first row of its run, and
-  // every row of that run carries its run byte.
+  // every row of that run carries its run byte. When a step ends, its held rows follow (step_hold.h).
+  // "period_ms" (and "t0", s since the Unix epoch; default: the second after next) puts the steps on a
+  // shared clock instead (wsdr::SweepGrid): slot n is step n mod centres, and dwell_ms is not used.
+  // Adapters given the same t0 and period step together.
   if (cmd == "sweep") {
     const auto r = rx();
     if (!r || !r->is_open())
@@ -286,6 +291,14 @@ json Engine::run(const json &c) {
     // idle between steps: MEASURED (8812BU, 40 MS/s, 14 centres, 160 ms dwell, 5 min each) 5 RX-DMA
     // stalls with no gap, 2 with 30 ms (0.17 % of runs, about what a settle-paced set loop sees)
     const double gap_ms = c.contains("gap_ms") ? num(c, "gap_ms", 0, 1000) : 30.0;
+    wsdr::SweepGrid grid;
+    if (c.contains("period_ms")) {
+      grid.period_s = num(c, "period_ms", gap_ms + 51, 60000) / 1e3;
+      const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+      grid.t0_utc = c.contains("t0") ? num(c, "t0", 0, 1e11) : std::floor(now) + 2;
+    } else if (c.contains("t0")) {
+      throw CmdError("bad_request", "t0 needs period_ms");
+    }
     json sc = c;
     std::optional<bool> offset;
     wsdr::RxSettings s;
@@ -314,11 +327,16 @@ json Engine::run(const json &c) {
     const bool caps_changed = (offset && _offset_tuning.exchange(false)) || band_moved;
     r->set(s);
     set_view(s, r->settings());
-    r->sweep(centres, dwell_ms / 1e3, gap_ms / 1e3);
+    r->sweep(centres, dwell_ms / 1e3, gap_ms / 1e3, grid);
     const wsdr::RxSettings applied = r->settings();
     _cb.event(settings());
-    _cb.event({{"type", "sweep"}, {"active", true}, {"centres", centres}, {"dwell_ms", dwell_ms}, {"gap_ms", gap_ms},
-               {"rate_sel", applied.rate_sel}, {"fs", wsdr::Receiver::rate_of(applied.rate_sel)}});
+    json ev = {{"type", "sweep"}, {"active", true}, {"centres", centres}, {"dwell_ms", dwell_ms}, {"gap_ms", gap_ms},
+               {"rate_sel", applied.rate_sel}, {"fs", wsdr::Receiver::rate_of(applied.rate_sel)}};
+    if (grid.period_s > 0) {
+      ev["t0"] = grid.t0_utc;
+      ev["period_ms"] = grid.period_s * 1e3;
+    }
+    _cb.event(ev);
     if (caps_changed)
       _cb.event(caps());
     return {};
@@ -1095,6 +1113,15 @@ void Engine::dsp_loop() {
   };
   uint64_t rec_next = 0; // next bank seq expected in the file (0 = not started)
   Crop applied;          // the crop window in use, and the hardware run it belongs to
+  // sweep steps' held rows (step_hold.h), stamped with the step's first sample on the rows' clock
+  StepHold hold;
+  double step_t = 0;
+  const auto emit_step = [&](const Row &r, int step, uint32_t pass, double t) {
+    Row s = r;
+    s.step_row = true;
+    s.seq = (pass << 8) | static_cast<uint32_t>(step & 0xff);
+    _cb.row(encode_row(s, t, _slot));
+  };
   while (!_dsp_quit) {
     Bank *b = _ring.pop(std::chrono::milliseconds(100));
     const auto t0 = clk::now();
@@ -1117,6 +1144,12 @@ void Engine::dsp_loop() {
         const bool crop = applied.hi > applied.lo && same(applied);
         sp.set_crop(crop ? applied.lo : 0, crop ? applied.hi : 0);
       }
+      if (b->meta.gen != gen) {
+        hold.flush(emit_step); // the step before ends with its run
+        // (BankMeta::t_mono is on the steady clock's epoch; the rows' clock, now_s(), on its own)
+        step_t = now_s() - (std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() -
+                            b->meta.t_mono);
+      }
       if (b->meta.step >= 0 && b->meta.gen != gen) // (posted before the rows of the run: one queue per client)
         _cb.event({{"type", "sweep_step"}, {"step", b->meta.step}, {"pass", b->meta.pass}, {"run", b->meta.gen & 0xff},
                    {"centre", b->meta.centre_hz}, {"freq", b->meta.centre_hz + b->meta.shift_hz}, {"fs", b->meta.fs},
@@ -1126,6 +1159,8 @@ void Engine::dsp_loop() {
       sp.process(b->data.data(), b->bytes, b->meta, [&](const Row &r) {
         _rows++;
         _cb.row(encode_row(r, now_s(), _slot));
+        if (b->meta.step >= 0)
+          hold.add(r, b->meta.gen, b->meta.step, b->meta.pass, step_t, emit_step);
       });
       // Path A, unpacked once into a pooled buffer that the Wi-Fi finder and the taps that want it share
       // (read-only, no copies; not unpacked at all when nobody takes it). Wi-Fi frames are stamped on the

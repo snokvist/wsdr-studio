@@ -11,6 +11,7 @@ export type Sub = {
   row?: (r: Row) => void;         // this slot's rows
   other?: (r: Row) => void;       // the other slot's rows
   all?: (r: Row) => void;         // every row (the stitched Panorama plot)
+  steps?: (r: Row) => void;       // every sweep step's held row (Row.stepRow; they reach no other callback)
   tap?: (f: TapFrame) => void;    // this slot's tap frames (taps/index.ts)
   event?: (e: any) => void;
   connection?: (up: boolean) => void;
@@ -36,6 +37,10 @@ export class Hub {
         c.onRow = (r) => {
           if (gen !== this.gen) return; // a stopped client's late callbacks
           for (const s of this.subs) {
+            if (r.stepRow) {
+              s.steps?.(r);
+              continue;
+            }
             s.all?.(r);
             if (s.slot === r.slot) s.row?.(r);
             else if (s.slot !== null) s.other?.(r);

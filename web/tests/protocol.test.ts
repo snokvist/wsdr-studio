@@ -28,6 +28,16 @@ test('the row decoder reads the backend’s frame (golden)', () => {
   for (const [i, db] of [-149.4, -99.7, -19.9, 3].entries()) assert.ok(Math.abs(r.max[i] - db) <= step / 2 + 1e-3, `max[${i}] ${r.max[i]} ~ ${db} (10 dBFS clamps to the top)`);
 });
 
+test('a step row (bit 5) is told apart from the stream\u2019s rows', () => {
+  assert.equal(decodeRow(bytes(GOLDEN))!.stepRow, false);
+  const b = new Uint8Array(bytes(GOLDEN));
+  b[6] |= 0x20;
+  const r = decodeRow(b.buffer)!;
+  assert.equal(r.stepRow, true);
+  assert.equal(r.path, 1);
+  assert.equal(r.gapped, true);
+});
+
 test('the row decoder refuses a short, a wrong-magic and a wrong-length frame', () => {
   assert.equal(decodeRow(bytes(GOLDEN).slice(0, 47)), null);
   assert.equal(decodeRow(bytes('00' + GOLDEN.slice(2))), null);
