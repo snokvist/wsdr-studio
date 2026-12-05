@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
 
@@ -443,7 +444,7 @@ int main(int argc, char **argv) {
       send_to(x.stream, x.centres.size() > 1
                             ? json{{"cmd", "sweep"}, {"stream", x.stream}, {"centres", c}, {"period_ms", pl.period_ms}, {"t0", t0},
                                    {"assignment", pl.version}}
-                            : json{{"cmd", "sweep"}, {"stream", x.stream}, {"centres", json::array()}});
+                            : json{{"cmd", "sweep"}, {"stream", x.stream}, {"centres", json::array()}, {"assignment", pl.version}});
     }
     for (int s : before)
       stop_sweep(s);
@@ -572,6 +573,20 @@ int main(int argc, char **argv) {
           return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
         add_engine(stream);
         srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
+        // an open that fails takes the stream away again (an engine holds a ~32 MiB ring and 4 threads:
+        // failed opens must not pile them up); its reply comes on the engine's thread, the I/O thread
+        // removes it
+        Engine *const made = engs[stream].get();
+        return made->submit(std::move(cmd), [&, reply, stream, made](const json &r) {
+          reply(r);
+          if (r.value("type", "") == "error")
+            net::post(io, [&, stream, made] {
+              if (const auto it = engs.find(stream); it != engs.end() && it->second.get() == made && !made->caps().value("open", false)) {
+                engs.erase(it);
+                srv->broadcast_text(tagged({{"type", "caps"}, {"open", false}}, stream));
+              }
+            });
+        });
       }
       // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
       engs[stream]->submit(std::move(cmd), reply);

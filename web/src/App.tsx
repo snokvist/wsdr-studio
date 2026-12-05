@@ -290,9 +290,10 @@ export default function App() {
       const slot = dual ? selSlot : 0;
       if (views[slot]?.recording) return handles.current[slot]?.notice('End the recording first: the map retunes this adapter');
     }
-    // (Band leaves both views running, either may sweep: leaving it for one view asks about B as well)
-    if ((dual || (mode === 'band' && m !== 'map')) && !isDual(m) && m !== 'band') {
-      const other = m === 'single' ? 1 : selSlot ^ 1;
+    // (Band leaves both views running, either may sweep: leaving it for one view, the Map included, asks
+    // about B as well; from Band the Map takes view A, as Single does)
+    if ((dual || mode === 'band') && !isDual(m) && m !== 'band') {
+      const other = m === 'single' || !dual ? 1 : selSlot ^ 1;
       if (views[other]?.locked || openKey[other]) {
         setConfirm({ to: m, slot: other }); // that view is running: ask first
         return;

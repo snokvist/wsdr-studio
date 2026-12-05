@@ -114,6 +114,7 @@ struct Hub::Impl {
   std::map<std::string, int> by_key;                          // key -> hub stream
   std::map<std::string, std::map<int, int>> bound;            // node -> its stream -> hub stream
   std::map<std::string, std::shared_ptr<NodeSession>> nodes; // connected (authenticated) nodes
+  std::map<std::string, std::chrono::steady_clock::time_point> clash_logged; // node-ids two hosts share: last logged
   std::map<std::string, json> node_info;                     // node -> last {"type":"node",...}
   struct Pending {
     std::function<void(const json &)> reply;
@@ -196,6 +197,7 @@ struct Hub::Impl {
   }
   void accept();
   void send_beacon();
+  bool admit(const std::string &node, const std::string &host);
   void node_up(const std::shared_ptr<NodeSession> &s);
   void node_down(const NodeSession *s);
   void fail_pending(const NodeSession *s);
@@ -206,7 +208,7 @@ struct Hub::Impl {
 class NodeSession : public std::enable_shared_from_this<NodeSession> {
 public:
   NodeSession(tcp::socket &&s, Hub::Impl &hub) : _ws(std::move(s)), _hub(hub), _timer(hub.io) {}
-  std::string node, name;
+  std::string node, name, host; // host: the node's address (a reconnect comes from the same one)
 
   // (counted in hub.unauthed until it authenticates or closes)
   void accept(http::request<http::string_body> req) {
@@ -298,6 +300,9 @@ private:
     const std::string link = endpoint(sock.remote_endpoint(e1)) + ">" + endpoint(sock.local_endpoint(e2));
     if (e1 || e2 || !same_secret(*proof, node_proof(_hub.secret, _nonce, *nn, *n, link)))
       return false;
+    host = sock.remote_endpoint(e1).address().to_string();
+    if (!_hub.admit(*n, host))
+      return false;
     node = *n;
     name = nm && !nm->empty() ? nm->substr(0, 64) : node;
     _authed = true;
@@ -378,6 +383,26 @@ void Hub::Impl::send_beacon() {
     if (!ec)
       send_beacon();
   });
+}
+
+// A second link of a node-id from another host while the first one is up: two nodes share the id (a
+// cloned SD card or VM image copies config_dir()/node-id). The first keeps its place; the second is
+// refused (each would otherwise drop the other's link, over and over). From the same host it is a
+// reconnect: node_up() replaces the old link.
+bool Hub::Impl::admit(const std::string &node, const std::string &host) {
+  const auto it = nodes.find(node);
+  if (it == nodes.end() || it->second->host == host)
+    return true;
+  const auto now = std::chrono::steady_clock::now();
+  auto &logged = clash_logged[node];
+  if (now - logged > std::chrono::minutes(1)) {
+    logged = now;
+    std::fprintf(stderr,
+                 "wsdr-studiod: hub: node-id %s is already up from %s; %s, which uses it too, is refused. Two nodes "
+                 "share a node-id (a copied image?): on one, delete ~/.config/wsdr-studio/node-id and restart it\n",
+                 node.c_str(), it->second->host.c_str(), host.c_str());
+  }
+  return false;
 }
 
 void Hub::Impl::node_up(const std::shared_ptr<NodeSession> &s) {

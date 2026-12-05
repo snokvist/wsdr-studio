@@ -37,8 +37,9 @@ type Station = {
   stream: number; label: string; detail: string; mac: string; dev: Device | null; open: boolean;
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
-  // the last row's capture time (UTC s) and first bin: the other antenna's row of the same samples matches both
-  rowT: number; rowF0: number; lastWhen: number;
+  // the last row's capture time (UTC s, the station's own clock), first bin and antenna: the other
+  // antenna's row of the same samples matches the first two, not the third
+  rowT: number; rowF0: number; rowPath: number; lastWhen: number;
   prev: Float32Array; // per MHz: the smoothed value before this row's samples (the other antenna's row starts from it too)
   pk: Float32Array; // per MHz: the floating peak
   run: string; runAt: number; // the run (gen:step) of the last row and when it started (ms): a retune starts a new one
@@ -90,6 +91,7 @@ export function BandView(p: {
   const opts = useRef({ age, layers, diff, pkLanes, wfMode: p.wfMode, smooth: p.smooth });
   const planRef = useRef<PlanEvent>({ on: false });
   const drawRef = useRef<() => void>(() => {});
+  const gridT0 = useRef(0); // the sweep grid's start (UTC s) shared by this page's ▶ Sweep buttons
   const coverRef = useRef({ v: 0, t: 0 }); // the coverage readout's stalest age, held 3 s (it does not flicker)
   const fitRef = useRef<{ dbMin: number; dbMax: number; off: number } | null>(null); // Auto's scale now; off: since when the fit is away
   useEffect(() => {
@@ -101,7 +103,7 @@ export function BandView(p: {
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', dev: null, open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
       m.set(stream, s);
     }
     return s;
@@ -126,8 +128,10 @@ export function BandView(p: {
         any: (r) => {
           const s = station(r.slot);
           const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2);
-          const same = r.tUtc === s.rowT && r.f0 === s.rowF0; // (the other antenna's row of the same samples)
-          const when = same ? s.lastWhen : r.tUtc > 0 ? r.tUtc * 1000 : Date.now();
+          // the other antenna's row of the same samples (one bank's rows all share tUtc: the antenna tells)
+          const same = r.tUtc === s.rowT && r.f0 === s.rowF0 && r.path !== s.rowPath;
+          // ages are on this page's clock, from when the row came (a node's own clock may be off)
+          const when = same ? s.lastWhen : Date.now();
           s.lastWhen = when;
           // a new run (a retune: a sweep step, a set): its first rows carry the transient
           const run = `${r.gen}:${r.step}`;
@@ -172,6 +176,7 @@ export function BandView(p: {
           }
           s.rowT = r.tUtc;
           s.rowF0 = r.f0;
+          s.rowPath = r.path;
           requestDraw();
         },
         event: (e) => {
@@ -226,7 +231,10 @@ export function BandView(p: {
 
   // Which stations are drawn: open ones, and any that has heard something.
   const shown = () => [...st.current.stations.values()].filter((s) => s.open || s.at.some((x) => x > 0)).sort((a, b) => a.stream - b.stream);
-  const colourOf = (s: Station) => COLOURS[shown().indexOf(s) % COLOURS.length];
+  // each station's colour by its place in the list: worked out once per draw (draw() calls this per pixel
+  // column; shown() walks every station's MHz)
+  const colours = useRef(new Map<number, string>());
+  const colourOf = (s: Station) => colours.current.get(s.stream) ?? COLOURS[shown().indexOf(s) % COLOURS.length];
 
   // The merged value of MHz k: the max over stations heard within the age window (NaN: none).
   const mergedFrom = (list: Station[], k: number, now: number, win: number): [number, Station | null] => {
@@ -261,6 +269,7 @@ export function BandView(p: {
     if (!sp || !ln) return;
     const { age: ageS, layers: lay, diff: dif } = opts.current, win = ageS * 1000, now = Date.now();
     const list = shown();
+    colours.current = new Map(list.map((s, i) => [s.stream, COLOURS[i % COLOURS.length]]));
     const pair = pairOf(list, dif);
     const lanes = 1 + list.length + (pair ? 1 : 0);
     ln.style.height = `${lanes * LANE_H}px`;
@@ -285,7 +294,8 @@ export function BandView(p: {
     for (let k = 0; k < n; k++) {
       const v = merged(list, k, now, win);
       if (Number.isFinite(v)) all.push(v), (top = Math.max(top, v));
-      if (p.showPeak) top = Math.max(top, mergedPeak(list, k, now, win) || -Infinity);
+      const pk = p.showPeak ? mergedPeak(list, k, now, win) : NaN;
+      if (Number.isFinite(pk)) top = Math.max(top, pk);
     }
     all.sort((a, b) => a - b);
     let dbMin: number, dbMax: number;
@@ -503,7 +513,9 @@ export function BandView(p: {
       const plan = sweepPlan(p.range, s.dev ?? undefined, false);
       if (!plan) throw new Error('no adapter open');
       await p.hub.request('set', { stream: s.stream, freq: plan.centres[0], rate_sel: plan.rate_sel, wide: true });
-      await p.hub.request('sweep', { stream: s.stream, centres: plan.centres, period_ms: p.period });
+      // one grid for all of this page's sweeps (the same t0), so adapters started apart step together
+      gridT0.current ||= Math.floor(Date.now() / 1000) + 2;
+      await p.hub.request('sweep', { stream: s.stream, centres: plan.centres, period_ms: p.period, t0: gridT0.current });
     } catch (e) {
       setNote(`${s.label}: ${(e as Error).message}`);
     }

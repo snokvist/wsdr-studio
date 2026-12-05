@@ -190,12 +190,22 @@ void Engine::cmd_loop() {
     const json &c = item.first;
     json r;
     try {
+      const auto tuning = [this] {
+        const auto x = rx();
+        return x && x->is_open() ? std::make_pair(x->settings().freq, x->settings().rate_sel) : std::make_pair(0.0, -1);
+      };
+      const auto before = tuning();
       r = run(c);
       r["type"] = "ack";
       // The tuning a hub's planner gave this stream (MULTISTATION.md): the version of the last accepted
-      // open / set / sweep / close; one without a version (a local change) clears it.
-      if (const std::string k = c["cmd"]; k == "open" || k == "set" || k == "sweep" || k == "close")
-        _assignment = c.contains("assignment") && c["assignment"].is_number_integer() ? c["assignment"].get<int>() : -1;
+      // open / set / sweep / close that carries one. Without one (a local change) it is cleared by an
+      // open, a close, a sweep, or a set that moves the tuning (not by a gain change).
+      if (const std::string k = c["cmd"]; k == "open" || k == "set" || k == "sweep" || k == "close") {
+        if (c.contains("assignment") && c["assignment"].is_number_integer())
+          _assignment = c["assignment"].get<int>();
+        else if (k != "set" || tuning() != before)
+          _assignment = -1;
+      }
     } catch (const CmdError &e) {
       r = {{"type", "error"}, {"kind", e.kind}, {"msg", e.what()}};
     } catch (const json::exception &e) {
