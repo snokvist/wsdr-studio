@@ -92,6 +92,12 @@ public:
   WsClient(WsStream &&ws, Server &srv, std::function<void()> on_close)
       : _ws(std::move(ws)), _srv(srv), _rows_only(true), _on_close(std::move(on_close)) {}
 
+  void hang_up() {
+    beast::error_code ignored;
+    beast::get_lowest_layer(_ws).socket().close(ignored); // (its pending handlers end with an error)
+    close();
+  }
+
   void start_adopted() {
     _ws.read_message_max(64 * 1024);
     _srv.add(shared_from_this());
@@ -351,6 +357,8 @@ void Server::accept_next() {
       accept_next();
   });
 }
+
+void Server::close(const ClientPtr &c) { c->hang_up(); }
 
 Server::ClientPtr Server::adopt(WsStream &&ws, std::function<void()> on_close) {
   auto c = std::make_shared<WsClient>(std::move(ws), *this, std::move(on_close));

@@ -161,7 +161,7 @@ static bool lower_hex(const std::string &s) {
 bool is_nonce(const std::string &s) { return s.size() >= 32 && s.size() <= 128 && lower_hex(s); }
 
 // path written whole (0600, then renamed over it: never half a file, never readable by others)
-static bool write_private(const std::string &path, const std::string &content, std::string &err) {
+bool write_private(const std::string &path, const std::string &content, std::string &err) {
   namespace fs = std::filesystem;
   std::error_code ec;
   const fs::path dir = fs::path(path).parent_path();
@@ -208,6 +208,28 @@ bool load_secret(const std::string &path, std::string &secret, std::string &err)
 
 bool save_secret(const std::string &path, const std::string &secret, std::string &err) {
   return write_private(path, secret + "\n", err);
+}
+
+std::string node_hub_file() { return config_dir() + "/node-hub"; }
+
+NodeHub load_node_hub() {
+  std::ifstream f(node_hub_file());
+  const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+  NodeHub h;
+  if (!j.is_object())
+    return h;
+  const auto get = [&](const char *k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>().substr(0, 255) : ""; };
+  h.id = get("hub"), h.name = get("name"), h.host = get("host"), h.port = get("port");
+  return h;
+}
+
+bool save_node_hub(const NodeHub &h, std::string &err) {
+  return write_private(node_hub_file(),
+                       nlohmann::json{{"hub", h.id}, {"name", h.name}, {"host", h.host}, {"port", h.port}}.dump() + "\n", err);
+}
+
+bool save_pairing(const std::string &secret, const NodeHub &h, std::string &err) {
+  return save_node_hub(h, err) && save_secret(default_node_secret_file(), secret, err);
 }
 
 std::string node_proof(const std::string &secret, const std::string &hub_nonce, const std::string &node_nonce,
