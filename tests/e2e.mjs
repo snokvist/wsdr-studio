@@ -103,7 +103,7 @@ ws.onmessage = (m) => {
   }
   const e = JSON.parse(m.data);
   if (e.id && pending.has(e.id)) { pending.get(e.id)(e); pending.delete(e.id); return; }
-  if (e.slot === 1) return; // this test drives view A (slot 0)
+  if (e.slot !== undefined && e.slot !== 0) return; // this test drives view A (slot 0): not view B's, nor the fleet's streams'
   events.push(e);
 };
 await Promise.race([new Promise((r) => (ws.onopen = r)), deadline(5000, 'WebSocket open')]);
@@ -142,7 +142,8 @@ try {
   if (!open) throw null;
   check(rows.length > 5, `rows arriving (${rows.length} in 0.8 s)`);
   check(rows.every((r) => r.len === 64 + 2 * r.bins), 'row frame length = header + 2 * bins');
-  const target = f_orig + 40e6;
+  // 20 MHz away, the way a 40 MHz span stays in the band (near its top the backend moves the centre down)
+  const target = f_orig + (f_orig + 40e6 <= (f_orig < 3e9 ? 2490e6 : 6165e6) ? 20e6 : -20e6);
   check((await req('set', { freq: target })).type === 'ack', `retune to ${target / 1e6} MHz acked`);
   await sleep(1500);
   rows.length = 0;
