@@ -109,6 +109,7 @@ public:
   // to get the reply).
   void note_failure(const std::string &msg);
   json status() const;   // {"type":"status", ...}
+  std::string state() const; // "closed", "opening" or "open" (status()'s, without building it)
   json settings() const; // {"type":"settings", rx, dsp}
   json caps() const;     // {"type":"caps", ...} (open:false if closed)
   static json devices_json(const std::vector<DeviceInfo> &d);

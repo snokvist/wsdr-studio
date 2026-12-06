@@ -33,6 +33,7 @@ std::mutex &fftw_plan_mutex() {
   return m;
 }
 
+constexpr int kFftMin = 1024, kFftMax = 16384; // the FFT sizes configure() allows (powers of 2)
 static std::atomic<bool> s_warm{false}; // warm_plans() is done: a Path planned before it replans once
 
 struct Spectrum::Path {
@@ -90,7 +91,7 @@ static void measure_size(int n) {
 }
 
 std::string Spectrum::measure_plans() {
-  for (int n = 1024; n <= 16384; n <<= 1) // (the sizes configure() allows)
+  for (int n = kFftMin; n <= kFftMax; n <<= 1)
     measure_size(n);
   char *w = fftwf_export_wisdom_to_string();
   std::string r = w ? w : "";
@@ -116,12 +117,25 @@ static std::string wisdom_file() {
       cpu += line + "\n";
   char h[17];
   std::snprintf(h, sizeof h, "%016zx", std::hash<std::string>{}(cpu));
-  return Spectrum::wisdom_dir + "/fftw-wisdom-" + h;
+  return Spectrum::wisdom_dir + "/fftw-wisdom-v1-" + h; // (v: the sizes and flags measure_plans measures)
 }
 
+// wisdom that imports and holds a measured plan for every size configure() allows
 static bool import_wisdom(const std::string &w) {
   std::lock_guard<std::mutex> l(fftw_plan_mutex());
-  return !w.empty() && fftwf_import_wisdom_from_string(w.c_str());
+  if (w.empty() || !fftwf_import_wisdom_from_string(w.c_str()))
+    return false;
+  for (int n = kFftMin; n <= kFftMax; n <<= 1) {
+    fftwf_complex *in = fftwf_alloc_complex(n), *out = fftwf_alloc_complex(n);
+    const fftwf_plan p = fftwf_plan_dft_1d(n, in, out, FFTW_FORWARD, FFTW_MEASURE | FFTW_WISDOM_ONLY);
+    if (p)
+      fftwf_destroy_plan(p);
+    fftwf_free(in);
+    fftwf_free(out);
+    if (!p)
+      return false;
+  }
+  return true;
 }
 
 void Spectrum::warm_plans() {
@@ -136,7 +150,7 @@ void Spectrum::warm_plans() {
     }
   }
   if (!measure_in_child) { // (a program that is not wsdr-studiod: here, a size at a time)
-    for (int n = 1024; n <= 16384; n <<= 1) {
+    for (int n = kFftMin; n <= kFftMax; n <<= 1) {
       std::lock_guard<std::mutex> l(fftw_plan_mutex());
       measure_size(n);
     }
@@ -176,16 +190,21 @@ void Spectrum::warm_plans() {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(cache).parent_path(), ec);
     const std::string tmp = cache + ".tmp";
-    if (std::ofstream(tmp) << w)
+    std::ofstream f(tmp);
+    f << w;
+    f.close();
+    if (f.good())
       std::filesystem::rename(tmp, cache, ec);
+    else
+      std::filesystem::remove(tmp, ec);
   }
   s_warm.store(true, std::memory_order_release);
 }
 
 void Spectrum::configure(const DspConfig &c) {
   DspConfig n = c;
-  int f = 1024;
-  while (f < n.fft && f < 16384)
+  int f = kFftMin;
+  while (f < n.fft && f < kFftMax)
     f <<= 1;
   n.fft = f;
   n.rows_per_s = std::clamp(n.rows_per_s, 1.0, 30.0);

@@ -27,7 +27,7 @@ case "${1:-status}" in
       echo "wsdr-node: $(systemctl is-active wsdr-node || true)"
     fi
     # shellcheck disable=SC1090
-    echo "hub: $(. "$DEFAULTS" 2>/dev/null; echo "${WSDR_NODE_ARGS:-auto (beacon)}")"
+    echo "hub: $(. "$DEFAULTS" 2>/dev/null; echo "${WSDR_NODE_HUB:-auto (beacon)}")"
     journalctl -u wsdr-node -n 5 --no-pager -o cat 2>/dev/null || true ;;
   logs) shift; exec journalctl -u wsdr-node "$@" ;;
   token)
@@ -38,12 +38,17 @@ case "${1:-status}" in
   hub)
     root; [ $# -eq 2 ] || { usage; exit 2; }
     case "$2" in
-      auto) args="" ;;
-      ws://*) args="--node-url $2" ;;
+      auto) hub="" ;;
+      ws://*[!A-Za-z0-9.:/_-]*) echo "The hub is ws://HOST:8090 (letters, digits, . : - _)" >&2; exit 2 ;;
+      ws://*) hub="$2" ;;
       *) echo "The hub is ws://HOST:8090, or auto" >&2; exit 2 ;;
     esac
-    sed -i "s|^WSDR_NODE_ARGS=.*|WSDR_NODE_ARGS=\"$args\"|" "$DEFAULTS"
-    systemctl restart wsdr-node && echo "Hub: ${args:-auto (beacon)}" ;;
+    if grep -q '^WSDR_NODE_HUB=' "$DEFAULTS"; then
+      sed -i "s|^WSDR_NODE_HUB=.*|WSDR_NODE_HUB=\"$hub\"|" "$DEFAULTS"
+    else
+      echo "WSDR_NODE_HUB=\"$hub\"" >> "$DEFAULTS"
+    fi
+    systemctl restart wsdr-node && echo "Hub: ${hub:-auto (beacon)}" ;;
   blacklist)
     root
     case "${2:-}" in

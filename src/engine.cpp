@@ -880,6 +880,11 @@ json Engine::caps() const {
   return j;
 }
 
+std::string Engine::state() const {
+  std::lock_guard<std::mutex> l(_sm);
+  return _state;
+}
+
 json Engine::status() const {
   json j = {{"type", "status"}, {"assignment", _assignment.load()}};
   {

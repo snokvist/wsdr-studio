@@ -13,7 +13,7 @@ User=wsdr-node
 SupplementaryGroups=plugdev
 Environment=XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_CACHE_HOME=/var/cache/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node
 EnvironmentFile=-/etc/default/wsdr-node
-ExecStart=/usr/lib/wsdr-node/wsdr-studiod --node $WSDR_NODE_ARGS
+ExecStart=/bin/sh -c 'exec /usr/lib/wsdr-node/wsdr-studiod --node $${WSDR_NODE_HUB:+--node-url $$WSDR_NODE_HUB} $$WSDR_NODE_ARGS'
 StateDirectory=wsdr-node
 StateDirectoryMode=0700
 CacheDirectory=wsdr-node
