@@ -831,8 +831,8 @@ int main(int argc, char **argv) {
   };
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
-    const bool view = Server::is_view(c); // (the overview: no home folder, and no USB scan for it)
-    const char *home = view ? nullptr : std::getenv("HOME");
+    const bool view = Server::is_view(c); // (the overview: no USB scan for it)
+    const char *home = std::getenv("HOME");
     srv->send_text(w, json{{"type", "hello"}, {"version", kProtocolVersion}, {"app", "wsdr-studio"}, {"home", home ? home : ""},
                            {"slots", kSlots}, {"streams", streams()}, {"max_streams", kMaxStreams}}.dump());
     if (!view)

@@ -56,6 +56,28 @@ check((await upgrade('/ws?t=wrong' + token.slice(5), {})) === 403, 'WebSocket wi
 check((await upgrade(`/ws?t=${token}`, { Origin: 'https://evil.example' })) === 403, 'WebSocket from a foreign Origin -> 403');
 check((await upgrade(`/ws?t=${token}`, { Origin: `http://127.0.0.1:${port}` })) === 101, 'WebSocket with token + own Origin -> 101');
 check((await get('/', {}, 'HEAD')).status === 405, 'HEAD -> 405');
+// the overview's view-only socket: no token, own Origin only, it may only watch
+check((await upgrade('/ws/view', {})) === 101, '/ws/view without a token -> 101 (it only watches)');
+check((await upgrade('/ws/view', { Origin: 'https://evil.example' })) === 403, '/ws/view from a foreign Origin -> 403');
+check((await get('/overview')).status === 200, 'the overview page served at /overview');
+{
+  const v = new WebSocket(`ws://127.0.0.1:${port}/ws/view`);
+  const answers = new Map();
+  v.onmessage = (m) => {
+    if (typeof m.data !== 'string') return;
+    const e = JSON.parse(m.data);
+    if (e.id) answers.set(e.id, e);
+  };
+  await Promise.race([new Promise((r) => (v.onopen = r)), deadline(3000, '/ws/view open')]);
+  const sent = [['fleet', { watch: false }], ['rows', { on: true }], ['set', { freq: 5180e6 }], ['plan', { stop: true }], ['close', { stream: 0 }], ['record', { stream: 0 }], ['pair', { open: false }]];
+  sent.forEach(([cmd, args], i) => v.send(JSON.stringify({ cmd, id: i + 1, ...args })));
+  await sleep(800);
+  sent.forEach(([cmd], i) => {
+    const a = answers.get(i + 1), watch = cmd === 'fleet' || cmd === 'rows';
+    check(watch ? a?.type === 'ack' : a?.type === 'error' && a.kind === 'view_only', `/ws/view ${cmd} -> ${watch ? 'ack' : 'refused (view_only)'}`);
+  });
+  v.close();
+}
 for (const p of ['/api/session', '/api/launch-key', `/api/session?t=${token}`])
   check((await get(p)).status === 404, `${p.split('?')[0]} does not exist (no way to obtain the token over HTTP)`);
 const idx = await get('/');

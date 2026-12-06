@@ -79,7 +79,7 @@ export function Overview() {
     // per MHz, this frame's: how many adapters heard it within HEARD_MS, the first two of them, the merged peak
     cnt: new Uint8Array(N), a: new Int16Array(N), b: new Int16Array(N), peak: new Float32Array(N),
     laneImg: null as ImageData | null, rowImg: null as ImageData | null, cellCol: new Uint32Array(N),
-    up: false, lost: 0, // the socket; when it went down
+    up: false, lost: 0, fatal: '', // the socket; when it went down; why it gave up (the app was updated)
     raf: 0, drawn: 0, mean: false,
   });
   const [lanesMode, setLanesMode] = useState<'max' | 'mean'>(lanesParam);
@@ -91,7 +91,7 @@ export function Overview() {
   const [geo, setGeo] = useState({ w: 1200, off: 0, mainW: 1400, em: 14 }); // the plot's width and offset in main, the text size
   const spRef = useRef<HTMLCanvasElement>(null), lnRef = useRef<HTMLCanvasElement>(null), wfRef = useRef<HTMLCanvasElement>(null);
   const mainRef = useRef<HTMLElement>(null);
-  const drag = useRef<{ j: number; y: number; base: Layout } | null>(null);
+  const drag = useRef<{ j: number; y: number; base: Layout; now: Layout } | null>(null); // now: the layout dragged to
   const moved = useRef(Date.now());
   const ax = useMemo(() => makeAxis(ranges), [ranges]);
   const axis = useRef<Axis>(ax);
@@ -135,8 +135,22 @@ export function Overview() {
       any: (r) => {
         const s = station(r.slot), t = st.current, w = ingestRow(s, r, LO * 1e6, N, SMOOTH);
         if (!w) return;
-        for (let k = w.k0; k <= w.k1; k++) if (!(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
+        // (only the cells this row wrote: a notch or a cell between banks keeps another adapter's value)
+        for (let k = w.k0; k <= w.k1; k++) if (s.at[k] === s.lastWhen && Number.isFinite(s.val[k]) && !(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
         requestDraw();
+      },
+      // (only a protocol change gives up here: the app was updated; the new page speaks it. Reloaded at
+      // most once a minute, so a page the backend cannot match says so instead of reloading forever)
+      giveUp: (why) => {
+        const t = st.current;
+        t.fatal = why;
+        h.stop();
+        setTick((x) => x + 1);
+        const last = Number(sessionStorage.getItem('wsdr-overview-reload') ?? 0);
+        if (Date.now() - last > 60_000) {
+          sessionStorage.setItem('wsdr-overview-reload', String(Date.now()));
+          setTimeout(() => location.reload(), 3000);
+        }
       },
       connection: (up) => {
         const t = st.current;
@@ -171,14 +185,15 @@ export function Overview() {
       const spans: [number, number][] = [...t.plan];
       for (const s of t.stations.values()) {
         if (now - s.last > WIN_S * 1000) continue;
-        let a = -1, b = -1;
-        for (const [ba, bb] of BANDS)
+        for (const [ba, bb] of BANDS) { // (per band: one heard in both does not stretch either to its edge)
+          let a = -1, b = -1;
           for (let k = ba - LO; k < bb - LO; k++)
             if (now - s.at[k] < WIN_S * 1000) {
               if (a < 0) a = k;
               b = k;
             }
-        if (a >= 0) spans.push([LO + a, LO + b + 1]);
+          if (a >= 0) spans.push([LO + a, LO + b + 1]);
+        }
       }
       const next = coverage(spans);
       setRanges((r) => (sameRanges(r, next) ? r : next));
@@ -263,8 +278,10 @@ export function Overview() {
     const id = setInterval(() => {
       if (!drag.current && Date.now() - moved.current > IDLE_MS) setIdle(true);
     }, 500);
-    let lock: WakeLockSentinel | null = null;
+    let lock: WakeLockSentinel | null = null, busy = false; // (one request or release at a time)
     const sync = async () => {
+      if (busy) return;
+      busy = true;
       const want = document.visibilityState === 'visible' && st.current.up && shown(Date.now()).length > 0;
       try {
         if (want && !lock && 'wakeLock' in navigator) {
@@ -277,6 +294,7 @@ export function Overview() {
       } catch {
         /* (not allowed here: the screen may sleep) */
       }
+      busy = false;
     };
     const lockId = setInterval(sync, 5000);
     document.addEventListener('visibilitychange', sync);
@@ -338,9 +356,15 @@ export function Overview() {
   function paintWaterfall(all: boolean, added = 0) {
     const c = wfRef.current;
     if (!c) return;
-    const t = st.current, d = window.devicePixelRatio || 1;
-    if (fit(c, d)) all = true;
-    const w = c.width, H = Math.max(1, c.clientHeight), col = columns(w), lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40;
+    // (a whole number of device px a row, rd: at a fractional pixel ratio a scroll and a full repaint
+    // then agree, the canvas stretched to its CSS height)
+    const t = st.current, d = window.devicePixelRatio || 1, rd = Math.max(1, Math.round(d));
+    const H = Math.max(1, c.clientHeight), w = Math.max(1, Math.round(c.clientWidth * d));
+    if (c.width !== w || c.height !== H * rd) {
+      [c.width, c.height] = [w, H * rd];
+      all = true;
+    }
+    const col = columns(w), lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40;
     const g = c.getContext('2d')!;
     // a row's pixels into px from line y0, rh lines
     const put = (row: Float32Array | undefined, px: Uint32Array, y0: number, rh: number) => {
@@ -352,20 +376,16 @@ export function Overview() {
     };
     if (all) {
       const img = g.createImageData(w, c.height), px = new Uint32Array(img.data.buffer);
-      for (let y = 0; y < H; y++) {
-        const y0 = Math.round(y * d), y1 = Math.min(c.height, Math.round((y + 1) * d));
-        if (y1 > y0) put(t.rows[y], px, y0, y1 - y0);
-      }
+      for (let y = 0; y < H; y++) put(t.rows[y], px, y * rd, rd);
       g.putImageData(img, 0, 0);
     } else if (added) {
-      const dy = Math.round(added * d);
+      const dy = added * rd;
       g.drawImage(c, 0, 0, w, c.height - dy, 0, dy, w, c.height - dy);
-      const rh = Math.max(1, Math.round(d));
-      if (!t.rowImg || t.rowImg.width !== w || t.rowImg.height !== rh) t.rowImg = g.createImageData(w, rh);
+      if (!t.rowImg || t.rowImg.width !== w || t.rowImg.height !== rd) t.rowImg = g.createImageData(w, rd);
       const px = new Uint32Array(t.rowImg.data.buffer);
       for (let y = 0; y < added && y < t.rows.length; y++) {
-        put(t.rows[y], px, 0, rh);
-        g.putImageData(t.rowImg, 0, Math.round(y * d));
+        put(t.rows[y], px, 0, rd);
+        g.putImageData(t.rowImg, 0, y * rd);
       }
     }
   }
@@ -482,9 +502,9 @@ export function Overview() {
   const t = st.current, now = Date.now(), list = shown(now), { w: plotW, em } = geo;
   const rows = t.lanes.filter((r) => r.kind !== 'ad' || list.includes(r.s)), laneH = layout.lane * em;
   const lastRow = Math.max(0, ...[...t.stations.values()].map((s) => s.last));
-  const live = t.up && (list.length > 0 || [...t.stations.values()].some((s) => s.open));
+  const live = t.up && !t.fatal && (list.length > 0 || [...t.stations.values()].some((s) => s.open));
   const stalled = live && now - lastRow > STALL_MS;
-  const status = !t.up ? 'No connection' : !live ? 'Not running'
+  const status = t.fatal ? 'Updated' : !t.up ? 'No connection' : !live ? 'Not running'
     : `${t.planOn ? 'Fleet' : list.some((s) => s.sweeping) ? 'Sweep' : 'Live'} · ${list.length} adapter${list.length === 1 ? '' : 's'}`;
   const age = !t.up ? (t.lost ? `no data since ${hhmmss(t.lost)}` : '') : stalled ? `no data for ${Math.round((now - lastRow) / 1000)} s` : '';
   const pxPerMHz = plotW * ax.sc;
@@ -542,16 +562,19 @@ export function Overview() {
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { j, y: e.clientY, base: layout };
+    drag.current = { j, y: e.clientY, base: layout, now: layout };
   };
   const dragMove = (e: PointerEvent) => {
     const dr = drag.current;
-    if (dr) setLayoutState(resized(dr.j, e.clientY - dr.y, dr.base, rows.length));
+    if (!dr) return;
+    dr.now = resized(dr.j, e.clientY - dr.y, dr.base, rows.length);
+    setLayoutState(dr.now);
   };
   const dragEnd = () => {
-    if (!drag.current) return;
+    const dr = drag.current;
+    if (!dr) return;
     drag.current = null;
-    setLayout(layout);
+    setLayout(dr.now);
   };
   const splitKey = (j: number) => (e: KeyboardEvent) => {
     const dir = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
@@ -653,8 +676,8 @@ export function Overview() {
         {!live && (
           <div className="ov-overlay">
             <div>
-              <div className="ov-overlay-head">{!t.up ? 'No connection to wsdr-studio' : 'Nothing is running'}</div>
-              <div>{!t.up ? 'Is the app open on this PC? This page tries again every few seconds.' : 'Start a sweep or the fleet in the wsdr-studio app. This page follows it by itself.'}</div>
+              <div className="ov-overlay-head">{t.fatal ? 'wsdr-studio was updated' : !t.up ? 'No connection to wsdr-studio' : 'Nothing is running'}</div>
+              <div>{t.fatal ? 'This page reloads to match it (or reload it yourself).' : !t.up ? 'Is the app open on this PC? This page tries again every few seconds.' : 'Start a sweep or the fleet in the wsdr-studio app. This page follows it by itself.'}</div>
             </div>
           </div>
         )}

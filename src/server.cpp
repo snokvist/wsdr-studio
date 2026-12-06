@@ -296,7 +296,8 @@ private:
     std::error_code ec;
     const fs::path root = fs::weakly_canonical(_root, ec);
     fs::path file = fs::weakly_canonical(root / (path == "/" ? std::string("index.html") : path.substr(1)), ec);
-    if (!ec && file.extension().empty() && fs::is_regular_file(file.string() + ".html", ec))
+    std::error_code ec2; // (no such page: not an error for the file itself)
+    if (!ec && file.extension().empty() && fs::is_regular_file(file.string() + ".html", ec2))
       file += ".html"; // (a page by its name: /overview is overview.html)
     const std::string rs = root.string() + "/";
     if (ec || file.string().compare(0, rs.size(), rs) != 0 || !fs::is_regular_file(file))
