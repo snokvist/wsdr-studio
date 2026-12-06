@@ -2457,7 +2457,8 @@ static void test_planner() {
     }
     CHECK(at == rng[0].second);
   }
-  // an adapter on its own channels: all of them, as a share of the same stretches steps (ch 36-80 alone:
+  // an adapter on its own channels: all of them, as a share of the same stretches steps if they are wider
+  // than its span (ch 36-80 alone:
   // the 40 MHz adapter's 7 steps above), one centre on a single channel (it stares), nothing on a band it
   // does not receive; two of the same span on the same channels take the same steps (A - B compares)
   const auto own1 = own_share(u12, {3, 40e6, true, true});
