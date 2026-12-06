@@ -89,8 +89,12 @@ std::vector<std::string> lan_addresses() {
   }
   for (const ifaddrs *i = list; i; i = i->ifa_next) {
     const std::string_view name(i->ifa_name);
-    if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK) ||
-        std::any_of(std::begin(skip), std::end(skip), [&](const char *p) { return name.starts_with(p); }))
+    if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP) || !(i->ifa_flags & IFF_RUNNING) ||
+        (i->ifa_flags & IFF_LOOPBACK) ||
+        (name != route && std::any_of(std::begin(skip), std::end(skip), [&](const char *p) { return name.starts_with(p); })))
+      continue;
+    const uint32_t a = ntohl(reinterpret_cast<const sockaddr_in *>(i->ifa_addr)->sin_addr.s_addr);
+    if ((a >> 16) == 0xa9fe) // (169.254/16: link-local, no DHCP there)
       continue;
     char b[INET_ADDRSTRLEN] = {};
     if (::inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in *>(i->ifa_addr)->sin_addr, b, sizeof b))
@@ -182,8 +186,8 @@ struct Hub::Impl {
     Stage stage = Stage::keyed;
   };
   bool pair_open = false;
-  bool pair_heard = false;
-  std::vector<std::string> pair_addrs; // this PC's LAN addresses when it opened (a node on another network dials one) // a node asked (or one not paired knocked) while it was open
+  bool pair_heard = false; // a node asked (or one not paired knocked) while it was open
+  std::vector<std::string> pair_addrs; // this PC's LAN addresses when it opened (a node on another network dials one)
   std::chrono::system_clock::time_point pair_until; // (wall clock: the UI shows the time left)
   std::optional<Request> req;
   json pair_result; // {"what":"paired"|"refused"|"left"|"timeout"|"ended"|"closed","name":N,"at_ms":T}: for the UI to say

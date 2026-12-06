@@ -1061,6 +1061,21 @@ const timeLeft = (t?: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
+// What to run on the node, and with this PC's address from another network
+function PairCmd(p: { addrs?: string[] }) {
+  return (
+    <>
+      on the node: <code>sudo wsdr-node pair</code>
+      {!!p.addrs?.length && (
+        <>
+          {' '}(on another network: <code>sudo wsdr-node pair {p.addrs[0]}</code>
+          {p.addrs.length > 1 && <> or {p.addrs.slice(1).join(' or ')}</>})
+        </>
+      )}
+    </>
+  );
+}
+
 // Pairing under the top bar: a node asking to join, in every mode (its code, this PC's own; Pair / Refuse);
 // outside Fleet also the window while open and the outcome for 10 s (Fleet's pair row shows those). Esc
 // in it refuses, or cancels an open window. Pair waits 1 s after a code shows (a click meant for what the
@@ -1068,7 +1083,7 @@ const timeLeft = (t?: number) => {
 export function PairBar(p: { pairing: Pairing; ask: Ask; fleet: boolean }) {
   const [err, setErr] = useState('');
   const [, setTick] = useState(0);
-  const [ready, setReady] = useState(false);
+  const [readyCode, setReadyCode] = useState(''); // the code Pair is enabled for (1 s after it showed)
   const before = useRef<EventTarget | null>(null); // where the focus was before it came into the bar
   const v = p.pairing, r = v.request;
   useEffect(() => {
@@ -1076,8 +1091,9 @@ export function PairBar(p: { pairing: Pairing; ask: Ask; fleet: boolean }) {
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
-    setReady(false);
-    const t = setTimeout(() => setReady(true), 1000);
+    setErr(''); // (another request: the last one's error goes)
+    const code = r?.code ?? '';
+    const t = setTimeout(() => setReadyCode(code), 1000);
     return () => clearTimeout(t);
   }, [r?.code]);
   const send = (args: Record<string, unknown>) => {
@@ -1097,9 +1113,10 @@ export function PairBar(p: { pairing: Pairing; ask: Ask; fleet: boolean }) {
       onFocus={(e) => void (before.current ??= e.relatedTarget)}
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return;
-        e.stopPropagation();
         if (r && !r.accepted) send({ node: r.node, accept: false });
         else if (!r && v.open) send({ open: false });
+        else return; // (nothing here for it: the app's Esc)
+        e.stopPropagation();
       }}>
       {r && !r.accepted ? (
         <>
@@ -1108,7 +1125,7 @@ export function PairBar(p: { pairing: Pairing; ask: Ask; fleet: boolean }) {
             Pair if the node shows the same
           </span>
           {v.open && <span className="muted">{timeLeft(v.until_ms)} left</span>}
-          <button className="on" disabled={!ready} onClick={() => send({ node: r.node, accept: true })}>Pair</button>
+          <button className="on" disabled={readyCode !== r.code} onClick={() => send({ node: r.node, accept: true })}>Pair</button>
           <button onClick={() => send({ node: r.node, accept: false })}>Refuse</button>
         </>
       ) : r ? (
@@ -1119,7 +1136,7 @@ export function PairBar(p: { pairing: Pairing; ask: Ask; fleet: boolean }) {
           {v.open && (
             <>
               <span className="muted">
-                Pairing open · {timeLeft(v.until_ms)} left · on the node: <code>sudo wsdr-node pair</code>
+                Pairing open · {timeLeft(v.until_ms)} left · <PairCmd addrs={v.addrs} />
               </span>
               <button onClick={() => send({ open: false })} title="Stop pairing (Esc)">Cancel</button>
             </>
@@ -1188,13 +1205,7 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
       {r ? null : v?.open ? (
         <>
           <span className="muted">
-            Pairing open · {clock} left · on the node: <code>sudo wsdr-node pair</code>
-            {!!v.addrs?.length && (
-              <>
-                {' '}(on another network: <code>sudo wsdr-node pair {v.addrs[0]}</code>
-                {v.addrs.length > 1 && <> or {v.addrs.slice(1).join(' or ')}</>})
-              </>
-            )}{' '}
+            Pairing open · {clock} left · <PairCmd addrs={v.addrs} />{' '}
           </span>
           <button onClick={() => send({ open: false })} title="Stop pairing (Esc)">Cancel</button>
         </>
