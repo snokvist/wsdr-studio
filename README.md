@@ -208,8 +208,10 @@ The window needs at least 1280 × 720.
   taken for signals.
 - **Overview** (the screen icon, top right; or http://127.0.0.1:8073/overview in any browser on
   this PC): a view-only page of what runs, for a second screen or a wall: each adapter's spectrum
-  and the max, the heat lanes (max or mean, and where two adapters overlap their difference), and the
-  last 5 minutes as a waterfall, over only the range that runs. Point at an area for its tools: move
+  and the max, the heat lanes and the last 5 minutes as a waterfall (both max or mean; where two
+  adapters overlap, a lane of their difference), over only the range that runs. An adapter's part of the
+  waterfall holds its newest value until it comes back (a sweep's pass; a node's link pausing a few
+  seconds), so its rows are whole. Point at an area for its tools: move
   it up or down, and drag the dividers to size the areas (kept on this PC). Double-click or F: full
   screen. It changes nothing: the app runs the radios. Its waterfall starts when the page opens.
 - **Keyboard** (? shows the list): ←/→ tune 5 MHz (Shift 20), [ ] span, digits or Enter type a

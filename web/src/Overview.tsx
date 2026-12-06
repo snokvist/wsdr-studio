@@ -6,7 +6,9 @@
 //   spectrum   each adapter's line in its colour, the max (the merged floating peak) in grey
 //   lanes      all of them merged, each adapter (faded by age), where two overlap their difference; max or
 //              mean (the floating peak or the average), as the Fleet view's lanes
-//   waterfall  the last 5 min, newest on top: each row the strongest heard in it, nothing where nothing was
+//   waterfall  the last 5 min, newest on top: each row the strongest heard in it (max or mean, as the
+//              lanes); an adapter's value holds until it comes back (a sweep's pass, a node's pause:
+//              5 s at least), so a row is whole
 // over an axis of only what runs (ovaxis.ts). Each area can move up or down and the dividers resize
 // them (the tools show while the pointer is over an area); the layout stays on this PC. After 3 s
 // without a move the pointer and the tools hide. Double-click or F: full screen. The screen stays awake
@@ -25,6 +27,7 @@ const LO = BANDS[0][0], N = BANDS[1][1] - LO; // cell k: LO + k .. LO + k + 1 MH
 const SMOOTH = 0.7; // the average's smoothing (the app's default)
 const WIN_S = 300; // the waterfall's time
 const HEARD_MS = 60_000; // lines and lanes: what was heard within this; the lanes fade over it
+const HOLD_MS = 5000; // the waterfall holds an adapter's newest value at least this long (a sweep: longer)
 const IDLE_MS = 3000; // the pointer and the tools hide after this without a move
 const STALL_MS = 3000; // an adapter open and no row for this long: "no data for N s"
 const BUSY_TAU_MS = 60_000; // a channel's busy share: over about this long
@@ -71,8 +74,11 @@ export function Overview() {
     stations: new Map<number, Station>(),
     colours: new Map<number, string>(), // stream -> its colour (stable: as the Fleet view's)
     planOn: false, plan: [] as [number, number][], // the plan's stretches (MHz)
-    acc: new Float32Array(N).fill(NaN) as Float32Array, lastRow: 0, // the waterfall row being gathered, since when
-    rows: [] as Float32Array[], // newest first, one a CSS px
+    // the waterfall row being gathered (cells 0..N the mean, N..2N the max), since when; the rows, newest
+    // first, one a CSS px
+    acc: new Float32Array(2 * N).fill(NaN) as Float32Array, lastRow: 0,
+    rows: [] as Float32Array[],
+    pass: new Map<number, { pass: number; at: number; revisit: number }>(), // stream -> its sweep's pass, since when, how long one takes
     busy: new Float32Array(N), busyAt: new Float64Array(N), // per MHz: the busy share and when it was last counted
     fit: null as Fit | null,
     lanes: [] as Lane[], apart: '', // the lane rows and the difference's mean (once a second)
@@ -134,9 +140,21 @@ export function Overview() {
       slot: null,
       any: (r) => {
         const s = station(r.slot), t = st.current, w = ingestRow(s, r, LO * 1e6, N, SMOOTH);
+        // a sweep's pass: how long one takes (its value holds that long in the waterfall)
+        const ps = t.pass.get(r.slot) ?? { pass: -1, at: 0, revisit: 0 };
+        t.pass.set(r.slot, ps);
+        if (r.pass >= 0 && r.pass !== ps.pass) {
+          const now = Date.now();
+          if (ps.pass >= 0) ps.revisit = ps.revisit ? 0.7 * ps.revisit + 0.3 * (now - ps.at) : now - ps.at;
+          [ps.pass, ps.at] = [r.pass, now];
+        } else if (r.pass < 0) ps.revisit = 0;
         if (!w) return;
         // (only the cells this row wrote: a notch or a cell between banks keeps another adapter's value)
-        for (let k = w.k0; k <= w.k1; k++) if (s.at[k] === s.lastWhen && Number.isFinite(s.val[k]) && !(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
+        for (let k = w.k0; k <= w.k1; k++) {
+          if (s.at[k] !== s.lastWhen || !Number.isFinite(s.val[k])) continue;
+          if (!(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
+          if (!(s.pk[k] <= t.acc[N + k])) t.acc[N + k] = s.pk[k];
+        }
         requestDraw();
       },
       // (only a protocol change gives up here: the app was updated; the new page speaks it. Reloaded at
@@ -255,8 +273,21 @@ export function Overview() {
       if (!t.lastRow) t.lastRow = now;
       let added = 0;
       while (now - t.lastRow >= rowMs && added < H) {
+        // the cells an adapter did not come to in this row: its newest value, while that is within two
+        // of its passes and a row, and at least HOLD_MS (a sweep's row is whole, as the Sweep view's row a
+        // pass, and a node's link pausing a few seconds leaves no stripes; a stopped sweep's go after 30 s).
+        // Every row added (a late tick adds two)
+        for (const s of shown(now)) {
+          const rv = t.pass.get(s.stream)?.revisit ?? 0, hold = Math.min(30_000, Math.max(HOLD_MS, 2 * rv + rowMs));
+          for (const f of axis.current.cells) {
+            const k = f - LO;
+            if (!Number.isNaN(t.acc[k]) || now - s.at[k] >= hold || !Number.isFinite(s.val[k])) continue;
+            if (!(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
+            if (!(s.pk[k] <= t.acc[N + k])) t.acc[N + k] = s.pk[k];
+          }
+        }
         t.rows.unshift(t.acc);
-        t.acc = (t.rows.length > H ? t.rows.pop()! : new Float32Array(N)).fill(NaN);
+        t.acc = (t.rows.length > H ? t.rows.pop()! : new Float32Array(2 * N)).fill(NaN);
         t.lastRow += rowMs;
         added++;
       }
@@ -322,8 +353,8 @@ export function Overview() {
     for (const el of [c, m, wfRef.current!]) ro.observe(el);
     return () => ro.disconnect();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // a new axis: the waterfall again from its rows; a new axis, layout or lanes mode: drawn at once
-  useEffect(() => paintWaterfall(true), [ax]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a new axis or max | mean: the waterfall again from its rows; a new axis, layout or mode: drawn at once
+  useEffect(() => paintWaterfall(true), [ax, lanesMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => requestDraw(), [ax, layout, lanesMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function requestDraw() {
@@ -364,12 +395,12 @@ export function Overview() {
       [c.width, c.height] = [w, H * rd];
       all = true;
     }
-    const col = columns(w), lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40;
+    const col = columns(w), lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40, half = t.mean ? 0 : N;
     const g = c.getContext('2d')!;
-    // a row's pixels into px from line y0, rh lines
+    // a row's pixels (its mean or its max half) into px from line y0, rh lines
     const put = (row: Float32Array | undefined, px: Uint32Array, y0: number, rh: number) => {
       for (let x = 0; x < w; x++) {
-        const k = col[x], v = k < 0 || !row ? NaN : row[k];
+        const k = col[x], v = k < 0 || !row ? NaN : row[half + k];
         px[y0 * w + x] = k < 0 ? GAP : Number.isFinite(v) ? heatPx(v, lo, hi) : EMPTY;
       }
       for (let y = 1; y < rh; y++) px.copyWithin((y0 + y) * w, y0 * w, (y0 + 1) * w);
@@ -632,7 +663,7 @@ export function Overview() {
             <div className="ov-cell">
               <canvas ref={lnRef} role="img" aria-label={`Lanes, ${lanesMode} per MHz: ${rows.map((r) => (r.kind === 'ad' ? r.s.name : r.kind)).join(', ')}`} />
               {tools('lanes', (
-                <span className="ov-seg" role="radiogroup" aria-label="The lanes show">
+                <span className="ov-seg" role="radiogroup" aria-label="The lanes and the waterfall show">
                   {(['max', 'mean'] as const).map((v) => (
                     <button key={v} role="radio" aria-checked={lanesMode === v} onClick={() => pickLanes(v)}>{v}</button>
                   ))}
@@ -649,7 +680,7 @@ export function Overview() {
           <section className="ov-row ov-area" aria-label="Waterfall" style={{ order: 2 + 2 * at('wf'), flex: '1 1 0', minHeight: '6em' }}>
             <span />
             <div className="ov-cell">
-              <canvas ref={wfRef} role="img" aria-label="Waterfall, newest on top, the last 5 min: the strongest heard in each row" />
+              <canvas ref={wfRef} role="img" aria-label={`Waterfall, newest on top, the last 5 min: the ${lanesMode} heard in each row`} />
               {sweepMarks.map((s) => (
                 <span key={s.stream} className="ov-sweep" style={{ left: `${ax.X(s.spanLo / 1e6) * 100}%`, width: `${(ax.X(s.spanHi / 1e6) - ax.X(s.spanLo / 1e6)) * 100}%` }} />
               ))}
