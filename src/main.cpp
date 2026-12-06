@@ -15,7 +15,7 @@
 //            [--hub] (also serve nodes on the LAN, TCP/UDP 8090) [--node] (join the hub whose beacon is heard)
 //            [--node-url ws://HOST:8090] (join that hub; a node pairs first: --pair [HOST], lan_auth.h)
 //            [--pair-token FILE [--pair-group G]] (a node: a token, readable by G, good only for starting pairing
-//            through POST /api/node/pair: a board's own app pairs its node)
+//            through POST /api/node/pair and .../cancel: a board's own app pairs its node)
 //   wsdr-studiod --headless-seconds 20 --pid 0xb812 [--freq ..] [--rate ..] [--fft 8192]
 //       engine + DSP only (no server); prints status JSON each second and a summary.
 #include <fcntl.h>
@@ -746,6 +746,7 @@ int main(int argc, char **argv) {
     std::mutex m;
     json state = {{"state", "idle"}};
     bool running = false, alive = true;
+    std::atomic<bool> cancel{false}; // POST /api/node/pair/cancel
   };
   const auto pr = std::make_shared<PairRun>();
   const std::string node_id = load_or_create_node_id();
@@ -755,6 +756,7 @@ int main(int argc, char **argv) {
       if (pr->running)
         return false;
       pr->running = true;
+      pr->cancel = false;
       pr->state = {{"state", "looking"}};
     }
     std::thread([pr, host, &io, &link, node_id] {
@@ -769,7 +771,7 @@ int main(int argc, char **argv) {
         }, [&](const std::string &s, const NodeHub &hub, std::string &err) { // (kept before "paired" is reported)
           secret = s, mine = hub;
           return save_pairing(s, hub, err);
-        });
+        }, &pr->cancel);
       } catch (const std::exception &e) { // (never std::terminate the node)
         std::lock_guard<std::mutex> l(pr->m);
         pr->state = {{"state", "failed"}, {"msg", e.what()}};
@@ -785,7 +787,8 @@ int main(int argc, char **argv) {
     return true;
   };
   Server::Handlers h;
-  // GET /api/node: this node's state, for its own UI (a board's display); POST /api/node/pair[?host=H]
+  // GET /api/node: this node's state, for its own UI (a board's display); POST /api/node/pair[?host=H] and
+  // POST /api/node/pair/cancel
   h.on_api = [&](bool post, const std::string &path, const auto &arg) -> std::pair<int, std::string> {
     if (!a.node || !link)
       return {404, R"({"error":"not a node"})"};
@@ -797,6 +800,13 @@ int main(int argc, char **argv) {
         return {409, R"({"error":"pairing already"})"};
       return {202, R"({"state":"looking"})"};
     }
+    if (path == "/api/node/pair/cancel" && post) {
+      std::lock_guard<std::mutex> l(pr->m);
+      if (!pr->running)
+        return {409, R"({"error":"not pairing"})"};
+      pr->cancel = true; // (the pairing thread stops within 0.1 s)
+      return {202, R"({"state":"cancelling"})"};
+    }
     if (path == "/api/node" && !post) {
       json adapters = json::array();
       for (const auto &[i, e] : engs)
@@ -807,6 +817,8 @@ int main(int argc, char **argv) {
       {
         std::lock_guard<std::mutex> l(pr->m);
         r["pairing"] = pr->state;
+        if (json &p = r["pairing"]; p.contains("ends_ms")) // (the time left to answer at the hub)
+          p["left"] = std::max(0LL, (p["ends_ms"].get<long long>() - steady_ms()) / 1000), p.erase("ends_ms");
       }
       return {200, dump_safe(r)};
     }

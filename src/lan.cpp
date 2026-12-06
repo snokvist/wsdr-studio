@@ -103,6 +103,10 @@ bool valid_hub_url(const std::string &url_in) {
          std::stoi(port) > 0 && std::stoi(port) < 65536;
 }
 
+long long steady_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 long long wall_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
@@ -701,7 +705,9 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
     req = Request{s.shared_from_this(), *n, nm && !nm->empty() ? nm->substr(0, 64) : *n, s.remote_host(), *c, pair_key(), {}, Stage::keyed};
     // its key at once (a node that sits on the slot without it is dropped like any unauthenticated link)
     s.hold_until(std::chrono::steady_clock::now() + kAuthTimeout);
-    s.send_text(dump_safe({{"type", "pair_key"}, {"hub", id}, {"name", hostname()}, {"key", req->key.pub}}));
+    const auto left = std::max(std::chrono::duration_cast<std::chrono::seconds>(pair_until - std::chrono::system_clock::now()),
+                               std::chrono::duration_cast<std::chrono::seconds>(kMinAsk)); // (seconds: the node's clock may be off)
+    s.send_text(dump_safe({{"type", "pair_key"}, {"hub", id}, {"name", hostname()}, {"key", req->key.pub}, {"left", left.count()}}));
     return true;
   }
   if (!req || req->s.get() != &s)
@@ -892,7 +898,8 @@ bool valid_pair_host(const std::string &h) {
 }
 
 bool pair_with_hub(const std::string &host_in, const std::string &node_id, const std::function<void(const json &)> &report,
-                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep) {
+                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep,
+                   const std::atomic<bool> *cancel) {
   json st = {{"state", "looking"}};
   const auto fail = [&](const std::string &msg) {
     st["state"] = "failed";
@@ -905,6 +912,15 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
   net::io_context io;
   std::string host = host_in, port = std::to_string(kLanPort), hub_name;
   bool reached = false; // (a hub answered: a step that fails after this is not the firewall)
+  bool cancelled = false;
+  // io's work until it is done or end; a cancel calls stop (which closes what is open: its handlers end)
+  const auto run = [&](std::chrono::steady_clock::time_point end, const std::function<void()> &stop) {
+    for (io.restart(); !io.stopped() && std::chrono::steady_clock::now() < end;) {
+      io.run_for(std::chrono::milliseconds(100));
+      if (cancel && *cancel && !cancelled)
+        cancelled = true, stop();
+    }
+  };
   if (const auto c = host.rfind(':'); c != std::string::npos && host.find(':') == c) // (HOST:PORT, not IPv6)
     port = host.substr(c + 1), host = host.substr(0, c);
   try {
@@ -923,8 +939,9 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
         size_t n = 0;
         bool got = false;
         u.async_receive_from(net::buffer(b), from, [&](beast::error_code e, size_t k) { ec = e, n = k, got = true; });
-        io.restart();
-        io.run_until(end);
+        run(end, [&] { u.cancel(); });
+        if (cancelled)
+          throw std::runtime_error("cancelled");
         if (!got) { // (time is up)
           u.cancel();
           io.restart();
@@ -958,8 +975,7 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       beast::error_code ec;
       beast::get_lowest_layer(ws).expires_after(limit);
       start([&ec](beast::error_code e, auto &&...) { ec = e; });
-      io.restart();
-      io.run();
+      run(std::chrono::steady_clock::time_point::max(), [&] { beast::get_lowest_layer(ws).close(); });
       if (ec)
         throw boost::system::system_error(ec);
     };
@@ -1014,11 +1030,14 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       return fail(hub_name + " sent a key that is no key");
     st["state"] = "code";
     st["code"] = ps.code;
+    if (const auto *l = pk.find("left") != pk.end() && pk["left"].is_number_unsigned() ? &pk["left"] : nullptr)
+      st["ends_ms"] = steady_ms() + 1000 * std::min<long long>(l->get<long long>(), 600); // (GET /api/node: "left")
     report(st);
     wait = std::chrono::seconds(150); // (the user answers there: the hub's window is 2 minutes)
     const json a = read();
     wait = std::chrono::seconds(10);
     st.erase("code");
+    st.erase("ends_ms");
     if (type(a) == "pair_refused") {
       st["state"] = "refused";
       report(st);
@@ -1037,6 +1056,10 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
     report(st);
     return true;
   } catch (const std::exception &e) {
+    if (cancelled) {
+      report({{"state", "cancelled"}});
+      return false;
+    }
     if (st.value("state", "") == "code")
       return fail(hub_name + " ended the pairing (time ran out, or it was cancelled)");
     const auto *se = dynamic_cast<const boost::system::system_error *>(&e); // (its words, not where it was thrown)

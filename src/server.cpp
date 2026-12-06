@@ -276,7 +276,7 @@ private:
     if (path.rfind("/api/", 0) == 0 && path != "/api/hello" && _srv.handlers().on_api) {
       if (!post && _req.method() != http::verb::get)
         return text(http::status::method_not_allowed, "GET or POST\n");
-      const bool pair_ok = path == "/api/node/pair" && !o.pair_token.empty() && same_secret(param(query(_req.target()), "t"), o.pair_token);
+      const bool pair_ok = (path == "/api/node/pair" || path == "/api/node/pair/cancel") && !o.pair_token.empty() && same_secret(param(query(_req.target()), "t"), o.pair_token);
       if (post && !token_ok(o, _req.target()) && !pair_ok)
         return text(http::status::forbidden, "forbidden\n");
       const std::string q = query(_req.target());

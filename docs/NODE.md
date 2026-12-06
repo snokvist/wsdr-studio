@@ -51,12 +51,13 @@ for a board's own display:
 
 - `GET /api/node` returns its state: `paired`, `hub` (`up`, `name`, `host`, `hub`; while not joined `error`,
   and `not_paired` when the hub said it does not know this node), its open `adapters`, and `pairing`
-  (`state`: idle, looking, code, paired, refused or failed, with `code`, `hub`, `msg`).
-- `POST /api/node/pair[?host=HOST]` starts pairing. It needs a token (`?t=TOKEN`): the pair token in
+  (`state`: idle, looking, code, paired, refused, failed or cancelled, with `code`, `hub`, `msg`, and while a
+  code shows `left`: the seconds the hub still waits).
+- `POST /api/node/pair[?host=HOST]` starts pairing, `POST /api/node/pair/cancel` stops it. It needs a token (`?t=TOKEN`): the pair token in
   `/run/wsdr-node/pair-token`, which members of `plugdev` can read (they can open the adapters anyway),
   or the node's own token. `sudo wsdr-node pair` uses it and follows the steps with `GET /api/node`; a
-  board's own app (wsdr-pocket on the Cardputer Zero) does the same. The pair token is good for nothing
-  else.
+  board's own app (wsdr-pocket on the Cardputer Zero) does the same. The pair token is good for
+  nothing else than starting and cancelling pairing.
 
 ## Settings
 
