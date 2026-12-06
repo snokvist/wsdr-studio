@@ -27,6 +27,7 @@ const LO = BANDS[0][0], N = BANDS[1][1] - LO; // cell k: LO + k .. LO + k + 1 MH
 const SMOOTH = 0.7; // the average's smoothing (the app's default)
 const WIN_S = 300; // the waterfall's time
 const HEARD_MS = 60_000; // lines and lanes: what was heard within this; the lanes fade over it
+const PAIR_MS = 10_000; // two adapters compared (shading, difference, readout) only where both heard within this
 const HOLD_MS = 5000; // the waterfall holds an adapter's newest value at least this long (a sweep: longer)
 const IDLE_MS = 3000; // the pointer and the tools hide after this without a move
 const STALL_MS = 3000; // an adapter open and no row for this long: "no data for N s"
@@ -82,7 +83,8 @@ export function Overview() {
     busy: new Float32Array(N), busyAt: new Float64Array(N), // per MHz: the busy share and when it was last counted
     fit: null as Fit | null,
     lanes: [] as Lane[], apart: '', // the lane rows and the difference's mean (once a second)
-    // per MHz, this frame's: how many adapters heard it within HEARD_MS, the first two of them, the merged peak
+    // per MHz, this frame's: how many adapters heard it within PAIR_MS (the first two of them: compared),
+    // the merged peak (within HEARD_MS)
     cnt: new Uint8Array(N), a: new Int16Array(N), b: new Int16Array(N), peak: new Float32Array(N),
     laneImg: null as ImageData | null, rowImg: null as ImageData | null, cellCol: new Uint32Array(N),
     up: false, lost: 0, fatal: '', // the socket; when it went down; why it gave up (the app was updated)
@@ -123,10 +125,11 @@ export function Overview() {
       for (let i = 0; i < list.length; i++) {
         const s = list[i];
         if (now - s.at[k] >= HEARD_MS || !Number.isFinite(s.val[k])) continue;
+        if (!(s.pk[k] <= pk)) pk = s.pk[k];
+        if (now - s.at[k] >= PAIR_MS) continue; // (one gone elsewhere a while ago: its old value is no comparison)
         if (n === 0) t.a[k] = i;
         else if (n === 1) t.b[k] = i;
         n++;
-        if (!(s.pk[k] <= pk)) pk = s.pk[k];
       }
       t.cnt[k] = Math.min(255, n);
       t.peak[k] = pk;
@@ -241,18 +244,23 @@ export function Overview() {
       t.apart = cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : '';
       // the busy shares: each MHz heard since it was last counted, busy if an adapter that heard it there
       // heard it BUSY_DB over its own floor (adapters' floors differ: gain, calibration, a gapped capture)
-      const floors = list.map((s) => {
-        const own: number[] = [];
-        for (const f of cells) if (now - s.at[f - LO] < HEARD_MS && Number.isFinite(s.val[f - LO])) own.push(s.val[f - LO]);
-        return own.length > 10 ? own.sort((a, b) => a - b)[Math.floor(own.length * 0.2)] : NaN;
-      });
+      // (per band too: 2.4 GHz is far louder than 5 GHz, one floor over both made all of 2.4 GHz busy)
+      const band = (f: number) => (f < 3000 ? 0 : 1);
+      const floors = list.map((s) =>
+        [0, 1].map((b) => {
+          const own: number[] = [];
+          for (const f of cells) if (band(f) === b && now - s.at[f - LO] < HEARD_MS && Number.isFinite(s.val[f - LO])) own.push(s.val[f - LO]);
+          return own.length > 10 ? own.sort((x, y) => x - y)[Math.floor(own.length * 0.2)] : NaN;
+        }),
+      );
       for (const f of cells) {
         const k = f - LO;
         let heard = false, ind = 0;
         list.forEach((s, i) => {
-          if (!Number.isFinite(floors[i]) || now - s.at[k] >= 1000 || !Number.isFinite(s.val[k])) return;
+          const fl = floors[i][band(f)];
+          if (!Number.isFinite(fl) || now - s.at[k] >= 1000 || !Number.isFinite(s.val[k])) return;
           heard = true;
-          if (s.val[k] > floors[i] + BUSY_DB) ind = 1;
+          if (s.val[k] > fl + BUSY_DB) ind = 1;
         });
         if (!heard) continue;
         const dt = t.busyAt[k] ? now - t.busyAt[k] : Infinity;
@@ -565,7 +573,7 @@ export function Overview() {
   if (hover != null && t.up && list.length) {
     const k = hover - LO, ch = hover < 3000 ? CH24_ALL.find((c) => Math.abs(mhzOf(c) - hover) <= 2) : CH5.find((c) => Math.abs(mhzOf(c) - hover) <= 10);
     const fmt = (v: number) => (Number.isFinite(v) ? `${minus(Math.round(v))} dB` : '–');
-    const heard = list.filter((s) => now - s.at[k] < HEARD_MS && Number.isFinite(s.val[k])), [a, b] = heard;
+    const [a, b] = list.filter((s) => now - s.at[k] < PAIR_MS && Number.isFinite(s.val[k])); // (as the difference lane)
     const g = list.find((s) => s.gapped && now - s.at[k] < HEARD_MS);
     readout = {
       x: geo.off + ax.X(hover) * plotW,
