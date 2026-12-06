@@ -272,8 +272,8 @@ private:
         return text(http::status::method_not_allowed, "GET or POST\n");
       if (post && !token_ok(o, _req.target()))
         return text(http::status::forbidden, "forbidden\n");
-      const auto q = target.find('?');
-      auto [st, body] = _srv.handlers().on_api(post, path, q == std::string::npos ? std::string() : target.substr(q + 1));
+      const std::string q = query(_req.target());
+      auto [st, body] = _srv.handlers().on_api(post, path, [&q](const std::string &k) { return param(q, k); });
       return text(static_cast<http::status>(st), std::move(body) + "\n", "application/json");
     }
     if (_req.method() != http::verb::get)

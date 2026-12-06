@@ -154,10 +154,11 @@ std::string cache_dir() {
   return (x && *x ? std::string(x) : std::string(h ? h : ".") + "/.cache") + "/wsdr-studio";
 }
 
-bool is_nonce(const std::string &s) {
-  return s.size() >= 32 && s.size() <= 128 &&
-         std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+static bool lower_hex(const std::string &s) {
+  return std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
+
+bool is_nonce(const std::string &s) { return s.size() >= 32 && s.size() <= 128 && lower_hex(s); }
 
 // path written whole (0600, then renamed over it: never half a file, never readable by others)
 static bool write_private(const std::string &path, const std::string &content, std::string &err) {
@@ -277,9 +278,7 @@ bool pair_derive(const std::string &priv, const std::string &peer_pub, const std
 
 std::string pair_proof(const PairSecret &p, const char *who) { return hmac_sha256_hex(p.key, std::string("confirm|") + who); }
 
-bool is_key(const std::string &s) {
-  return s.size() == 64 && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
-}
+bool is_key(const std::string &s) { return s.size() == 64 && lower_hex(s); }
 
 std::vector<PairedNode> load_keyring(std::string &err) {
   std::vector<PairedNode> v;

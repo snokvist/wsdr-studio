@@ -93,9 +93,11 @@ bool valid_hub_url(const std::string &url); // ws://HOST[:PORT]
 // The node's side of pairing (lan_auth.h): finds a hub that is pairing (host empty: by its beacon, else
 // HOST[:PORT]), runs the exchange and waits for the user there. Blocking: a thread of its own. report gets
 // each step: {"state":"looking"}, {"state":"code","code":"482913","hub":NAME,"host":H}, then
-// {"state":"paired"|"refused"|"failed",...,"msg":why}. true + the node's secret once paired.
+// {"state":"paired"|"refused"|"failed",...,"msg":why}. Once the hub has kept the pairing, keep gets the
+// node's secret (false + err: failed); "paired" comes after it. Every step has a timeout.
 bool pair_with_hub(const std::string &host, const std::string &node_id, const std::function<void(const json &)> &report,
-                   std::string &secret);
+                   const std::function<bool(const std::string &secret, std::string &err)> &keep);
+bool valid_pair_host(const std::string &host); // empty, or a name or address [:PORT]
 std::string load_or_create_node_id();      // persistent per user (config_dir()/node-id)
 
 } // namespace studio

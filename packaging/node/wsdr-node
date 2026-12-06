@@ -33,9 +33,12 @@ case "${1:-status}" in
     root; [ $# -le 2 ] || { usage; exit 2; }
     install -d -m 0700 -o wsdr-node -g wsdr-node /var/lib/wsdr-node "$STATE"
     # (as the service's user, with its directories: it asks the running node, or pairs and keeps the secret)
+    # (a running node is asked through its API; else it pairs here and the service restarts to read the secret)
+    asked=; [ -f /run/wsdr-node/wsdr-studio/instance ] && asked=1
     runuser -u wsdr-node -- env XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node \
       XDG_CACHE_HOME=/var/cache/wsdr-node /usr/lib/wsdr-node/wsdr-studiod --pair ${2:+"$2"}
-    systemctl is-active --quiet wsdr-node || systemctl start wsdr-node ;;
+    if [ -n "$asked" ]; then systemctl is-active --quiet wsdr-node || systemctl start wsdr-node
+    else systemctl restart wsdr-node; fi ;;
   hub)
     root; [ $# -eq 2 ] || { usage; exit 2; }
     case "$2" in

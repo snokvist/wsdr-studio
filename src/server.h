@@ -45,8 +45,9 @@ public:
   struct Handlers {
     std::function<void(const ClientPtr &)> on_open;
     std::function<void(const ClientPtr &, const std::string &text)> on_text;
-    // /api/PATH other than /api/hello (I/O thread): its status and JSON body; query: the URL's query
-    std::function<std::pair<int, std::string>(bool post, const std::string &path, const std::string &query)> on_api;
+    // /api/PATH other than /api/hello (I/O thread): its status and JSON body; arg(K): the query's K= value
+    std::function<std::pair<int, std::string>(bool post, const std::string &path,
+                                              const std::function<std::string(const std::string &)> &arg)> on_api;
   };
   Server(boost::asio::io_context &io, ServerOptions o, Handlers h);
   ~Server();

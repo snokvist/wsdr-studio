@@ -20,14 +20,15 @@ is paired, the service waits.
 1. In the studio on the hub PC, open Fleet and press **Add a node**. Pairing stays open for 2 minutes.
 2. On the node, run `sudo wsdr-node pair`. It finds the hub by its beacon (UDP 8090) and prints a 6-digit
    code. On another subnet, give the hub's address: `sudo wsdr-node pair 192.168.2.242`.
-3. The studio shows the node and a code. If it is the same code, press **Pair**. The node then joins, and
+3. The studio shows the node, its address and a code. Press **Pair** if the node shows the same code. The node then joins, and
    its adapters appear in Fleet.
 
 How it works: the two sides run an X25519 exchange in which the node commits to its key first, and both
 derive the code from it. Someone in between would make the two sides show different codes. Each node
 then has a secret of its own, derived on both sides and never sent: the hub keeps it in
 `~/.config/wsdr-studio/nodes.json`, the node in `/var/lib/wsdr-node/wsdr-studio/node-secret` (both 0600).
-**Forget**, on the node's row in Fleet, removes it from the hub: it cannot join again until it is paired again.
+**Forget node**, on the node's rows in Fleet (or **Forget** after its name under "Paired, offline" when it is
+not connected), removes it from the hub: it cannot join again until it is paired again.
 Once a node is paired, the studio listens for its nodes every time it starts.
 
 `wsdr-node status` shows whether the node runs, whether it is paired, which hub it uses and its last log
