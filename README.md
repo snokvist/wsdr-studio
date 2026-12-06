@@ -30,7 +30,7 @@ of dongles, on this PC and on other PCs running as nodes, can share a band betwe
     spans; at its narrower spans the chip only drops samples, so there they are two separate views.
   - Fixed gain or the chip's AGC, and raw IQ recording (SigMF, or lossless pk48 with both antennas).
 - **Receive only.** The app never transmits.
-- **Platform:** Linux, x86-64, glibc ≥ 2.34 (Ubuntu 22.04 or newer and similar; libstdc++ is built in).
+- **Platform:** Linux, x86-64, glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+ and similar; libstdc++ is built in).
 
 ## Screenshots
 

@@ -27,8 +27,9 @@ esac
   exit 1
 }
 # 0+git<commit time, UTC>.<commit>: a later commit sorts higher (the hash alone does not: dpkg compares it as
-# text); a tag, when there is one, can replace the 0
-VERSION="0+git$(TZ=UTC git -C "$R" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(git -C "$R" rev-parse --short HEAD)"
+# text); a release tag on this commit (v0.3.0) gives its version (0.3.0) instead
+VERSION="$(git -C "$R" describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')"
+[ -n "$VERSION" ] || VERSION="0+git$(TZ=UTC git -C "$R" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(git -C "$R" rev-parse --short HEAD)"
 OUT="$R/build-node"
 CACHE="$OUT/cache/$ARCH"
 [ -n "$CLEAN" ] && rm -rf "$CACHE"
