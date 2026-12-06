@@ -115,13 +115,14 @@ unless noted.
 
 4. **Node and hub modes: built** (branch `multistation-node-hub`, `src/lan.{h,cpp}`, `src/lan_auth.{h,cpp}`).
    - **Usage:**
-     - `wsdr-studiod --hub` creates the shared secret on first use (`~/.config/wsdr-studio/lan-token`,
-       mode 0600) and serves nodes on TCP 8090. It sends a UDP beacon on port 8090 every 2 s.
-     - Copy that file to each node. Then run `wsdr-studiod --node` (the first hub whose beacon it hears) or
-       `--node-url ws://HOST:8090`.
+     - A hub serves nodes on TCP 8090 and sends a UDP beacon on port 8090 every 2 s: with `--hub`, once it
+       has a paired node, or from the first Add a node in Fleet.
+     - Each node is paired once (docs/NODE.md: Fleet, Add a node; `wsdr-studiod --pair` on the node) and
+       has a secret of its own (2026-12-06; it replaced one shared `lan-token`). Then `wsdr-studiod --node`
+       (the hubs whose beacons it hears) or `--node-url ws://HOST:8090`.
      - `--hub` and `--node` exclude each other. A hub runs its own adapters as streams 0–15 anyway.
    - **The link:**
-     - Both sides prove the secret with HMAC-SHA256 over fresh nonces and the TCP connection's two endpoints.
+     - Both sides prove the node's secret with HMAC-SHA256 over fresh nonces and the TCP connection's two endpoints.
        The secret never travels, an old exchange can't be replayed, and a host that relays the handshake
        fails it.
      - The node then hands the connection to its own Server as one more client. The hub gets what any UI

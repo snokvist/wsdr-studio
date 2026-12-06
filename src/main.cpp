@@ -13,13 +13,16 @@
 //            adapter on USB 2 measures its link when it opens)
 //            [--dev-origin http://localhost:5173]
 //            [--hub] (also serve nodes on the LAN, TCP/UDP 8090) [--node] (join the hub whose beacon is heard)
-//            [--node-url ws://HOST:8090] (join that hub) [--lan-token FILE] (the shared secret; lan_auth.h)
+//            [--node-url ws://HOST:8090] (join that hub; a node pairs first: --pair [HOST], lan_auth.h)
+//            [--pair-token FILE [--pair-group G]] (a node: a token, readable by G, good only for starting pairing
+//            through POST /api/node/pair: a board's own app pairs its node)
 //   wsdr-studiod --headless-seconds 20 --pid 0xb812 [--freq ..] [--rate ..] [--fft 8192]
 //       engine + DSP only (no server); prints status JSON each second and a summary.
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <grp.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -27,6 +30,9 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -69,7 +75,8 @@ struct Args {
   double freq = 0, rate_msps = 0, headless = 0;
   int fft = 0;
   bool hub = false, node = false; // docs/MULTISTATION.md step 4 (lan.h)
-  std::string node_url, lan_token;
+  std::string node_url;
+  std::string pair_token, pair_group; // a node: the pair token's file (0640, for this group) for a board's own app
 };
 
 int rate_sel_for(double msps) {
@@ -184,7 +191,8 @@ bool parse(int argc, char **argv, Args &a) try {
     else if (k == "--hub") a.hub = true;
     else if (k == "--node") a.node = true;
     else if (k == "--node-url") a.node = true, a.node_url = v();
-    else if (k == "--lan-token") a.lan_token = v();
+    else if (k == "--pair-token") a.pair_token = v();
+    else if (k == "--pair-group") a.pair_group = v();
     else if (k == "-h" || k == "--help") return false;
     else {
       std::fprintf(stderr, "unknown option %s\n", k.c_str());
@@ -266,9 +274,91 @@ int run_headless(const Args &a) {
   return failed ? 1 : 0;
 }
 
+// wsdr-studiod --pair [HOST]: pairs this node. With a node running (the service, as the same user) it asks
+// that one (POST /api/node/pair) and follows its steps (GET /api/node); else it pairs itself and keeps the
+// secret for the next start. Exit 0 once paired.
+int pair_cli(const std::string &host) {
+  if (!valid_pair_host(host)) {
+    std::fprintf(stderr, "usage: wsdr-studiod --pair [HOST[:PORT]]\n");
+    return 2;
+  }
+  std::string last;
+  const auto say = [&](const json &s) { // each step once, in words
+    const std::string st = s.value("state", ""), hub = s.value("hub", ""), at = s.value("host", "");
+    std::string line;
+    if (st == "looking")
+      line = "Looking for a hub that is pairing (in the studio: Fleet, Add a node)...";
+    else if (st == "code") {
+      const std::string c = s.value("code", "");
+      line = "Pairing with " + hub + " (" + at + "). Code: " + c.substr(0, 3) + " " + c.substr(3) +
+             ". Press Pair in the studio if it shows the same code.";
+    } else if (st == "paired")
+      line = "Paired with " + hub + ".";
+    else if (st == "refused")
+      line = hub + " refused.";
+    else if (st == "failed")
+      line = "Not paired: " + s.value("msg", "") + ".";
+    if (!line.empty() && line != last)
+      std::printf("%s\n", line.c_str()), std::fflush(stdout);
+    last = line;
+  };
+  if (const auto inst = running_instance()) {
+    namespace beast = boost::beast;
+    namespace http = beast::http;
+    const auto request = [&](http::verb v, const std::string &target) -> json {
+      net::io_context io;
+      beast::tcp_stream st(io);
+      st.expires_after(std::chrono::seconds(5));
+      st.connect(net::ip::tcp::endpoint(net::ip::make_address("127.0.0.1"), static_cast<uint16_t>(inst->port)));
+      http::request<http::string_body> req{v, target, 11};
+      req.set(http::field::host, "127.0.0.1:" + std::to_string(inst->port));
+      req.prepare_payload();
+      http::write(st, req);
+      beast::flat_buffer b;
+      http::response<http::string_body> res;
+      http::read(st, b, res);
+      json j = json::parse(res.body(), nullptr, false);
+      if (!j.is_object())
+        j = json::object();
+      j["http"] = res.result_int();
+      return j;
+    };
+    try {
+      const json r = request(http::verb::post, "/api/node/pair?t=" + inst->token + (host.empty() ? "" : "&host=" + host));
+      if (r.value("http", 0) == 404) {
+        std::fprintf(stderr, "wsdr-studiod: the running wsdr-studiod is not a node\n");
+        return 1;
+      }
+      if (r.value("http", 0) != 202) {
+        std::fprintf(stderr, "wsdr-studiod: %s\n", r.value("error", "the node did not start pairing").c_str());
+        return 1;
+      }
+      for (const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(3); std::chrono::steady_clock::now() < end;) {
+        const json s = request(http::verb::get, "/api/node").value("pairing", json::object());
+        say(s);
+        const std::string st = s.value("state", "");
+        if (st == "paired" || st == "refused" || st == "failed")
+          return st == "paired" ? 0 : 1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      }
+      return 1;
+    } catch (const std::exception &e) {
+      std::fprintf(stderr, "wsdr-studiod: the running node does not answer: %s\n", e.what());
+      return 1;
+    }
+  }
+  return pair_with_hub(host, load_or_create_node_id(), say, [](const std::string &secret, std::string &err) {
+           return save_secret(default_node_secret_file(), secret, err);
+         })
+             ? 0
+             : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+  if (argc >= 2 && argc <= 3 && !std::strcmp(argv[1], "--pair"))
+    return pair_cli(argc == 3 ? argv[2] : "");
   if (argc == 2 && !std::strcmp(argv[1], "--measure-fft")) { // (Spectrum::warm_plans' child: no hardware)
     prctl(PR_SET_PDEATHSIG, SIGKILL);  // (not left measuring when the backend is gone)
     setpriority(PRIO_PROCESS, 0, 10); // (below the streams it runs beside)
@@ -280,8 +370,8 @@ int main(int argc, char **argv) {
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
-                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--max-cont-msps X] [--hub | --node | --node-url ws://HOST:8090] "
-                         "[--lan-token FILE] | --headless-seconds N --pid ...\n");
+                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--max-cont-msps X] [--hub | --node | --node-url ws://HOST:8090 [--pair-token FILE [--pair-group G]]] "
+                         "| --headless-seconds N --pid ... | --pair [HOST]\n");
     return 2;
   }
   if (!a.record_dir.empty()) {
@@ -290,10 +380,10 @@ int main(int argc, char **argv) {
   }
   if (a.headless > 0)
     return run_headless(a);
-  std::string lan_secret;
-  if (a.hub || a.node) { // (before anything starts: a missing secret is a usage error)
+  std::string node_secret; // (a node: empty until it is paired; it waits for that: POST /api/node/pair)
+  if (a.node && fs::exists(default_node_secret_file())) {
     std::string err;
-    if (!load_lan_token(a.lan_token.empty() ? default_lan_token_file() : a.lan_token, a.hub, lan_secret, err)) {
+    if (!load_secret(default_node_secret_file(), node_secret, err)) { // (there but unusable: a usage error)
       std::fprintf(stderr, "wsdr-studiod: %s\n", err.c_str());
       return 2;
     }
@@ -327,6 +417,18 @@ int main(int argc, char **argv) {
   net::io_context io;
   ServerOptions so;
   so.token = random_hex(16);
+  if (!a.pair_token.empty()) { // (written whole, then readable by the group: its members may start pairing)
+    so.pair_token = random_hex(16);
+    std::string err;
+    const struct group *g = a.pair_group.empty() ? nullptr : ::getgrnam(a.pair_group.c_str());
+    if ((!a.pair_group.empty() && !g) || !save_secret(a.pair_token, so.pair_token, err) ||
+        (g && ::chown(a.pair_token.c_str(), static_cast<uid_t>(-1), g->gr_gid) != 0) || ::chmod(a.pair_token.c_str(), 0640) != 0) {
+      std::fprintf(stderr, "wsdr-studiod: cannot write the pair token %s%s%s\n", a.pair_token.c_str(),
+                   a.pair_group.empty() ? "" : " for group ", a.pair_group.c_str());
+      ::unlink(a.pair_token.c_str()); // (no token left behind that is not accepted)
+      so.pair_token.clear();
+    }
+  }
   so.webroot = a.web.empty() ? default_webroot() : a.web;
   so.extra_origins = a.dev_origins;
   std::unique_ptr<Server> srv;
@@ -579,7 +681,93 @@ int main(int argc, char **argv) {
         });
     });
   };
+  // The hub (lan.h): with --hub, or once it has a paired node (keyring_file()), from the start; else when
+  // the user first adds a node (the pair command). Its listener and beacon: TCP/UDP kLanPort.
+  const auto start_hub = [&](std::string &err) -> bool {
+    if (hub)
+      return true;
+    auto made = std::make_unique<Hub>(io, Hub::Callbacks{[&](std::string t) { srv->broadcast_text(std::move(t)); },
+                                                         [&](std::vector<uint8_t> &&f) { srv->broadcast_binary(std::move(f)); }});
+    if (!made->listen(err))
+      return false;
+    hub = std::move(made);
+    std::fprintf(stderr, "wsdr-studiod: hub %s: nodes join on TCP %u (beacon UDP %u)\n", hub->id().c_str(), kLanPort, kLanPort);
+    for (std::string &l : hub->snapshot()) // (the clients already there learn of it)
+      srv->broadcast_text(std::move(l));
+    return true;
+  };
+  // A node's pairing (POST /api/node/pair, which wsdr-studiod --pair and a board's own app send): on a
+  // thread of its own (it waits for the user at the hub); its steps are kept for GET /api/node. The state
+  // is shared with that thread, which may outlive main's locals: it posts to io only while alive.
+  struct PairRun {
+    std::mutex m;
+    json state = {{"state", "idle"}};
+    bool running = false, alive = true;
+  };
+  const auto pr = std::make_shared<PairRun>();
+  const std::string node_id = load_or_create_node_id();
+  const auto start_pairing = [&](const std::string &host) -> bool { // (I/O thread)
+    {
+      std::lock_guard<std::mutex> l(pr->m);
+      if (pr->running)
+        return false;
+      pr->running = true;
+      pr->state = {{"state", "looking"}};
+    }
+    std::thread([pr, host, &io, &link, node_id] {
+      std::string secret;
+      bool ok = false;
+      try {
+        ok = pair_with_hub(host, node_id, [&](const json &st) {
+          std::fprintf(stderr, "wsdr-studiod: pairing: %s\n", dump_safe(st).c_str());
+          std::lock_guard<std::mutex> l(pr->m);
+          pr->state = st;
+        }, [&](const std::string &s, std::string &err) { // (kept before "paired" is reported)
+          secret = s;
+          return save_secret(default_node_secret_file(), s, err);
+        });
+      } catch (const std::exception &e) { // (never std::terminate the node)
+        std::lock_guard<std::mutex> l(pr->m);
+        pr->state = {{"state", "failed"}, {"msg", e.what()}};
+      }
+      std::lock_guard<std::mutex> l(pr->m);
+      pr->running = false;
+      if (ok && pr->alive)
+        net::post(io, [&link, secret] {
+          if (link)
+            link->set_secret(secret); // (and GET /api/node says paired: it reads the link's)
+        });
+    }).detach();
+    return true;
+  };
   Server::Handlers h;
+  // GET /api/node: this node's state, for its own UI (a board's display); POST /api/node/pair[?host=H]
+  h.on_api = [&](bool post, const std::string &path, const auto &arg) -> std::pair<int, std::string> {
+    if (!a.node || !link)
+      return {404, R"({"error":"not a node"})"};
+    if (path == "/api/node/pair" && post) {
+      const std::string host = arg("host");
+      if (!valid_pair_host(host))
+        return {400, R"({"error":"host: a name or address, [:PORT]"})"};
+      if (!start_pairing(host))
+        return {409, R"({"error":"pairing already"})"};
+      return {202, R"({"state":"looking"})"};
+    }
+    if (path == "/api/node" && !post) {
+      json adapters = json::array();
+      for (const auto &[i, e] : engs)
+        if (const json c = e->caps(); c.value("open", false))
+          adapters.push_back({{"stream", i}, {"adapter", c.value("adapter", "")}, {"chip", c.value("chip", "")}, {"mac", c.value("mac", "")}});
+      const json ls = link->state();
+      json r = {{"node", node_id}, {"paired", ls.value("paired", false)}, {"hub", ls}, {"adapters", adapters}};
+      {
+        std::lock_guard<std::mutex> l(pr->m);
+        r["pairing"] = pr->state;
+      }
+      return {200, dump_safe(r)};
+    }
+    return {404, R"({"error":"no such call"})"};
+  };
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
     const char *home = std::getenv("HOME");
@@ -635,6 +823,29 @@ int main(int argc, char **argv) {
         json r = {{"type", "ack"}, {"cmd", "rows"}};
         if (cmd.contains("id"))
           r["id"] = cmd["id"];
+        return reply(r);
+      }
+      // pairing nodes (lan.h): {"cmd":"pair","open":bool} (the hub starts for the first), {"cmd":"pair",
+      // "node":ID,"accept":bool}, {"cmd":"forget","node":ID}; the hub's {"type":"pairing",...} says the rest
+      if (name == "pair" || name == "forget") {
+        json r = {{"type", "ack"}, {"cmd", name}};
+        if (cmd.contains("id"))
+          r["id"] = cmd["id"];
+        if (a.node)
+          return refuse("bad_request", "a node pairs with a hub (wsdr-studiod --pair), it pairs none");
+        if (name == "pair" && cmd.contains("open")) {
+          std::string err;
+          if (cmd["open"].get<bool>() && !start_hub(err))
+            return refuse("hub", "cannot listen on TCP/UDP " + std::to_string(kLanPort) + ": " + err);
+          if (hub)
+            hub->pairing(cmd["open"].get<bool>());
+          return reply(r);
+        }
+        const std::string node = cmd.value("node", "");
+        if (!hub || node.empty())
+          return refuse("bad_request", "no such node");
+        if (name == "pair" ? !hub->answer(node, cmd.value("accept", false)) : !hub->forget(node))
+          return refuse("closed", name == "pair" ? "that node is not asking now" : "no such node");
         return reply(r);
       }
       if (name == "plan") {
@@ -758,19 +969,18 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "wsdr-studiod: cannot listen on 127.0.0.1:%u..%u: %s\n", a.port, a.port + 9, err.c_str());
     return 1;
   }
-  if (a.hub) { // (before the engines: their callbacks may run as soon as they exist)
-    hub = std::make_unique<Hub>(io, lan_secret,
-                                Hub::Callbacks{[&](std::string t) { srv->broadcast_text(std::move(t)); },
-                                               [&](std::vector<uint8_t> &&f) { srv->broadcast_binary(std::move(f)); }});
-    if (!hub->listen(err)) {
-      std::fprintf(stderr, "wsdr-studiod: --hub: cannot listen on TCP/UDP %u: %s\n", kLanPort, err.c_str());
-      return 1;
+  if (a.hub || (!a.node && fs::exists(keyring_file()))) { // (a node is never a hub too)
+    if (!start_hub(err)) {
+      std::fprintf(stderr, "wsdr-studiod: hub: cannot listen on TCP/UDP %u: %s\n", kLanPort, err.c_str());
+      if (a.hub)
+        return 1;
     }
-    std::fprintf(stderr, "wsdr-studiod: hub %s: nodes join on TCP %u (beacon UDP %u)\n", hub->id().c_str(), kLanPort, kLanPort);
   }
   if (a.node) {
-    link = std::make_unique<NodeLink>(io, *srv, lan_secret, a.node_url, load_or_create_node_id());
+    link = std::make_unique<NodeLink>(io, *srv, node_secret, a.node_url, node_id);
     link->start();
+    if (node_secret.empty())
+      std::fprintf(stderr, "wsdr-studiod: node not paired yet: sudo wsdr-node pair\n");
   }
   for (int i = 0; i < kSlots; i++)
     add_engine(i);
@@ -924,9 +1134,15 @@ int main(int argc, char **argv) {
   };
   on_tick();
   io.run();
+  {
+    std::lock_guard<std::mutex> l(pr->m); // (a pairing thread still waiting posts nothing now)
+    pr->alive = false;
+  }
   finished = true; // a late stdin EOF must not signal us during the shutdown below
 
   remove_instance_if_ours(so.token);
+  if (!so.pair_token.empty())
+    ::unlink(a.pair_token.c_str());
   for (auto &kv : engs)
     kv.second.reset(); // closes the adapters before the server goes away
   link.reset();

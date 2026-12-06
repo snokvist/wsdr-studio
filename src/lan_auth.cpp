@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "lan_auth.h"
+#include "../third_party/monocypher/monocypher.h"
+
+#include <nlohmann/json.hpp>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -142,7 +145,8 @@ std::string config_dir() {
   return d;
 }
 
-std::string default_lan_token_file() { return config_dir() + "/lan-token"; }
+std::string default_node_secret_file() { return config_dir() + "/node-secret"; }
+std::string keyring_file() { return config_dir() + "/nodes.json"; }
 
 std::string cache_dir() {
   const char *x = std::getenv("XDG_CACHE_HOME");
@@ -150,38 +154,40 @@ std::string cache_dir() {
   return (x && *x ? std::string(x) : std::string(h ? h : ".") + "/.cache") + "/wsdr-studio";
 }
 
-bool is_nonce(const std::string &s) {
-  return s.size() >= 32 && s.size() <= 128 &&
-         std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+static bool lower_hex(const std::string &s) {
+  return std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 
-bool load_lan_token(const std::string &path, bool create, std::string &token, std::string &err) {
+bool is_nonce(const std::string &s) { return s.size() >= 32 && s.size() <= 128 && lower_hex(s); }
+
+// path written whole (0600, then renamed over it: never half a file, never readable by others)
+static bool write_private(const std::string &path, const std::string &content, std::string &err) {
   namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::path(path).parent_path();
+  if (!dir.empty() && fs::create_directories(dir, ec)) // (only a directory made here is narrowed)
+    ::chmod(dir.c_str(), 0700);
+  const std::string tmp = path + ".tmp";
+  ::unlink(tmp.c_str());
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  bool ok = fd >= 0 && ::write(fd, content.data(), content.size()) == static_cast<ssize_t>(content.size());
+  if (fd >= 0) {
+    ok = ::fsync(fd) == 0 && ok;
+    ::close(fd);
+  }
+  if (!ok || ::rename(tmp.c_str(), path.c_str()) != 0) {
+    ::unlink(tmp.c_str());
+    err = "cannot write " + path;
+    return false;
+  }
+  return true;
+}
+
+bool load_secret(const std::string &path, std::string &secret, std::string &err) {
   struct stat st {};
   if (::stat(path.c_str(), &st) != 0) {
-    if (!create) {
-      err = path + " not found (copy the hub's lan-token here, mode 0600)";
-      return false;
-    }
-    std::error_code ec;
-    const fs::path dir = fs::path(path).parent_path();
-    if (!dir.empty() && fs::create_directories(dir, ec)) // (only a directory made here is narrowed)
-      ::chmod(dir.c_str(), 0700);
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    const std::string t = random_hex(32) + "\n";
-    const bool ok = fd >= 0 && ::write(fd, t.data(), t.size()) == static_cast<ssize_t>(t.size());
-    if (fd >= 0)
-      ::close(fd);
-    if (!ok) {
-      if (fd >= 0)
-        ::unlink(path.c_str()); // (an empty file would fail every later start)
-      err = "cannot create " + path;
-      return false;
-    }
-    if (::stat(path.c_str(), &st) != 0) {
-      err = "cannot read " + path;
-      return false;
-    }
+    err = path + " not found: not paired (sudo wsdr-node pair)";
+    return false;
   }
   if (st.st_mode & 077) {
     err = path + " is readable by others (chmod 600 it)";
@@ -196,8 +202,12 @@ bool load_lan_token(const std::string &path, bool create, std::string &token, st
     err = path + ": the secret must be at least 32 characters";
     return false;
   }
-  token = t;
+  secret = t;
   return true;
+}
+
+bool save_secret(const std::string &path, const std::string &secret, std::string &err) {
+  return write_private(path, secret + "\n", err);
 }
 
 std::string node_proof(const std::string &secret, const std::string &hub_nonce, const std::string &node_nonce,
@@ -208,6 +218,90 @@ std::string node_proof(const std::string &secret, const std::string &hub_nonce, 
 std::string hub_proof(const std::string &secret, const std::string &node_nonce, const std::string &hub_nonce,
                       const std::string &hub_id, const std::string &link) {
   return hmac_sha256_hex(secret, "hub|" + node_nonce + "|" + hub_nonce + "|" + hub_id + "|" + link);
+}
+
+// ------------------------------------------------------------------------------------------- pairing
+
+namespace {
+bool unhex32(const std::string &h, uint8_t out[32]) {
+  if (h.size() != 64)
+    return false;
+  for (size_t i = 0; i < 32; i++) {
+    const auto nib = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    const int a = nib(h[2 * i]), b = nib(h[2 * i + 1]);
+    if (a < 0 || b < 0)
+      return false;
+    out[i] = static_cast<uint8_t>(a << 4 | b);
+  }
+  return true;
+}
+} // namespace
+
+PairKey pair_key() {
+  uint8_t priv[32], pub[32];
+  if (!unhex32(random_hex(32), priv))
+    std::abort(); // (random_hex gives 64 hex digits)
+  crypto_x25519_public_key(pub, priv);
+  PairKey k{hex(priv, 32), hex(pub, 32)};
+  crypto_wipe(priv, sizeof priv);
+  return k;
+}
+
+std::string pair_commit(const std::string &pub) { return sha256_hex("wsdr-pair-commit|" + pub); }
+
+std::string pair_transcript(const std::string &node_id, const std::string &hub_id, const std::string &commit,
+                            const std::string &node_pub, const std::string &hub_pub) {
+  return "wsdr-pair-v1|" + node_id + "|" + hub_id + "|" + commit + "|" + node_pub + "|" + hub_pub;
+}
+
+bool pair_derive(const std::string &priv, const std::string &peer_pub, const std::string &transcript, PairSecret &out) {
+  uint8_t sk[32], pk[32], dh[32];
+  if (!unhex32(priv, sk) || !unhex32(peer_pub, pk))
+    return false;
+  crypto_x25519(dh, sk, pk);
+  uint8_t any = 0;
+  for (uint8_t b : dh)
+    any |= b;
+  const std::string shared = hex(dh, 32);
+  crypto_wipe(sk, sizeof sk);
+  crypto_wipe(dh, sizeof dh);
+  if (!any) // (a low-order point: no shared secret at all)
+    return false;
+  out.key = hmac_sha256_hex(shared, transcript);
+  const unsigned long v = std::stoul(hmac_sha256_hex(out.key, "code").substr(0, 8), nullptr, 16);
+  char c[8];
+  std::snprintf(c, sizeof c, "%06lu", v % 1000000);
+  out.code = c;
+  out.secret = hmac_sha256_hex(out.key, "secret");
+  return true;
+}
+
+std::string pair_proof(const PairSecret &p, const char *who) { return hmac_sha256_hex(p.key, std::string("confirm|") + who); }
+
+bool is_key(const std::string &s) { return s.size() == 64 && lower_hex(s); }
+
+std::vector<PairedNode> load_keyring(std::string &err) {
+  std::vector<PairedNode> v;
+  const std::string path = keyring_file();
+  std::ifstream f(path);
+  if (!f)
+    return v; // (none paired yet)
+  const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+  if (!j.is_object() || !j.contains("nodes") || !j["nodes"].is_array()) {
+    err = path + " is not a keyring";
+    return v;
+  }
+  for (const auto &n : j["nodes"])
+    if (n.is_object() && n.value("id", "").size() && n.value("secret", "").size() >= 32)
+      v.push_back({n.value("id", ""), n.value("name", ""), n.value("secret", ""), n.value("paired", 0LL)});
+  return v;
+}
+
+bool save_keyring(const std::vector<PairedNode> &nodes, std::string &err) {
+  nlohmann::json a = nlohmann::json::array();
+  for (const auto &n : nodes)
+    a.push_back({{"id", n.id}, {"name", n.name}, {"secret", n.secret}, {"paired", n.paired}});
+  return write_private(keyring_file(), nlohmann::json{{"nodes", a}}.dump(1) + "\n", err);
 }
 
 } // namespace studio

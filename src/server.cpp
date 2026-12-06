@@ -266,6 +266,17 @@ private:
       std::make_shared<WsClient>(_stream.release_socket(), _srv)->accept(std::move(_req));
       return;
     }
+    const bool post = _req.method() == http::verb::post;
+    if (path.rfind("/api/", 0) == 0 && path != "/api/hello" && _srv.handlers().on_api) {
+      if (!post && _req.method() != http::verb::get)
+        return text(http::status::method_not_allowed, "GET or POST\n");
+      const bool pair_ok = path == "/api/node/pair" && !o.pair_token.empty() && same_secret(param(query(_req.target()), "t"), o.pair_token);
+      if (post && !token_ok(o, _req.target()) && !pair_ok)
+        return text(http::status::forbidden, "forbidden\n");
+      const std::string q = query(_req.target());
+      auto [st, body] = _srv.handlers().on_api(post, path, [&q](const std::string &k) { return param(q, k); });
+      return text(static_cast<http::status>(st), std::move(body) + "\n", "application/json");
+    }
     if (_req.method() != http::verb::get)
       return text(http::status::method_not_allowed, "GET only\n");
     if (path == "/api/hello")
