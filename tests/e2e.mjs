@@ -142,8 +142,9 @@ try {
   if (!open) throw null;
   check(rows.length > 5, `rows arriving (${rows.length} in 0.8 s)`);
   check(rows.every((r) => r.len === 64 + 2 * r.bins), 'row frame length = header + 2 * bins');
-  // 20 MHz away, the way a 40 MHz span stays in the band (near its top the backend moves the centre down)
-  const target = f_orig + (f_orig + 40e6 <= (f_orig < 3e9 ? 2490e6 : 6165e6) ? 20e6 : -20e6);
+  // a channel centre in view A's band, far from its edges: the radio tunes it exactly at any span (near an
+  // edge the backend moves the centre in; off the grid it rounds to the grid)
+  const target = f_orig < 3e9 ? (Math.abs(f_orig - 2437e6) < 1e6 ? 2442e6 : 2437e6) : Math.abs(f_orig - 5220e6) < 1e6 ? 5240e6 : 5220e6;
   check((await req('set', { freq: target })).type === 'ack', `retune to ${target / 1e6} MHz acked`);
   await sleep(1500);
   rows.length = 0;
