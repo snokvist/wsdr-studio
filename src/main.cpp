@@ -231,6 +231,7 @@ int run_headless(const Args &a) {
                   std::printf("%s\n", e.dump().c_str());
               }},
              a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir);
+  eng.set_continuous_limit(a.max_cont_msps * 1e6);
   if (a.fft)
     eng.submit({{"cmd", "dsp"}, {"fft", a.fft}}, nullptr);
   std::atomic<int> open_rc{-1};
@@ -273,6 +274,7 @@ int main(int argc, char **argv) {
     std::fputs(studio::Spectrum::measure_plans().c_str(), stdout);
     return 0;
   }
+  studio::Spectrum::measure_in_child = true; // (this program answers --measure-fft, above)
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
@@ -391,8 +393,9 @@ int main(int argc, char **argv) {
   } pl;
   constexpr auto kLeftWait = std::chrono::seconds(3); // (a flapping link does not retune the fleet twice a flap)
   pl.event = {{"type", "plan"}, {"on", false}};
-  // The adapters a plan may use now: open, not left out, with their widest continuous span (at most
-  // 40 MHz), and their part of the signature that notices a change.
+  // The adapters a plan may use now: open, not left out, with the span they take part on (adapter_span:
+  // continuous from 5 MHz, else their widest gapped one; at most 40 MHz), and their part of the
+  // signature that notices a change.
   struct FleetAdapter {
     PlanAdapter a;
     std::string mac, part;

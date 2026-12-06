@@ -78,14 +78,17 @@ struct Spectrum::Path {
 Spectrum::Spectrum() { rebuild(); }
 Spectrum::~Spectrum() = default;
 
+static void measure_size(int n) {
+  fftwf_complex *in = fftwf_alloc_complex(n), *out = fftwf_alloc_complex(n);
+  if (fftwf_plan p = fftwf_plan_dft_1d(n, in, out, FFTW_FORWARD, FFTW_MEASURE))
+    fftwf_destroy_plan(p); // (its wisdom stays with the process)
+  fftwf_free(in);
+  fftwf_free(out);
+}
+
 std::string Spectrum::measure_plans() {
-  for (int n = 1024; n <= 16384; n <<= 1) { // (the sizes configure() allows)
-    fftwf_complex *in = fftwf_alloc_complex(n), *out = fftwf_alloc_complex(n);
-    if (fftwf_plan p = fftwf_plan_dft_1d(n, in, out, FFTW_FORWARD, FFTW_MEASURE))
-      fftwf_destroy_plan(p); // (its wisdom stays with the process)
-    fftwf_free(in);
-    fftwf_free(out);
-  }
+  for (int n = 1024; n <= 16384; n <<= 1) // (the sizes configure() allows)
+    measure_size(n);
   char *w = fftwf_export_wisdom_to_string();
   std::string r = w ? w : "";
   std::free(w);
@@ -97,6 +100,14 @@ std::string Spectrum::measure_plans() {
 // signal finder) would wait, and its rows with it; so a child process (this program, --measure-fft)
 // measures, and this one only imports its wisdom.
 void Spectrum::warm_plans() {
+  if (!measure_in_child) { // (a program that is not wsdr-studiod: here, a size at a time)
+    for (int n = 1024; n <= 16384; n <<= 1) {
+      std::lock_guard<std::mutex> l(fftw_plan_mutex());
+      measure_size(n);
+    }
+    s_warm.store(true, std::memory_order_release);
+    return;
+  }
   std::string w;
   int fd[2];
   if (pipe2(fd, O_CLOEXEC) == 0) {

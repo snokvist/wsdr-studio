@@ -70,6 +70,8 @@ public:
   // wsdr-studiod --measure-fft (measure_plans, its wisdom on stdout) and imports what that prints.
   static void warm_plans();
   static std::string measure_plans();
+  // the program answers --measure-fft (wsdr-studiod): else warm_plans measures in this process
+  static inline bool measure_in_child = false;
   // One raw LA bank. Resets state when meta.gen changes (new tuning / rate).
   void process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &meta,
                const std::function<void(const Row &)> &emit);

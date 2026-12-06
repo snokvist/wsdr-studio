@@ -767,7 +767,7 @@ export function BandView(p: {
 
   const list = shown();
   return (
-    <main className="smap" aria-label="Fleet">
+    <main className="smap fleet" aria-label="Fleet">
       <header className="vhead maphead">
         <span className="mtitle">Fleet</span>
         <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')}</span>
