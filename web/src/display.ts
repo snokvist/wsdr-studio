@@ -227,7 +227,8 @@ export class Display {
     this.dpr = window.devicePixelRatio || 1;
     let keep: HTMLCanvasElement | null = null;
     const w = Math.max(1, Math.round(wf.clientWidth * this.dpr)), h = Math.max(1, Math.round(wf.clientHeight * this.dpr));
-    if (wf.width === w && wf.height === h && this.dpr === oldDpr) {
+    // (the overlay too: a Display made anew on canvases already sized has its overlay at the default 300 x 150)
+    if (wf.width === w && wf.height === h && this.dpr === oldDpr && this.wfo.width === w && this.wfo.height === h) {
       // only the spectrum changed size: the waterfall and its history stay
       const sw = Math.max(1, Math.round(this.sp.clientWidth * this.dpr)), sh = Math.max(1, Math.round(this.sp.clientHeight * this.dpr));
       if (this.sp.width !== sw || this.sp.height !== sh) {
@@ -854,7 +855,9 @@ export class Display {
     c.font = `${11 * d}px system-ui, sans-serif`;
     c.textBaseline = 'middle';
     // dB grid + axis caption
-    const step = dbMax - dbMin > 60 ? 10 : 5;
+    // 5 or 10 dB, coarser on a short plot: labels at least 16 px apart (11 px text)
+    const perDb = (ph - T) / Math.max(1, dbMax - dbMin);
+    const step = [5, 10, 20, 50].find((st) => st >= (dbMax - dbMin > 60 ? 10 : 5) && st * perDb >= 16 * d) ?? 50;
     c.strokeStyle = '#1f2630';
     c.fillStyle = '#7d8896';
     c.lineWidth = 1;
