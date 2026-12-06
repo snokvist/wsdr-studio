@@ -5,6 +5,8 @@ import { defineConfig } from 'vite'
 // `npm run dev`: the backend serves /api and /ws (start it with --dev-origin http://localhost:5173).
 export default defineConfig({
   plugins: [react()],
+  // two pages: the app (index.html) and the overview (overview.html, served at /overview: Overview.tsx)
+  build: { rollupOptions: { input: { main: 'index.html', overview: 'overview.html' } } },
   server: {
     proxy: {
       '/api': { target: 'http://127.0.0.1:8073', changeOrigin: true },

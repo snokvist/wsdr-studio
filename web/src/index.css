@@ -62,6 +62,13 @@ input.num { width: 52px; text-align: center; }
 .topbar .seg button { padding: 0 14px; }
 .topbar .hint { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 button.icon { width: 34px; padding: 0; display: flex; align-items: center; justify-content: center; }
+/* a link drawn as an icon button (the overview) */
+a.icon {
+  width: 34px; min-height: 30px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+  color: var(--text); background: var(--field); border: 1px solid var(--field-line); border-radius: 6px;
+}
+a.icon:hover { border-color: #3a4a5e; }
+a.icon:focus-visible { outline: 2px solid var(--on-line); outline-offset: 1px; }
 .confirm {
   position: absolute; top: 42px; left: 200px; z-index: 30; display: flex; align-items: center; gap: 8px;
   padding: 8px 12px; background: #1a2230; border: 1px solid var(--on-line); border-radius: 6px; box-shadow: 0 6px 20px #0009;

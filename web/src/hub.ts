@@ -30,9 +30,15 @@ export class Hub {
   private up = false;
   private fatal: string | null = null;
 
+  private view: boolean; // the overview's (Client.viewer: it only watches)
+
+  constructor(view = false) {
+    this.view = view;
+  }
+
   start() {
     const gen = ++this.gen;
-    Client.fromLocation()
+    (this.view ? Client.viewer() : Client.fromLocation())
       .then((c) => {
         if (gen !== this.gen) return; // stopped meanwhile
         this.client = c;

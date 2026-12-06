@@ -111,9 +111,17 @@ export class Client {
   private failures = 0; // connection attempts that never opened, in a row
 
   private url: string;
+  private patient: boolean; // never gives up (the overview: it waits for the app)
 
-  constructor(url: string) {
+  constructor(url: string, patient = false) {
     this.url = url;
+    this.patient = patient;
+  }
+
+  // The overview's view-only socket (server.h: no token, it only watches): it waits for the app forever.
+  static viewer(): Promise<Client> {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return Promise.resolve(new Client(`${proto}//${location.host}/ws/view`, true));
   }
 
   // The session token comes from the desktop shell (preload bridge, over IPC): it is never in a URL.
@@ -145,12 +153,12 @@ export class Client {
       for (const p of this.pending.values()) p.reject(new Error('connection closed'));
       this.pending.clear();
       if (this.closed) return;
-      if (!opened && ++this.failures >= 3) {
+      if (!opened && ++this.failures >= 3 && !this.patient) {
         // refused (stale session after a restart) or nobody listening (the app has exited)
         this.onGiveUp('Lost the connection to wsdr-studio (it was closed or restarted). Start wsdr-studio again.');
         return;
       }
-      setTimeout(() => this.connect(), 1000);
+      setTimeout(() => this.connect(), this.patient && !opened ? 3000 : 1000);
     };
     ws.onmessage = (m) => {
       if (m.data instanceof ArrayBuffer) {

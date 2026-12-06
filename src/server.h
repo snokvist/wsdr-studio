@@ -5,7 +5,9 @@
 // localhost:PORT (DNS rebinding). The WebSocket /ws needs the session token as ?t=TOKEN plus, when a
 // browser sends one, an Origin from the same two hosts (cross-site WebSocket). The token never appears
 // in a URL the server hands out or on a command line: the desktop shell reads it from the backend's
-// stdout and gives it to its own page over IPC; scripts read it from the private instance file. Static
+// stdout and gives it to its own page over IPC; scripts read it from the private instance file. The
+// WebSocket /ws/view needs no token, as GET /api: it only receives (rows and state, no taps' frames) and
+// may send only the fleet and rows commands (the overview page, /overview: a view of what runs). Static
 // files (the UI, no secrets) come from one directory, canonicalised. /api/... (on_api): GET for anyone on
 // this host (state, no secrets), POST only with the token or the pair token (?t=TOKEN): it changes something.
 //
@@ -64,6 +66,7 @@ public:
   // frames. on_close runs (I/O thread) when it ends. I/O thread only.
   ClientPtr adopt(WsStream &&ws, std::function<void()> on_close);
   void close(const ClientPtr &c); // hang up on it (an adopted one's on_close runs)
+  static bool is_view(const ClientPtr &c); // a /ws/view client: it only watches (main's on_text refuses its commands)
   // Rows on or off for one client ("rows" command): a hub with nobody watching pauses its nodes' rows.
   void set_rows(const ClientPtr &c, bool on);
   size_t clients() const { return _nclients; }

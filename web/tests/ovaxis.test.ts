@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { BREAK, coverage, makeAxis, sameRanges } from '../src/ovaxis.ts';
+
+test('coverage: per band, snapped out to 10 MHz, within the band', () => {
+  assert.deepEqual(coverage([]), []);
+  assert.deepEqual(coverage([[5150, 5490], [5470, 5850]]), [[5150, 5850]]);
+  assert.deepEqual(coverage([[5153, 5847]]), [[5150, 5850]]);
+  assert.deepEqual(coverage([[2401, 2489], [5080, 6165]]), [[2400, 2490], [5080, 6165]]);
+  assert.deepEqual(coverage([[5000, 5100]]), [[5080, 5100]]); // (below what the radio tunes: cut at the band's edge)
+  assert.deepEqual(coverage([[3000, 4000]]), []); // (between the bands: nothing)
+});
+
+test('makeAxis: one range fills the width', () => {
+  const ax = makeAxis([[5150, 5850]]);
+  assert.equal(ax.X(5150), 0);
+  assert.equal(ax.X(5850), 1);
+  assert.equal(ax.X(5500), 0.5);
+  assert.equal(ax.fAt(0.5), 5500);
+  assert.equal(ax.X(5000), 0); // (out of it: the nearest end)
+  assert.equal(ax.X(6000), 1);
+});
+
+test('makeAxis: two ranges, each MHz the same width, a break between', () => {
+  const ax = makeAxis([[2400, 2490], [5080, 6165]]);
+  const [p24, p5] = ax.parts;
+  assert.ok(Math.abs(p5.x0 - p24.x1 - BREAK) < 1e-12);
+  assert.ok(Math.abs((p24.x1 - p24.x0) / 90 - (p5.x1 - p5.x0) / 1085) < 1e-12);
+  assert.ok(Math.abs(ax.X(6165) - 1) < 1e-12);
+  assert.equal(ax.fAt((p24.x1 + p5.x0) / 2), null); // (in the break)
+  assert.equal(ax.X(3000), p5.x0); // (between them: the next part's start)
+  assert.equal(ax.fAt(1), 6165);
+});
+
+test('makeAxis: nothing covered shows 5 GHz', () => {
+  assert.deepEqual(makeAxis([]).parts.map((p) => [p.a, p.b]), [[5080, 6165]]);
+});
+
+test('sameRanges', () => {
+  assert.ok(sameRanges([[1, 2]], [[1, 2]]));
+  assert.ok(!sameRanges([[1, 2]], [[1, 3]]));
+  assert.ok(!sameRanges([[1, 2]], []));
+});

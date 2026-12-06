@@ -206,6 +206,12 @@ The window needs at least 1280 × 720.
 - **Adapter spurs**: weak steady lines at every multiple of 40 MHz, most likely from the dongle's own
   40 MHz crystal; the spectrum marks them "spur" (the hover says "likely adapter spur") so they are not
   taken for signals.
+- **Overview** (the screen icon, top right; or http://127.0.0.1:8073/overview in any browser on
+  this PC): a view-only page of what runs, for a second screen or a wall: each adapter's spectrum
+  and the max, the heat lanes (max or mean, and where two adapters overlap their difference), and the
+  last 5 minutes as a waterfall, over only the range that runs. Point at an area for its tools: move
+  it up or down, and drag the dividers to size the areas (kept on this PC). Double-click or F: full
+  screen. It changes nothing: the app runs the radios. Its waterfall starts when the page opens.
 - **Keyboard** (? shows the list): ←/→ tune 5 MHz (Shift 20), [ ] span, digits or Enter type a
   frequency, A / B select the view, Space Start/Stop, Ctrl+R record.
 - **Unplugged** while streaming: the view says so, keeps its picture and starts again by itself when
@@ -270,15 +276,17 @@ instance: security gates, protocol, a retune, and a recording.
 
 The backend listens on 127.0.0.1 only and checks every request's `Host` header against DNS rebinding.
 - **The WebSocket** needs the per-launch session token (`?t=`), and a browser's `Origin` must be the
-  app's own.
+  app's own. The overview's `/ws/view` needs no token, as `GET /api` (state for anyone on this PC):
+  it only receives (spectrum rows and state, no video or frames) and may send nothing but the
+  fleet and rows watch commands.
 - **The token is never in a page URL, on a command line or in an HTTP response.** The backend prints
   it once on a private pipe to the Electron shell, which hands it to its own page over IPC (the page
   cannot get it any other way; no HTTP endpoint returns it, no cookies); the page then presents it on
   the WebSocket upgrade only. Scripts read it from a private per-user file
   (`$XDG_RUNTIME_DIR/wsdr-studio/instance`, mode 0600).
 - **The window is locked to the app:** context isolation, sandboxed renderer, no Node in the page,
-  navigation only within the app's origin, no new windows, no permissions except writing the
-  clipboard.
+  navigation only within the app's origin, no new windows (the overview opens in the system
+  browser), no permissions except writing the clipboard.
 - **No remote access.**
 
 ## Layout

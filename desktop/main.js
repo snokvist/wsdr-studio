@@ -10,7 +10,7 @@
 // page's origin, which includes the backend's port).
 // WSDR_STUDIOD: the backend binary. WSDR_DEV_URL: load this URL instead (Vite dev server).
 'use strict';
-const { app, BrowserWindow, Menu, dialog, ipcMain, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -123,7 +123,11 @@ function lockDown(wc) {
     if (!sameOrigin(e.url)) e.preventDefault();
   });
   wc.on('will-attach-webview', (e) => e.preventDefault());
-  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // no window of its own; the overview (the backend's /overview: view only) opens in the user's browser
+  wc.setWindowOpenHandler(({ url }) => {
+    if (sameOrigin(url) && new URL(url).pathname === '/overview') void shell.openExternal(url);
+    return { action: 'deny' };
+  });
 }
 
 function createWindow() {

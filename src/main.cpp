@@ -867,6 +867,8 @@ int main(int argc, char **argv) {
       const std::string name = cmd["cmd"];
       if (name.rfind('_', 0) == 0)
         return refuse("bad_request", "unknown command"); // internal commands (_lost, _rec_stop) are the engine's own
+      if (Server::is_view(c) && name != "fleet" && name != "rows") // (the overview page: it only watches)
+        return refuse("view_only", "this connection only watches: the wsdr-studio app runs the radios");
       if (name == "fleet") { // {"cmd":"fleet","watch":bool}: this client shows the fleet (its nodes' rows flow)
         if (cmd.value("watch", false))
           fleet_watch[c.get()] = c;
