@@ -2,7 +2,9 @@
 
 A node is a Linux host, such as a Raspberry Pi-class board, the Cardputer Zero or a spare PC, with one or more of the
 adapters (RTL8812BU, 8812CU, 8812EU). It runs the studio's backend as a service. It joins a hub, which is the
-wsdr-studio app started with `--hub`, and its adapters then show up in the hub's Fleet view, where the plan tunes them.
+studio on your PC, and its adapters then show up in the hub's Fleet view, where the plan tunes them. The studio
+starts listening for nodes when you first press **Add a node**, and at every start once a node is paired
+(`--hub` starts it at launch).
 A node has no window of its own.
 
 ## Install
@@ -21,7 +23,10 @@ is paired, the service waits.
 2. On the node, run `sudo wsdr-node pair`. It finds the hub by its beacon (UDP 8090) and prints a 6-digit
    code. On another subnet, give the hub's address: `sudo wsdr-node pair 192.168.2.242`.
 3. The studio shows the node, its address and a code. Press **Pair** if the node shows the same code. The node then joins, and
-   its adapters appear in Fleet.
+   its adapters appear in Fleet. Once a code shows, the studio keeps pairing open for at least a minute.
+
+The node remembers its hub: it dials it where it was last, also on another network, and follows that hub's
+beacon when its address changes. It never dials another studio on the LAN.
 
 How it works: the two sides run an X25519 exchange in which the node commits to its key first, and both
 derive the code from it. Someone in between would make the two sides show different codes. Each node
@@ -31,8 +36,9 @@ then has a secret of its own, derived on both sides and never sent: the hub keep
 not connected), removes it from the hub: it cannot join again until it is paired again.
 Once a node is paired, the studio listens for its nodes every time it starts.
 
-`wsdr-node status` shows whether the node runs, whether it is paired, which hub it uses and its last log
-lines. `wsdr-node logs -f` follows the log.
+`wsdr-node status` (no sudo needed) shows whether the node runs, whether it is paired and with which hub,
+whether it has joined (or why not), the adapters it lends and its last log lines. `wsdr-node logs -f` follows
+the log.
 
 While it is joined to a hub, the node opens every adapter that is plugged in, and the hub plans each one
 as it appears. It looks every 3 s for one that was replugged. If an adapter is in use, it tries again after
@@ -43,8 +49,9 @@ as it appears. It looks every 3 s for one that was replugged. If an adapter is i
 The node answers on `http://127.0.0.1:8073` (the next free port if that one is taken), on this host only,
 for a board's own display:
 
-- `GET /api/node` returns its state: `paired`, `hub` (`up`, `host`, `hub`), its open `adapters`, and
-  `pairing` (`state`: idle, looking, code, paired, refused or failed, with `code`, `hub`, `msg`).
+- `GET /api/node` returns its state: `paired`, `hub` (`up`, `name`, `host`, `hub`; while not joined `error`,
+  and `not_paired` when the hub said it does not know this node), its open `adapters`, and `pairing`
+  (`state`: idle, looking, code, paired, refused or failed, with `code`, `hub`, `msg`).
 - `POST /api/node/pair[?host=HOST]` starts pairing. It needs a token (`?t=TOKEN`): the pair token in
   `/run/wsdr-node/pair-token`, which members of `plugdev` can read (they can open the adapters anyway),
   or the node's own token. `sudo wsdr-node pair` uses it and follows the steps with `GET /api/node`; a
@@ -55,12 +62,27 @@ for a board's own display:
 
 `/etc/default/wsdr-node` holds `WSDR_NODE_ARGS`, the options for `wsdr-studiod --node`. Two are useful here:
 
-- `WSDR_NODE_HUB`, the hub to dial (`ws://HOST:8090`; empty: by its beacon), which `wsdr-node hub` sets;
+- `WSDR_NODE_HUB`, a hub to dial always (`ws://HOST:8090`; empty: the one it paired with), which
+  `sudo wsdr-node hub HOST[:PORT]` sets and `sudo wsdr-node hub auto` clears;
 - `--max-cont-msps X`, which caps the continuous rate on this host.
 
 The backend measures a USB 2 link when it opens, so the cap is rarely needed.
 
 Restart the service after a change: `sudo systemctl restart wsdr-node`.
+
+## When it does not join
+
+- **The studio shows "no node reached this PC"**, or the node says it cannot pair (a timeout): the hub PC's
+  firewall drops TCP 8090. Open it there.
+- **The node finds no hub** (`no hub is pairing`): the node's firewall drops UDP 8090 (the hub's beacon), or
+  the hub is on another network. Give its address: `sudo wsdr-node pair 192.168.2.242`.
+- **A hub PC with two networks** sends its beacon on one of them only. Give its address on the node's network.
+- **"The hub does not know this node"** (the node's status, or the studio's Fleet: "... is not paired with
+  this PC"): it was forgotten there, or the studio's `nodes.json` is gone. Pair it again.
+- **"Another hub answers at ..."** (the node's status): the hub PC's studio was reset or reinstalled, or another
+  studio now runs there. Pair again.
+- **Joined, but no adapter lent** (Fleet shows the node with "no adapter lent"): plug one in; if one is
+  plugged in, `wsdr-node logs` on the node says why it did not open (in use by another program, say).
 
 ## Kernel drivers
 

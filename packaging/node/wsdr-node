@@ -13,7 +13,8 @@ usage() {
 usage: wsdr-node status                 running? joined? which hub?
        wsdr-node logs [-f]              its log
        sudo wsdr-node pair [HOST]       pair with a hub (in its studio: Fleet, Add a node; HOST: another network's)
-       sudo wsdr-node hub URL|auto      the hub: ws://HOST:8090, or auto (its beacon)
+       sudo wsdr-node hub HOST|auto     always dial the hub it paired with at HOST[:PORT] (another hub
+                                        needs pair), or auto: where it was last and by its beacon
        sudo wsdr-node blacklist on|off  keep the kernel's Wi-Fi drivers off these adapters
 USAGE
 }
@@ -21,12 +22,15 @@ root() { [ "$(id -u)" = 0 ] || { echo "Run it with sudo" >&2; exit 1; }; }
 
 case "${1:-status}" in
   status)
-    echo "wsdr-node: $(systemctl is-active wsdr-node || true)"
-    if [ "$(id -u)" = 0 ]; then
+    state=$(systemctl is-active wsdr-node || true)
+    echo "wsdr-node: $state"
+    if [ "$state" = active ]; then /usr/lib/wsdr-node/wsdr-studiod --node-status || true
+    elif [ "$(id -u)" = 0 ]; then
       [ -f "$STATE/node-secret" ] && echo "paired: yes" || echo "paired: no (sudo wsdr-node pair)"
     fi
     # shellcheck disable=SC1090
-    echo "hub: $(. "$DEFAULTS" 2>/dev/null; echo "${WSDR_NODE_HUB:-auto (beacon)}")"
+    hub=$(. "$DEFAULTS" 2>/dev/null; echo "${WSDR_NODE_HUB:-}")
+    [ -z "$hub" ] || echo "hub set to: $hub (sudo wsdr-node hub auto: the one it paired with)"
     journalctl -u wsdr-node -n 5 --no-pager -o cat 2>/dev/null || true ;;
   logs) shift; exec journalctl -u wsdr-node "$@" ;;
   pair)
@@ -41,11 +45,10 @@ case "${1:-status}" in
     else systemctl restart wsdr-node; fi ;;
   hub)
     root; [ $# -eq 2 ] || { usage; exit 2; }
-    case "$2" in
+    case "$2" in # (the service checks the rest: wsdr-node status)
       auto) hub="" ;;
-      ws://*[!A-Za-z0-9.:/_-]*) echo "The hub is ws://HOST:8090 (letters, digits, . : - _)" >&2; exit 2 ;;
-      ws://*) hub="$2" ;;
-      *) echo "The hub is ws://HOST:8090, or auto" >&2; exit 2 ;;
+      ""|*[!A-Za-z0-9.:/_-]*) echo "The hub is HOST[:PORT] (letters, digits, . : - _), or auto" >&2; exit 2 ;;
+      *) hub="$2" ;;
     esac
     if grep -q '^WSDR_NODE_HUB=' "$DEFAULTS"; then
       sed -i "s|^WSDR_NODE_HUB=.*|WSDR_NODE_HUB=\"$hub\"|" "$DEFAULTS"

@@ -37,6 +37,8 @@ constexpr size_t kMaxMessage = 1 << 20;  // a row frame of the largest FFT fits
 constexpr size_t kMaxAuthMessage = 4096; // until the secret is proved
 constexpr int kMaxUnauthed = 16;         // hub: connections not yet authenticated
 constexpr auto kAuthTimeout = std::chrono::seconds(5);
+constexpr auto kPairWindow = std::chrono::seconds(120); // Add a node
+constexpr auto kMinAsk = std::chrono::seconds(60);      // left at least, once a node shows its code
 
 // Both ends: a peer that stops answering (pings included) is noticed within ~30 s.
 websocket::stream_base::timeout link_timeout() {
@@ -69,7 +71,7 @@ std::string hostname() {
 // A hub's beacon (lan.h), checked: its port, name and whether it is pairing
 struct Beacon {
   unsigned port = 0;
-  std::string name;
+  std::string hub, name;
   bool pairing = false;
 };
 std::optional<Beacon> parse_beacon(const char *p, size_t n) {
@@ -79,15 +81,18 @@ std::optional<Beacon> parse_beacon(const char *p, size_t n) {
   const auto v = b.find("wsdr_hub"), pt = b.find("port"), pa = b.find("pairing");
   if (v == b.end() || *v != 1 || pt == b.end() || !pt->is_number_unsigned() || *pt == 0u || *pt > 65535u)
     return std::nullopt;
-  const std::string *nm = str(b, "name");
-  return Beacon{pt->get<unsigned>(), nm ? nm->substr(0, 64) : "", pa != b.end() && pa->is_boolean() && pa->get<bool>()};
+  const std::string *nm = str(b, "name"), *hb = str(b, "hub");
+  return Beacon{pt->get<unsigned>(), hb ? hb->substr(0, 64) : "", nm ? nm->substr(0, 64) : "",
+                pa != b.end() && pa->is_boolean() && pa->get<bool>()};
 }
 
 } // namespace
 
-bool valid_hub_url(const std::string &url) {
-  const std::string p = "ws://";
-  if (url.rfind(p, 0) != 0 || url.size() == p.size() || url.find('/', p.size()) != std::string::npos)
+std::string hub_url(const std::string &url) { return url.rfind("ws://", 0) == 0 ? url : "ws://" + url; }
+
+bool valid_hub_url(const std::string &url_in) {
+  const std::string p = "ws://", url = hub_url(url_in);
+  if (url.size() == p.size() || url.find('/', p.size()) != std::string::npos)
     return false;
   const auto c = url.rfind(':');
   if (c < p.size())
@@ -97,8 +102,13 @@ bool valid_hub_url(const std::string &url) {
          std::stoi(port) > 0 && std::stoi(port) < 65536;
 }
 
-std::string load_or_create_node_id() {
-  const std::string f = config_dir() + "/node-id";
+long long wall_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// An id kept in config_dir()/file (made the first time)
+std::string load_or_create_id(const char *file) {
+  const std::string f = config_dir() + "/" + file;
   std::ifstream in(f);
   std::string id;
   if (std::getline(in, id) && id.size() >= 8 && id.size() <= 64)
@@ -107,6 +117,8 @@ std::string load_or_create_node_id() {
   std::ofstream(f) << id << "\n";
   return id;
 }
+
+std::string load_or_create_node_id() { return load_or_create_id("node-id"); }
 
 // ---------------------------------------------------------------------------------------------- hub
 
@@ -131,9 +143,11 @@ struct Hub::Impl {
     Stage stage = Stage::keyed;
   };
   bool pair_open = false;
+  bool pair_heard = false; // a node asked (or one not paired knocked) while it was open
   std::chrono::system_clock::time_point pair_until; // (wall clock: the UI shows the time left)
   std::optional<Request> req;
-  json pair_result; // {"what":"paired"|"refused"|"left"|"closed","name":N,"at_ms":T}: for the UI to say
+  json pair_result; // {"what":"paired"|"refused"|"left"|"timeout"|"closed","name":N,"at_ms":T}: for the UI to say
+  json stranger;    // {"node":ID,"name":N,"host":H,"at_ms":T}: the last node that tried to join, not paired here
 
   // A remote stream is an adapter, known by its efuse MAC wherever it is plugged (MULTISTATION.md), or
   // a node's stream while it holds no adapter ("NODE/N"). Its number stays while the hub runs.
@@ -148,7 +162,6 @@ struct Hub::Impl {
   std::map<std::string, std::map<int, int>> bound;            // node -> its stream -> hub stream
   std::map<std::string, std::shared_ptr<NodeSession>> nodes; // connected (authenticated) nodes
   std::map<std::string, std::chrono::steady_clock::time_point> clash_logged; // node-ids two hosts share: last logged
-  std::chrono::steady_clock::time_point unpaired_logged; // a node not paired: last logged (any node: once a minute)
   std::map<std::string, json> node_info;                     // node -> last {"type":"node",...}
   struct Pending {
     std::function<void(const json &)> reply;
@@ -162,7 +175,7 @@ struct Hub::Impl {
   bool rows_on = false;
 
   Impl(net::io_context &io, Callbacks c)
-      : io(io), id(random_hex(8)), cb(std::move(c)), acc(io), beacon(io), beacon_timer(io), accept_timer(io),
+      : io(io), id(load_or_create_id("hub-id")), cb(std::move(c)), acc(io), beacon(io), beacon_timer(io), accept_timer(io),
         pair_timer(io) {
     std::string err;
     keyring = load_keyring(err);
@@ -186,6 +199,8 @@ struct Hub::Impl {
   void close_window(const char *what);  // pairing closes (a request not yet accepted goes too)
   bool pair_msg(NodeSession &s, const json &j); // a pairing message before any secret; false closes the link
   void pair_lost(const NodeSession *s);
+  void arm_window(std::chrono::seconds d); // pairing open for d from now
+  void not_paired(const std::string &node, const std::string &name, const std::string &host);
 
   // The hub stream now on (node, node stream); -1 for a node stream out of range or when all are taken.
   int stream_for(const std::string &node, int ns) {
@@ -364,6 +379,8 @@ private:
   bool authenticate(const json &j) {
     const std::string *type = str(j, "type"), *n = str(j, "node"), *nn = str(j, "nonce"), *proof = str(j, "proof"),
                       *nm = str(j, "name");
+    if (_refused) // (told it is not paired: it hangs up)
+      return false;
     if (type && type->rfind("pair", 0) == 0)
       return _hub.pair_msg(*this, j);
     if (!type || *type != "auth" || !n || n->empty() || n->size() > 64 || !nn || !is_nonce(*nn) || !proof)
@@ -372,17 +389,16 @@ private:
     const auto &sock = beast::get_lowest_layer(_ws).socket();
     const std::string link = endpoint(sock.remote_endpoint(e1)) + ">" + endpoint(sock.local_endpoint(e2));
     const PairedNode *pn = _hub.paired(*n);
-    if (!pn) {
-      if (const auto now = std::chrono::steady_clock::now(); now - _hub.unpaired_logged > std::chrono::minutes(1)) {
-        _hub.unpaired_logged = now;
-        std::fprintf(stderr, "wsdr-studiod: hub: node %s (%s) is not paired with this hub (Fleet: Add a node)\n",
-                     n->c_str(), e1 ? "?" : sock.remote_endpoint(e1).address().to_string().c_str());
-      }
-      return false;
+    const std::string secret = pn ? pn->secret : ""; // (a copy: forget() may drop the entry later)
+    if (e1 || e2 || secret.empty() || !same_secret(*proof, node_proof(secret, _nonce, *nn, *n, link))) {
+      // not paired here (forgotten, or the hub's keyring is gone): told so, the same for an unknown node and a
+      // wrong proof (nothing to learn from it); the node only shows it
+      _refused = true;
+      _hub.not_paired(n->substr(0, 64), nm && !nm->empty() ? nm->substr(0, 64) : n->substr(0, 64), remote_host());
+      send_text(dump_safe({{"type", "not_paired"}}));
+      hold_until(std::chrono::steady_clock::now() + kAuthTimeout);
+      return true;
     }
-    const std::string secret = pn->secret; // (a copy: forget() may drop the entry later)
-    if (e1 || e2 || !same_secret(*proof, node_proof(secret, _nonce, *nn, *n, link)))
-      return false;
     host = sock.remote_endpoint(e1).address().to_string();
     if (!_hub.admit(*n, host))
       return false;
@@ -403,7 +419,7 @@ private:
   beast::flat_buffer _buf;
   std::deque<std::shared_ptr<const std::string>> _q; // text out (the front is being written)
   std::string _nonce;
-  bool _authed = false, _closed = false;
+  bool _authed = false, _closed = false, _refused = false;
 };
 
 namespace {
@@ -601,9 +617,12 @@ void Hub::Impl::row_from_node(const NodeSession &s, std::vector<uint8_t> &&frame
 
 json Hub::Impl::pairing_json() const {
   json nodes_ = json::array();
-  for (const auto &p : keyring)
-    nodes_.push_back({{"id", p.id}, {"name", p.name}, {"up", nodes.count(p.id) > 0}});
-  json r = {{"type", "pairing"}, {"open", pair_open}, {"nodes", nodes_}, {"request", nullptr}, {"result", pair_result}};
+  for (const auto &p : keyring) {
+    const auto up = nodes.find(p.id);
+    nodes_.push_back({{"id", p.id}, {"name", p.name}, {"up", up != nodes.end()}, {"host", up != nodes.end() ? up->second->host : ""}});
+  }
+  json r = {{"type", "pairing"}, {"open", pair_open}, {"nodes", nodes_}, {"request", nullptr}, {"result", pair_result},
+            {"stranger", stranger}};
   if (pair_open)
     r["until_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(pair_until.time_since_epoch()).count();
   if (req && req->stage != Stage::keyed)
@@ -616,8 +635,7 @@ void Hub::Impl::drop_request(const char *what) {
   if (!req)
     return;
   if (what)
-    pair_result = {{"what", what}, {"name", req->name},
-                   {"at_ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()}};
+    pair_result = {{"what", what}, {"name", req->name}, {"at_ms", wall_ms()}};
   const auto s = std::move(req->s);
   req.reset();
   if (s)
@@ -630,8 +648,25 @@ void Hub::Impl::close_window(const char *what) {
   if (req && req->stage != Stage::accepted) // (one already accepted finishes)
     drop_request(what);
   else if (!req && what)
-    pair_result = {{"what", what}, {"name", ""},
-                   {"at_ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()}};
+    pair_result = {{"what", what}, {"name", ""}, {"at_ms", wall_ms()}};
+  pairing_changed();
+}
+
+void Hub::Impl::arm_window(std::chrono::seconds d) {
+  pair_until = std::chrono::system_clock::now() + d;
+  pair_timer.expires_after(d); // (a wait already set ends: operation_aborted)
+  pair_timer.async_wait([this](beast::error_code ec) {
+    if (!ec)
+      close_window(req ? "timeout" : pair_heard ? "ended" : "closed");
+  });
+}
+
+void Hub::Impl::not_paired(const std::string &node, const std::string &name, const std::string &host) {
+  pair_heard = pair_heard || pair_open;
+  if (!stranger.is_object() || stranger["node"] != node || wall_ms() - stranger["at_ms"].get<long long>() > 60000)
+    std::fprintf(stderr, "wsdr-studiod: hub: node %s (%s) is not paired with this hub (Fleet: Add a node)\n", name.c_str(),
+                 host.c_str()); // (a node retries every 30 s: logged once a minute, shown while it knocks)
+  stranger = {{"node", node}, {"name", name}, {"host", host}, {"at_ms", wall_ms()}};
   pairing_changed();
 }
 
@@ -646,6 +681,7 @@ void Hub::Impl::pair_lost(const NodeSession *s) {
 bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
   const std::string type = *str(j, "type");
   if (type == "pair") {
+    pair_heard = pair_heard || pair_open;
     const std::string *n = str(j, "node"), *nm = str(j, "name"), *c = str(j, "commit");
     if (!n || n->empty() || n->size() > 64 || !c || !is_key(*c))
       return false;
@@ -668,6 +704,8 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
       return false;
     req->stage = Stage::asking;
     s.hold_until(std::chrono::steady_clock::now() + std::chrono::seconds(150)); // (the window ends it sooner)
+    if (pair_until < std::chrono::system_clock::now() + kMinAsk) // (time to compare the codes)
+      arm_window(kMinAsk);
     std::fprintf(stderr, "wsdr-studiod: hub: %s (%s) asks to pair, code %s\n", req->name.c_str(), req->host.c_str(),
                  req->secret.code.c_str());
     pairing_changed();
@@ -687,6 +725,8 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
       return false; // (the node is not told it is paired: it keeps no secret)
     }
     std::fprintf(stderr, "wsdr-studiod: hub: paired %s (%s)\n", req->name.c_str(), req->node.c_str());
+    if (stranger.is_object() && stranger["node"] == req->node) // (that one is paired now)
+      stranger = nullptr;
     s.send_text(dump_safe({{"type", "pair_saved"}})); // (the node keeps its secret now, and hangs up)
     s.hold_until(std::chrono::steady_clock::now() + kAuthTimeout);
     req->s.reset(); // (its link ends by itself: the message above still goes out)
@@ -697,20 +737,14 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
   return false;
 }
 
-constexpr auto kPairWindow = std::chrono::minutes(2);
-
 void Hub::pairing(bool open) {
   auto &im = *_impl;
   if (!open)
-    return im.close_window(im.req ? nullptr : "closed");
+    return im.close_window(nullptr); // (the user closed it: nothing to say)
   im.pair_open = true;
   im.pair_result = nullptr;
-  im.pair_until = std::chrono::system_clock::now() + kPairWindow;
-  im.pair_timer.expires_after(kPairWindow);
-  im.pair_timer.async_wait([&im](beast::error_code ec) {
-    if (!ec)
-      im.close_window("closed");
-  });
+  im.pair_heard = false;
+  im.arm_window(kPairWindow);
   im.pairing_changed();
 }
 
@@ -849,7 +883,7 @@ bool valid_pair_host(const std::string &h) {
 }
 
 bool pair_with_hub(const std::string &host_in, const std::string &node_id, const std::function<void(const json &)> &report,
-                   const std::function<bool(const std::string &secret, std::string &err)> &keep) {
+                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep) {
   json st = {{"state", "looking"}};
   const auto fail = [&](const std::string &msg) {
     st["state"] = "failed";
@@ -861,6 +895,7 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
     return fail("the hub: a name or address, [:PORT]");
   net::io_context io;
   std::string host = host_in, port = std::to_string(kLanPort), hub_name;
+  bool reached = false; // (a hub answered: a step that fails after this is not the firewall)
   if (const auto c = host.rfind(':'); c != std::string::npos && host.find(':') == c) // (HOST:PORT, not IPv6)
     port = host.substr(c + 1), host = host.substr(0, c);
   try {
@@ -896,7 +931,8 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
         found[h] = {bc->name.empty() ? h : bc->name, bc->port};
       }
       if (found.empty())
-        return fail("no hub is pairing: in the studio, Fleet, press Add a node (a hub on another network: give its address)");
+        return fail("no hub is pairing: in the studio, Fleet, press Add a node (a hub on another network: give its address; "
+                    "none heard at all: is UDP " + std::to_string(kLanPort) + " open on this host?)");
       if (found.size() > 1) {
         std::string l;
         for (const auto &[h, np] : found)
@@ -941,6 +977,7 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       return t ? *t : std::string();
     };
     const json ch = read(); // (the challenge, for nodes that join: its hub id)
+    reached = true;
     const std::string *hub_id = str(ch, "hub");
     if (!hub_id || hub_id->empty() || hub_id->size() > 64)
       return fail(host + " is not a wsdr-studio hub");
@@ -985,7 +1022,7 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
     if (type(read()) != "pair_saved") // (the hub keeps it first: a node never holds a secret its hub lacks)
       return fail(hub_name + " did not keep the pairing");
     beast::get_lowest_layer(ws).close(); // (the hub hangs up too)
-    if (std::string err; !keep(ps.secret, err))
+    if (std::string err; !keep(ps.secret, NodeHub{hub, hub_name, host, port}, err))
       return fail(err);
     st["state"] = "paired";
     report(st);
@@ -995,7 +1032,10 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       return fail(hub_name + " ended the pairing (time ran out, or it was cancelled)");
     const auto *se = dynamic_cast<const boost::system::system_error *>(&e); // (its words, not where it was thrown)
     return fail("cannot pair with " + (host.empty() ? std::string("a hub") : host + ":" + port) + ": " +
-                (se ? se->code().message() : std::string(e.what())));
+                (se ? se->code().message() : std::string(e.what())) +
+                (reached || host.empty() ? ""
+                 : se && se->code() == net::error::connection_refused ? " (nothing listens there: in its studio, Fleet, press Add a node)"
+                                                                       : " (is TCP " + port + " open in the hub PC's firewall?)"));
   }
 }
 
@@ -1013,30 +1053,36 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
   net::io_context &io;
   Server &srv;
   std::string secret, url, node_id, name;
+  NodeHub mine; // the hub it is paired with: the only one it dials (no id: paired before hubs were kept, any)
   tcp::resolver resolver;
   udp::socket listen_sock;
   net::steady_timer retry;
   std::shared_ptr<Conn> conn;
   std::string host, port, hub_id, hub_nonce, my_nonce;
+  std::string error;       // why the last dial failed (for /api/node); cleared once joined
+  bool not_paired = false; // the hub said it does not know this node
   int backoff_s = 1;
   bool busy = false; // dialling, or the link is up
   std::atomic<bool> adopted{false};
   udp::endpoint from;
   std::array<char, 512> beacon_buf{};
 
-  Impl(net::io_context &io, Server &srv, std::string s, std::string u, std::string id)
+  Impl(net::io_context &io, Server &srv, std::string s, NodeHub h, std::string u, std::string id)
       : io(io), srv(srv), secret(std::move(s)), url(std::move(u)), node_id(std::move(id)), name(hostname()),
-        resolver(io), listen_sock(io), retry(io) {}
+        mine(std::move(h)), resolver(io), listen_sock(io), retry(io) {}
 
   void start() {
     if (!url.empty()) { // (valid_hub_url checked it)
-      const std::string hp = url.substr(5);
+      const std::string hp = hub_url(url).substr(5);
       const auto c = hp.rfind(':');
       host = c == std::string::npos ? hp : hp.substr(0, c);
       port = c == std::string::npos ? std::to_string(kLanPort) : hp.substr(c + 1);
       connect();
       return;
     }
+    // its hub where it was last (another network's, too), and by its beacon wherever it is now
+    host = mine.host, port = mine.port;
+    connect();
     beast::error_code ec;
     listen_sock.open(udp::v4(), ec);
     if (!ec)
@@ -1047,7 +1093,8 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
       std::fprintf(stderr, "wsdr-studiod: cannot listen for a hub's beacon on UDP %u: %s\n", kLanPort, ec.message().c_str());
       return;
     }
-    std::fprintf(stderr, "wsdr-studiod: node %s: looking for a hub (UDP %u)\n", node_id.c_str(), kLanPort);
+    std::fprintf(stderr, "wsdr-studiod: node %s: looking for %s (UDP %u)\n", node_id.c_str(),
+                 mine.name.empty() ? "its hub" : mine.name.c_str(), kLanPort);
     listen_beacon();
   }
 
@@ -1055,31 +1102,32 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     listen_sock.async_receive_from(net::buffer(beacon_buf), from, [self = shared_from_this()](beast::error_code ec, size_t n) {
       if (ec == net::error::operation_aborted)
         return;
-      if (!ec && !self->busy && !self->secret.empty()) {
-        if (const auto b = parse_beacon(self->beacon_buf.data(), n)) {
-          self->host = self->from.address().to_string();
-          self->port = std::to_string(b->port);
+      const auto b = ec || self->busy || self->secret.empty() ? std::nullopt : parse_beacon(self->beacon_buf.data(), n);
+      if (b && (self->mine.id.empty() || b->hub == self->mine.id)) { // (only its own hub)
+        self->host = self->from.address().to_string(); // (the retry dials there too)
+        self->port = std::to_string(b->port);
+        if (std::chrono::steady_clock::now() >= self->retry.expiry()) // (no sooner than the retry)
           self->connect();
-        }
       }
       self->listen_beacon();
     });
   }
 
   void connect() {
-    if (secret.empty()) // (not paired: set_secret dials)
+    if (secret.empty() || busy || host.empty()) // (not paired: set_secret dials; nowhere yet: a beacon)
       return;
+    retry.cancel();
     busy = true;
     resolver.async_resolve(host, port, [self = shared_from_this()](beast::error_code ec, tcp::resolver::results_type r) {
       if (ec)
-        return self->failed("resolve: " + ec.message());
+        return self->failed(self->unreachable(ec));
       auto c = self->conn = std::make_shared<Conn>(self->io);
       beast::get_lowest_layer(c->ws).expires_after(std::chrono::seconds(5));
       beast::get_lowest_layer(c->ws).async_connect(r, [self, c](beast::error_code ec, const tcp::endpoint &) {
         if (c != self->conn)
           return;
         if (ec)
-          return self->failed("connect: " + ec.message());
+          return self->failed(self->unreachable(ec));
         auto &sock = beast::get_lowest_layer(c->ws);
         sock.expires_never();
         beast::error_code e1, e2;
@@ -1102,8 +1150,21 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     });
   }
 
+  std::string unreachable(const beast::error_code &ec) const {
+    return "cannot reach " + (mine.name.empty() ? std::string("the hub") : mine.name) + " at " + host + ":" + port + ": " +
+           ec.message() + (ec == net::error::connection_refused ? " (is its studio running?)"
+                                                                 : " (is its studio running? TCP " + port + " open in its firewall?)");
+  }
+
+  void reset_tries() { // (joined, or paired again)
+    backoff_s = 1;
+    error.clear();
+    not_paired = false;
+  }
+
   void failed(const std::string &why) {
     std::fprintf(stderr, "wsdr-studiod: hub link %s:%s: %s\n", host.c_str(), port.c_str(), why.c_str());
+    error = why;
     busy = false;
     hub_nonce.clear();
     if (const auto c = std::move(conn)) {
@@ -1111,10 +1172,9 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
       beast::error_code ignored;
       beast::get_lowest_layer(c->ws).socket().close(ignored); // (its handlers end with an error; they hold c)
     }
-    if (url.empty()) // rediscover: the next beacon dials again
-      return;
-    retry.expires_after(std::chrono::seconds(backoff_s));
+    const auto wait = std::chrono::seconds(not_paired ? 30 : backoff_s); // (not paired: until it is again)
     backoff_s = std::min(backoff_s * 2, 10);
+    retry.expires_after(wait);
     retry.async_wait([self = shared_from_this()](beast::error_code ec) {
       if (!ec)
         self->connect();
@@ -1142,6 +1202,9 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     const std::string *type = str(j, "type"), *nonce = str(j, "nonce"), *hub = str(j, "hub"), *proof = str(j, "proof");
     if (type && *type == "challenge" && hub_nonce.empty() && nonce && is_nonce(*nonce) && hub && !hub->empty() &&
         hub->size() <= 64) {
+      if (!mine.id.empty() && *hub != mine.id) // (its secret is for its own hub only)
+        return failed("another hub answers at " + host + ":" + port + ", not " + (mine.name.empty() ? std::string("its own") : mine.name) +
+                      " (its studio reset, or a new hub? pair again: sudo wsdr-node pair)");
       hub_nonce = *nonce;
       hub_id = *hub;
       my_nonce = random_hex(16);
@@ -1158,12 +1221,21 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
       });
       return;
     }
+    if (type && *type == "not_paired" && !hub_nonce.empty()) {
+      not_paired = true;
+      return failed("the hub does not know this node (forgotten there, or its studio was reset): sudo wsdr-node pair");
+    }
     if (type && *type == "welcome" && !hub_nonce.empty() && proof &&
         same_secret(*proof, hub_proof(secret, my_nonce, hub_nonce, hub_id, c->link))) {
       c->timer.cancel();
       conn.reset();
       hub_nonce.clear();
-      backoff_s = 1;
+      reset_tries();
+      if (mine.id != hub_id || mine.host != host || mine.port != port) { // (found at a new address: kept)
+        mine.id = hub_id, mine.host = host, mine.port = port;
+        if (std::string err; !save_node_hub(mine, err))
+          std::fprintf(stderr, "wsdr-studiod: %s\n", err.c_str());
+      }
       adopted = true;
       std::fprintf(stderr, "wsdr-studiod: node %s: joined hub %s at %s:%s\n", node_id.c_str(), hub_id.c_str(),
                    host.c_str(), port.c_str());
@@ -1180,8 +1252,8 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
   }
 };
 
-NodeLink::NodeLink(net::io_context &io, Server &srv, std::string secret, std::string hub_url, std::string node_id)
-    : _impl(std::make_shared<Impl>(io, srv, std::move(secret), std::move(hub_url), std::move(node_id))) {}
+NodeLink::NodeLink(net::io_context &io, Server &srv, std::string secret, NodeHub hub, std::string hub_url, std::string node_id)
+    : _impl(std::make_shared<Impl>(io, srv, std::move(secret), std::move(hub), std::move(hub_url), std::move(node_id))) {}
 NodeLink::~NodeLink() {
   beast::error_code ignored;
   _impl->retry.cancel();
@@ -1190,12 +1262,15 @@ NodeLink::~NodeLink() {
     beast::get_lowest_layer(_impl->conn->ws).socket().close(ignored);
 }
 void NodeLink::start() { _impl->start(); }
-void NodeLink::set_secret(std::string secret) {
-  _impl->secret = std::move(secret);
-  if (!_impl->url.empty() && !_impl->busy) {
-    _impl->retry.cancel();
-    _impl->connect();
-  }
+void NodeLink::set_secret(std::string secret, NodeHub hub) {
+  auto &im = *_impl;
+  im.secret = std::move(secret);
+  im.mine = std::move(hub);
+  im.reset_tries();
+  im.retry.cancel();
+  if (im.url.empty() && !im.busy) // (busy: a link up to the hub before; it dials this one once that ends)
+    im.host = im.mine.host, im.port = im.mine.port;
+  im.connect();
 }
 bool NodeLink::up() const { return _impl->adopted; }
 json NodeLink::state() const {
@@ -1204,6 +1279,12 @@ json NodeLink::state() const {
     j["host"] = _impl->host, j["port"] = _impl->port;
   if (!_impl->hub_id.empty())
     j["hub"] = _impl->hub_id;
+  if (!_impl->mine.name.empty())
+    j["name"] = _impl->mine.name;
+  if (!_impl->error.empty())
+    j["error"] = _impl->error;
+  if (_impl->not_paired)
+    j["not_paired"] = true;
   return j;
 }
 
