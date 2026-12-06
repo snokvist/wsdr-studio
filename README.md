@@ -137,7 +137,8 @@ The window needs at least 1280 × 720.
   **Sweep** (one dongle sweeps a range of channels; each sweep is a row of a heatmap); **Fleet** (this
   PC's dongles added to it and the nodes' share the channels you pick by a plan: Plan ▾ sets the channels,
   the step time and which dongles take part, with a preview of what it gives; a dongle can also sweep or
-  sit on channels of its own; docs/MULTISTATION.md). Switching
+  sit on channels of its own; docs/MULTISTATION.md; other Linux hosts and boards join as nodes with the
+  wsdr-node package: docs/NODE.md). Switching
   mode closes the old one (what the new mode does not show stops; only a recording that would end is
   asked about). Two views need two dongles. Beside the modes: what the colours show (the waterfall,
   the heatmap or Fleet's lanes): max or mean.

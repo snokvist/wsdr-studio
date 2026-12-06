@@ -1,0 +1,6 @@
+# wsdr-node settings (read by wsdr-node.service; after a change: sudo systemctl restart wsdr-node)
+# The hub: empty, the first whose beacon (UDP 8090) is heard; on another subnet, its address
+# (sudo wsdr-node hub ws://HOST:8090 sets it)
+WSDR_NODE_HUB=""
+# Other options for wsdr-studiod --node, e.g. --max-cont-msps 2.5 or --pid 0xc812 (lend only those)
+WSDR_NODE_ARGS=""

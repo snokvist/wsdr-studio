@@ -557,7 +557,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   // Always open one specific device (the first match when bus/port are not given), so caps can say
   // which one is open (a client that did not start it shows the right adapter).
   // (an adapter another stream has open is skipped, or refused when asked for by bus/port)
-  const auto key = [](int b, const std::string &p) { return std::to_string(b) + "-" + p; };
+  const auto key = claim_key;
   std::unique_lock<std::mutex> serial(_claims->open_mutex); // until this slot has claimed its adapter
   // a failure once 'opening' is shown: back to closed, with the reason (the view must not stay 'starting')
   const auto fail = [&](const char *kind, const std::string &msg) {
@@ -878,6 +878,11 @@ json Engine::caps() const {
     j["sweep"] = {{"max_centres", kSweepMaxCentres}, {"dwell_ms", {kSweepDwellMs[0], kSweepDwellMs[1]}}};
   }
   return j;
+}
+
+std::string Engine::state() const {
+  std::lock_guard<std::mutex> l(_sm);
+  return _state;
 }
 
 json Engine::status() const {

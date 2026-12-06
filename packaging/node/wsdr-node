@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# wsdr-node: this host's side of a wsdr-studio fleet (wsdr-node.service; docs/NODE.md).
+set -eu
+STATE=/var/lib/wsdr-node/wsdr-studio
+DEFAULTS=/etc/default/wsdr-node
+# the kernel's drivers for these adapters off (the file and modules the studio's README uses too)
+BLACKLIST=/etc/modprobe.d/wsdr-studio.conf
+MODS="rtw88_8822bu rtw88_8822cu"
+
+usage() {
+  cat <<USAGE
+usage: wsdr-node status                 running? joined? which hub?
+       wsdr-node logs [-f]              its log
+       sudo wsdr-node token FILE        join with the hub's secret (its ~/.config/wsdr-studio/lan-token)
+       sudo wsdr-node hub URL|auto      the hub: ws://HOST:8090, or auto (its beacon)
+       sudo wsdr-node blacklist on|off  keep the kernel's Wi-Fi drivers off these adapters
+USAGE
+}
+root() { [ "$(id -u)" = 0 ] || { echo "Run it with sudo" >&2; exit 1; }; }
+
+case "${1:-status}" in
+  status)
+    if [ "$(systemctl show -p ConditionResult --value wsdr-node)" = no ]; then
+      echo "wsdr-node: waiting for the hub's secret: sudo wsdr-node token FILE"
+    else
+      echo "wsdr-node: $(systemctl is-active wsdr-node || true)"
+    fi
+    # shellcheck disable=SC1090
+    echo "hub: $(. "$DEFAULTS" 2>/dev/null; echo "${WSDR_NODE_HUB:-auto (beacon)}")"
+    journalctl -u wsdr-node -n 5 --no-pager -o cat 2>/dev/null || true ;;
+  logs) shift; exec journalctl -u wsdr-node "$@" ;;
+  token)
+    root; [ $# -eq 2 ] && [ -f "$2" ] || { usage; exit 2; }
+    install -d -m 0700 -o wsdr-node -g wsdr-node /var/lib/wsdr-node "$STATE"
+    install -m 0600 -o wsdr-node -g wsdr-node "$2" "$STATE/lan-token"
+    systemctl restart wsdr-node && echo "Secret set: joining (wsdr-node status)" ;;
+  hub)
+    root; [ $# -eq 2 ] || { usage; exit 2; }
+    case "$2" in
+      auto) hub="" ;;
+      ws://*[!A-Za-z0-9.:/_-]*) echo "The hub is ws://HOST:8090 (letters, digits, . : - _)" >&2; exit 2 ;;
+      ws://*) hub="$2" ;;
+      *) echo "The hub is ws://HOST:8090, or auto" >&2; exit 2 ;;
+    esac
+    if grep -q '^WSDR_NODE_HUB=' "$DEFAULTS"; then
+      sed -i "s|^WSDR_NODE_HUB=.*|WSDR_NODE_HUB=\"$hub\"|" "$DEFAULTS"
+    else
+      echo "WSDR_NODE_HUB=\"$hub\"" >> "$DEFAULTS"
+    fi
+    systemctl restart wsdr-node && echo "Hub: ${hub:-auto (beacon)}" ;;
+  blacklist)
+    root
+    case "${2:-}" in
+      on) for m in $MODS; do echo "blacklist $m"; done > "$BLACKLIST"
+          for m in $MODS; do modprobe -r "$m" 2>/dev/null || true; done
+          echo "On: the kernel's drivers stay off these adapters ($BLACKLIST)" ;;
+      off) rm -f "$BLACKLIST"; echo "Off (back at the next plug or boot)" ;;
+      *) usage; exit 2 ;;
+    esac ;;
+  -h|--help|help) usage ;;
+  *) usage; exit 2 ;;
+esac

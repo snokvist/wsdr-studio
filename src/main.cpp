@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -275,6 +276,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   studio::Spectrum::measure_in_child = true; // (this program answers --measure-fft, above)
+  studio::Spectrum::wisdom_dir = studio::cache_dir();
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
@@ -559,6 +561,24 @@ int main(int argc, char **argv) {
     pl.event = {{"type", "plan"}, {"on", false}, {"version", pl.version}};
     srv->broadcast_text(dump_safe(pl.event));
   };
+  // An open in a stream that is not there yet makes it, and takes it away again when the open fails (an
+  // engine holds a ~32 MiB ring and 4 threads: failed opens must not pile them up). The reply comes on the
+  // engine's thread; the I/O thread removes a failed one.
+  const auto open_new = [&](int stream, json cmd, std::function<void(const json &)> reply) {
+    add_engine(stream);
+    srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
+    Engine *const made = engs[stream].get();
+    made->submit(std::move(cmd), [&, reply = std::move(reply), stream, made](const json &r) {
+      reply(r);
+      if (r.value("type", "") == "error")
+        net::post(io, [&, stream, made] {
+          if (const auto it = engs.find(stream); it != engs.end() && it->second.get() == made && !made->caps().value("open", false)) {
+            engs.erase(it);
+            srv->broadcast_text(tagged({{"type", "caps"}, {"open", false}}, stream));
+          }
+        });
+    });
+  };
   Server::Handlers h;
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
@@ -719,22 +739,7 @@ int main(int argc, char **argv) {
       if (!engs.count(stream)) {
         if (name != "open")
           return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
-        add_engine(stream);
-        srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
-        // an open that fails takes the stream away again (an engine holds a ~32 MiB ring and 4 threads:
-        // failed opens must not pile them up); its reply comes on the engine's thread, the I/O thread
-        // removes it
-        Engine *const made = engs[stream].get();
-        return made->submit(std::move(cmd), [&, reply, stream, made](const json &r) {
-          reply(r);
-          if (r.value("type", "") == "error")
-            net::post(io, [&, stream, made] {
-              if (const auto it = engs.find(stream); it != engs.end() && it->second.get() == made && !made->caps().value("open", false)) {
-                engs.erase(it);
-                srv->broadcast_text(tagged({{"type", "caps"}, {"open", false}}, stream));
-              }
-            });
-        });
+        return open_new(stream, std::move(cmd), reply);
       }
       // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
       engs[stream]->submit(std::move(cmd), reply);
@@ -775,7 +780,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "wsdr-studiod: cannot write %s (a second launch will not find this one)\n",
                  instance_file().c_str());
   std::fprintf(stderr, "wsdr-studiod: serving http://127.0.0.1:%u/ from %s\n", srv->port(), so.webroot.c_str());
-  if (a.pid) // (no client is there yet for the reply: a failure goes to stderr and the view's status)
+  if (a.pid && !a.node) // (no client is there yet for the reply: a failure goes to stderr and the view's status)
     eng->submit(open_cmd(a), [eng](const json &r) {
       if (r.value("type", "") != "error")
         return;
@@ -783,6 +788,69 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "wsdr-studiod: %s\n", msg.c_str());
       eng->note_failure(msg);
     });
+
+  // A node lends its adapters (those of --pid, when given) while it is joined to a hub: one plugged in and
+  // held by no stream opens in a fleet stream (kSlots..: a closed one again, else a new one); the hub's plan
+  // then tunes it. Looked for every 3 s (a replug, a new one), the USB scan off the I/O thread; one whose
+  // open failed (in use) is tried again after 30 s. 30 s without the hub closes them (a link that drops
+  // for a moment keeps them; with no fleet they would load the host, and its USB, for nothing).
+  net::steady_timer lend_timer(io);
+  std::map<std::string, std::chrono::steady_clock::time_point> lend_after; // claim key: not tried before
+  std::chrono::steady_clock::time_point hub_seen = std::chrono::steady_clock::now();
+  std::future<void> lend_scan; // a scan under way
+  const auto lend_stream = [&]() -> int { // a closed fleet stream, else the first number free; -1: none
+    for (const auto &[i, e] : engs)
+      if (i >= kSlots && e->state() == "closed")
+        return i;
+    for (int s = kSlots; s < kMaxStreams; s++)
+      if (!engs.count(s))
+        return s;
+    return -1;
+  };
+  const auto lend_open = [&](const std::vector<DeviceInfo> &devs) { // (I/O thread)
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto &d : devs) {
+      const std::string k = claim_key(d.bus, d.port);
+      if ((a.pid && d.pid != a.pid) || !d.can_open || claims->held(k) || now < lend_after[k])
+        continue;
+      const int s = lend_stream();
+      if (s < 0 || !link || !link->up())
+        return;
+      lend_after[k] = now + std::chrono::seconds(30);
+      const json cmd = {{"cmd", "open"}, {"pid", d.pid}, {"bus", d.bus}, {"port", d.port}, {"freq", d.five_ghz_only ? 5190e6 : 2437e6}};
+      const auto said = [k](const json &r) {
+        if (r.value("type", "") == "error")
+          std::fprintf(stderr, "wsdr-studiod: adapter at %s: %s\n", k.c_str(), r.value("msg", "").c_str());
+      };
+      if (engs.count(s))
+        engs[s]->submit(cmd, said);
+      else
+        open_new(s, cmd, said);
+      return; // (one a look: a closed stream reused shows "opening" only once its engine takes the open)
+    }
+  };
+  std::function<void()> lend = [&] {
+    const auto now = std::chrono::steady_clock::now();
+    if (link && link->up()) {
+      hub_seen = now;
+      if (lend_stream() >= 0 && (!lend_scan.valid() || lend_scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready))
+        lend_scan = std::async(std::launch::async, [&] {
+          auto devs = scan_devices();
+          net::post(io, [&, devs = std::move(devs)] { lend_open(devs); });
+        });
+    } else if (now - hub_seen > std::chrono::seconds(30)) {
+      for (const auto &[i, e] : engs)
+        if (i >= kSlots && e->state() != "closed")
+          e->submit({{"cmd", "close"}}, nullptr);
+    }
+    lend_timer.expires_after(std::chrono::seconds(3));
+    lend_timer.async_wait([&](const boost::system::error_code &ec) {
+      if (!ec)
+        lend();
+    });
+  };
+  if (a.node)
+    lend();
 
   net::signal_set sig(io, SIGINT, SIGTERM, SIGHUP); // SIGHUP: the terminal closed; finalise cleanly
   sig.async_wait([&](const boost::system::error_code &, int) { io.stop(); });

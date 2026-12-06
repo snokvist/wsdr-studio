@@ -763,7 +763,7 @@ export function BandView(p: {
   // this PC's adapters not in the fleet (views A and B are closed while it shows)
   const inFleet = new Set([...fleet.map((x) => x.key), ...opening.current.values()]);
   const free = p.devices.filter((d) => d.can_open && !inFleet.has(devKey(d)));
-  const SETUP = 'Let other PCs join this fleet:\n1. Start this studio with --hub (it listens on TCP/UDP 8090 on the LAN).\n2. Copy ~/.config/wsdr-studio/lan-token from this PC to the same place on each other PC.\n3. On each other PC run: wsdr-studiod --node   (it finds this hub by its beacon; or --node-url ws://THIS-PC:8090)';
+  const SETUP = 'Let other PCs and boards join this fleet:\n1. Start this studio with --hub (it listens on TCP/UDP 8090 on the LAN).\n2. On each of them install the wsdr-node package (docs/NODE.md): sudo apt install ./wsdr-node_<version>_<arch>.deb\n3. Copy ~/.config/wsdr-studio/lan-token from this PC to it, and there run: sudo wsdr-node token lan-token\n   (it finds this hub by its beacon; on another subnet: sudo wsdr-node hub ws://THIS-PC:8090)';
 
   const list = shown();
   return (

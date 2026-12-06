@@ -26,6 +26,7 @@ bool same_secret(const std::string &a, const std::string &b); // constant time f
 // ~/.config/wsdr-studio (XDG_CONFIG_HOME respected), created 0700 when missing.
 std::string config_dir();
 std::string default_lan_token_file(); // config_dir() + "/lan-token"
+std::string cache_dir();              // ~/.cache/wsdr-studio (XDG_CACHE_HOME respected); not created here
 bool is_nonce(const std::string &s);  // 32..128 lowercase hex digits
 // The secret in path (one line, at least 32 characters). create: make it (0600, its directory 0700) when
 // missing. false + err when it is missing (and not created), unreadable, too short or readable by others.

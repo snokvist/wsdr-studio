@@ -307,7 +307,8 @@ static void test_row_golden() {
   CHECK(decode_row(fr.data(), fr.size(), d) && d.stream == 1 && d.path == 1 && d.gapped && d.offset && d.gen == 7 && d.seq == 258);
   CHECK(d.step == 3 && d.pass == 2 && !d.step_row);
   CHECK(d.bins == 4 && d.t == 1.5 && d.t_utc == 1700000000.25 && d.f0 == 5180e6 && d.df == 4000);
-  CHECK(std::abs(d.avg[1] + 100.f) <= kDbStep / 2 + 1e-3f && d.max[3] == kDbMin + 255 * kDbStep); // (clamped at the top)
+  // (clamped at the top; not ==: arm64 fuses the decoder's multiply-add, a last bit apart)
+  CHECK(std::abs(d.avg[1] + 100.f) <= kDbStep / 2 + 1e-3f && std::abs(d.max[3] - (kDbMin + 255 * kDbStep)) < 1e-3f);
   const auto f9 = encode_row(r, {1.5, 0, 9}); // a stream past A and B, not sweeping
   CHECK(decode_row(f9.data(), f9.size(), d) && d.stream == 9 && d.step == -1 && d.pass == 0);
 }
