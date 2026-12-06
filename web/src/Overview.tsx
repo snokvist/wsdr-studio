@@ -87,7 +87,7 @@ export function Overview() {
     // the merged peak (within HEARD_MS)
     cnt: new Uint8Array(N), a: new Int16Array(N), b: new Int16Array(N), peak: new Float32Array(N),
     laneImg: null as ImageData | null, rowImg: null as ImageData | null, cellCol: new Uint32Array(N),
-    up: false, lost: 0, fatal: '', // the socket; when it went down; why it gave up (the app was updated)
+    up: false, lost: 0, fatal: '', reloads: false, // the socket; when it went down; why it gave up (the app was updated); a reload is due
     raf: 0, drawn: 0, mean: false,
   });
   const [lanesMode, setLanesMode] = useState<'max' | 'mean'>(lanesParam);
@@ -146,11 +146,12 @@ export function Overview() {
         // a sweep's pass: how long one takes (its value holds that long in the waterfall)
         const ps = t.pass.get(r.slot) ?? { pass: -1, at: 0, revisit: 0 };
         t.pass.set(r.slot, ps);
-        if (r.pass >= 0 && r.pass !== ps.pass) {
+        if (r.step < 0) [ps.pass, ps.revisit] = [-1, 0]; // (not sweeping: its row is whole each time)
+        else if (r.pass !== ps.pass) {
           const now = Date.now();
           if (ps.pass >= 0) ps.revisit = ps.revisit ? 0.7 * ps.revisit + 0.3 * (now - ps.at) : now - ps.at;
           [ps.pass, ps.at] = [r.pass, now];
-        } else if (r.pass < 0) ps.revisit = 0;
+        }
         if (!w) return;
         // (only the cells this row wrote: a notch or a cell between banks keeps another adapter's value)
         for (let k = w.k0; k <= w.k1; k++) {
@@ -169,6 +170,7 @@ export function Overview() {
         setTick((x) => x + 1);
         const last = Number(sessionStorage.getItem('wsdr-overview-reload') ?? 0);
         if (Date.now() - last > 60_000) {
+          t.reloads = true;
           sessionStorage.setItem('wsdr-overview-reload', String(Date.now()));
           setTimeout(() => location.reload(), 3000);
         }
@@ -176,7 +178,12 @@ export function Overview() {
       connection: (up) => {
         const t = st.current;
         t.up = up;
-        if (!up) t.lost = Date.now();
+        if (!up) {
+          t.lost = Date.now();
+          // (the app may come back without some: each open one says so again, in its caps)
+          for (const s of t.stations.values()) s.open = false;
+          t.pass.clear();
+        }
         // (each time the socket comes up: the hub's nodes send rows while someone watches)
         if (up) void h.request('fleet', { watch: true }).catch(() => {});
         setTick((x) => x + 1);
@@ -185,7 +192,7 @@ export function Overview() {
         const t = st.current;
         if (e.type === 'plan') {
           t.planOn = !!e.on;
-          t.plan = e.on && Array.isArray(e.stretches) ? e.stretches.map(([a, b]: [number, number]) => [a / 1e6, b / 1e6]) : [];
+          t.plan = e.on && Array.isArray(e.assignments) ? e.assignments.map((a: { lo: number; hi: number }) => [a.lo / 1e6, a.hi / 1e6]) : [];
           return;
         }
         if (typeof e.slot === 'number') stationEvent(station(e.slot), e);
@@ -523,9 +530,10 @@ export function Overview() {
     [o[i], o[j]] = [o[j], o[i]];
     setLayout({ ...layout, order: o });
   };
-  // the divider between places j and j+1 sizes the area above it, or the one below when that is the waterfall
+  // the divider between places j and j+1 sizes the area above it, or below it when the waterfall (which
+  // takes the rest) is above: each divider its own area
   const resized = (j: number, dy: number, base: Layout, nLanes: number): Layout => {
-    const up = base.order[j], target = up !== 'wf' ? up : base.order[j + 1], sign = up !== 'wf' ? 1 : -1;
+    const below = base.order.indexOf('wf') <= j, target = base.order[below ? j + 1 : j], sign = below ? -1 : 1;
     if (target === 'spec') return { ...base, spec: clamp(base.spec + (sign * dy) / geo.em, ...SIZE.spec) };
     if (target === 'lanes') return { ...base, lane: clamp(base.lane + (sign * dy) / geo.em / Math.max(1, nLanes), ...SIZE.lane) };
     return base;
@@ -539,13 +547,15 @@ export function Overview() {
 
   // ---- what the text says (once a second, and on a move)
   const t = st.current, now = Date.now(), list = shown(now), { w: plotW, em } = geo;
+  // (a node's adapters all carry its name: where two shown do, each goes by its MAC's end, as this PC's)
+  const nameOf = (s: Station) => (s.mac && list.some((o) => o !== s && o.name === s.name) ? `…${s.mac.slice(-5)}` : s.name);
   const rows = t.lanes.filter((r) => r.kind !== 'ad' || list.includes(r.s)), laneH = layout.lane * em;
   const lastRow = Math.max(0, ...[...t.stations.values()].map((s) => s.last));
   const live = t.up && !t.fatal && (list.length > 0 || [...t.stations.values()].some((s) => s.open));
   const stalled = live && now - lastRow > STALL_MS;
   const status = t.fatal ? 'Updated' : !t.up ? 'No connection' : !live ? 'Not running'
     : `${t.planOn ? 'Fleet' : list.some((s) => s.sweeping) ? 'Sweep' : 'Live'} · ${list.length} adapter${list.length === 1 ? '' : 's'}`;
-  const age = !t.up ? (t.lost ? `no data since ${hhmmss(t.lost)}` : '') : stalled ? `no data for ${Math.round((now - lastRow) / 1000)} s` : '';
+  const age = !t.up ? (t.lost ? `no data since ${hhmmss(t.lost)}` : '') : stalled ? (lastRow ? `no data for ${Math.round((now - lastRow) / 1000)} s` : 'no data yet') : '';
   const pxPerMHz = plotW * ax.sc;
   const chEm = (pxPerMHz * 20) / em, chs = CH5.filter((c, i) => ax.partOf(mhzOf(c)) && (chEm >= 2.2 || i % (chEm >= 1.1 ? 2 : chEm >= 0.55 ? 4 : 8) === 0));
   const ch24 = (pxPerMHz * 25 >= 2.2 * em ? CH24 : [6]).filter((c) => ax.partOf(mhzOf(c))); // (as the 5 GHz ones: only those on the axis)
@@ -555,7 +565,7 @@ export function Overview() {
     .filter((f) => ax.X(f) <= 1 - (2.5 * em) / Math.max(1, plotW)); // (none under "MHz")
   const pctOf = (s: Station) => (s.gapped ? ` ${gappedPct(s.fs, s.usb3, s.shipUs)} %` : '');
   const laneName = (r: Lane, i: number) =>
-    (r.kind === 'all' ? 'all' : r.kind === 'diff' ? t.apart || 'difference' : r.s.name + pctOf(r.s)) + (i === 0 ? ` · ${lanesMode}` : '');
+    (r.kind === 'all' ? 'all' : r.kind === 'diff' ? t.apart || 'difference' : nameOf(r.s) + pctOf(r.s)) + (i === 0 ? ` · ${lanesMode}` : '');
   const busiest = !list.length ? [] : [...CH24, ...CH5]
     .map((c) => ({ c, f: mhzOf(c) }))
     // (a channel no adapter listens to any more keeps its last share: only those heard within HEARD_MS)
@@ -577,15 +587,15 @@ export function Overview() {
     const [a, b] = list.filter((s) => now - s.at[k] < PAIR_MS && Number.isFinite(s.val[k])); // (as the difference lane)
     const g = list.find((s) => s.gapped && now - s.at[k] < HEARD_MS);
     readout = {
-      x: geo.off + ax.X(hover) * plotW,
+      x: geo.off + ax.X(hover + 0.5) * plotW, // (the cell's centre, as the spectrum's line)
       head: `${hover} MHz${ch ? ` · ch ${ch}` : ''}`,
       rows: [
-        ...list.map((s): [string, string, string] => [s.name, fmt(now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(s)]),
+        ...list.map((s): [string, string, string] => [nameOf(s), fmt(now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(s)]),
         ['max', fmt(t.peak[k]), '#8d99a8'],
       ],
       note: [
-        a && b ? `${a.name} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${b.name} here.` : '',
-        g ? `${g.name} hears${pctOf(g)} of the time (gapped).` : '',
+        a && b ? `${nameOf(a)} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${nameOf(b)} here.` : '',
+        g ? `${nameOf(g)} hears${pctOf(g)} of the time (gapped).` : '',
       ].filter(Boolean).join(' '),
     };
   }
@@ -670,7 +680,7 @@ export function Overview() {
           <section className="ov-row ov-area" aria-label="Lanes" style={{ order: 2 + 2 * at('lanes'), flex: 'none', height: `${Math.max(1, rows.length) * layout.lane}em`, visibility: rows.length ? 'visible' : 'hidden' }}>
             <span />
             <div className="ov-cell">
-              <canvas ref={lnRef} role="img" aria-label={`Lanes, ${lanesMode} per MHz: ${rows.map((r) => (r.kind === 'ad' ? r.s.name : r.kind)).join(', ')}`} />
+              <canvas ref={lnRef} role="img" aria-label={`Lanes, ${lanesMode} per MHz: ${rows.map((r) => (r.kind === 'ad' ? nameOf(r.s) : r.kind)).join(', ')}`} />
               {tools('lanes', (
                 <span className="ov-seg" role="radiogroup" aria-label="The lanes and the waterfall show">
                   {(['max', 'mean'] as const).map((v) => (
@@ -695,7 +705,7 @@ export function Overview() {
               ))}
               {tools('wf')}
             </div>
-            <div className="ov-t"><span>{t.up ? 'now' : hhmmss(t.lost)}</span><span>−5 min</span></div>
+            <div className="ov-t"><span>now</span><span>−5 min</span></div>
           </section>
           <div className="ov-row ov-mhz">
             <span />
@@ -717,7 +727,7 @@ export function Overview() {
           <div className="ov-overlay">
             <div>
               <div className="ov-overlay-head">{t.fatal ? 'wsdr-studio was updated' : !t.up ? 'No connection to wsdr-studio' : 'Nothing is running'}</div>
-              <div>{t.fatal ? 'This page reloads to match it (or reload it yourself).' : !t.up ? 'Is the app open on this PC? This page tries again every few seconds.' : 'Start a sweep or the fleet in the wsdr-studio app. This page follows it by itself.'}</div>
+              <div>{t.fatal ? (t.reloads ? 'This page reloads to match it.' : 'Reload this page to match it.') : !t.up ? 'Is the app open on this PC? This page tries again every few seconds.' : 'Start a sweep or the fleet in the wsdr-studio app. This page follows it by itself.'}</div>
             </div>
           </div>
         )}

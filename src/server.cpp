@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <set>
 #include <filesystem>
 
 namespace studio {
@@ -29,6 +30,14 @@ constexpr size_t kMaxQueuedBinary = 32;
 constexpr size_t kMaxQueuedTap = 4; // a tap's frames (video fields, ~260 KB each) wait in a queue of their own:
                                     // a slow page skips fields, never spectrum rows, for them
 constexpr size_t kMaxQueuedText = 1024; // a client this far behind is dropped
+
+// The text a view (/ws/view, no token) gets: the state the overview draws and the answers to its watch
+// commands. Never what the decoders found (wifi, tap, ...: devices' and networks' names and addresses).
+bool view_may_see(const std::string &text) {
+  static const std::set<std::string> kTypes = {"hello", "caps", "settings", "status", "plan", "ack", "error"};
+  const nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+  return j.is_object() && j.contains("type") && j["type"].is_string() && kTypes.count(j["type"].get<std::string>());
+}
 
 bool host_ok(const ServerOptions &o, beast::string_view host) {
   const std::string p = ":" + std::to_string(o.port);
@@ -132,6 +141,8 @@ public:
       return;
     if (bin && (!_rows || (_rows_only && !is_row(bin->data(), bin->size()))))
       return; // (rows paused by the client; an adopted link or a view carries no taps' frames)
+    if (text && _view && !view_may_see(*text))
+      return;
     if (text && _q.size() >= kMaxQueuedText) {
       close();
       beast::error_code ignored;

@@ -279,7 +279,7 @@ instance: security gates, protocol, a retune, and a recording.
 The backend listens on 127.0.0.1 only and checks every request's `Host` header against DNS rebinding.
 - **The WebSocket** needs the per-launch session token (`?t=`), and a browser's `Origin` must be the
   app's own. The overview's `/ws/view` needs no token, as `GET /api` (state for anyone on this PC):
-  it only receives (spectrum rows and state, no video or frames) and may send nothing but the
+  it only receives (spectrum rows and state, no video, decoded frames or home folder) and may send nothing but the
   fleet and rows watch commands.
 - **The token is never in a page URL, on a command line or in an HTTP response.** The backend prints
   it once on a private pipe to the Electron shell, which hands it to its own page over IPC (the page

@@ -30,7 +30,8 @@ test('makeAxis: two ranges, each MHz the same width, a break between', () => {
   assert.ok(Math.abs(ax.X(6165) - 1) < 1e-12);
   assert.equal(ax.fAt((p24.x1 + p5.x0) / 2), null); // (in the break)
   assert.equal(ax.X(3000), p5.x0); // (between them: the next part's start)
-  assert.equal(ax.fAt(1), 6165);
+  assert.equal(ax.fAt(1), 6164); // (the last cell)
+  assert.equal(ax.fAt(ax.X(5500.7)), 5500); // (the cell it is in, not the nearest MHz)
 });
 
 test('makeAxis: nothing covered shows 5 GHz', () => {

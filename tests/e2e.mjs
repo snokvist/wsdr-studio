@@ -62,10 +62,13 @@ check((await upgrade('/ws/view', { Origin: 'https://evil.example' })) === 403, '
 check((await get('/overview')).status === 200, 'the overview page served at /overview');
 {
   const v = new WebSocket(`ws://127.0.0.1:${port}/ws/view`);
-  const answers = new Map();
+  const answers = new Map(), types = new Set();
+  let hello = null;
   v.onmessage = (m) => {
     if (typeof m.data !== 'string') return;
     const e = JSON.parse(m.data);
+    types.add(e.type);
+    if (e.type === 'hello') hello = e;
     if (e.id) answers.set(e.id, e);
   };
   await Promise.race([new Promise((r) => (v.onopen = r)), deadline(3000, '/ws/view open')]);
@@ -76,6 +79,9 @@ check((await get('/overview')).status === 200, 'the overview page served at /ove
     const a = answers.get(i + 1), watch = cmd === 'fleet' || cmd === 'rows';
     check(watch ? a?.type === 'ack' : a?.type === 'error' && a.kind === 'view_only', `/ws/view ${cmd} -> ${watch ? 'ack' : 'refused (view_only)'}`);
   });
+  const seen = [...types].filter((x) => !['hello', 'caps', 'settings', 'status', 'plan', 'ack', 'error'].includes(x));
+  check(!seen.length, `/ws/view gets only the overview's state (not: ${seen.join(', ') || 'none'})`);
+  check(hello && hello.home === '', '/ws/view hello carries no home folder');
   v.close();
 }
 for (const p of ['/api/session', '/api/launch-key', `/api/session?t=${token}`])

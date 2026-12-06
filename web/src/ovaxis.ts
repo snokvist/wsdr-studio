@@ -13,7 +13,7 @@ export type Axis = {
   parts: Part[]; sc: number; // the share of the width per MHz
   cells: Int32Array; // every MHz cell on it (its lower edge), part by part
   X: (f: number) => number; // 0..1 (out of every part: the nearest end)
-  fAt: (x: number) => number | null; // the MHz at x (null: in a break)
+  fAt: (x: number) => number | null; // the MHz cell x is in: its lower edge, a..b-1 (null: in a break)
   partOf: (f: number) => Part | undefined;
 };
 
@@ -33,7 +33,7 @@ export function makeAxis(ranges: [number, number][]): Axis {
   };
   const fAt = (x: number) => {
     const p = parts.find((q) => x >= q.x0 && x <= q.x1);
-    return p ? Math.min(p.b, Math.round(p.a + (x - p.x0) / sc)) : null;
+    return p ? Math.min(p.b - 1, Math.floor(p.a + (x - p.x0) / sc + 1e-9)) : null; // (1e-9: an edge on its cell)
   };
   const cells = Int32Array.from(parts.flatMap((p) => Array.from({ length: p.b - p.a }, (_, i) => p.a + i)));
   return { parts, sc, cells, X, fAt, partOf };

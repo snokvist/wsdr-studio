@@ -833,7 +833,7 @@ int main(int argc, char **argv) {
     std::weak_ptr<WsClient> w = c;
     const bool view = Server::is_view(c); // (the overview: no USB scan for it)
     const char *home = std::getenv("HOME");
-    srv->send_text(w, json{{"type", "hello"}, {"version", kProtocolVersion}, {"app", "wsdr-studio"}, {"home", home ? home : ""},
+    srv->send_text(w, json{{"type", "hello"}, {"version", kProtocolVersion}, {"app", "wsdr-studio"}, {"home", home && !view ? home : ""},
                            {"slots", kSlots}, {"streams", streams()}, {"max_streams", kMaxStreams}}.dump());
     if (!view)
       engs[0]->submit({{"cmd", "scan"}}, nullptr); // broadcasts "devices"; USB enumeration stays off the I/O thread
