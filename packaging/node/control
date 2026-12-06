@@ -1,0 +1,11 @@
+Package: wsdr-node
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: wsdr-studio <https://github.com/snokvist/wsdr-studio>
+Depends: libc6 (>= 2.35), libusb-1.0-0, libfftw3-single3, systemd, passwd
+Section: hamradio
+Priority: optional
+Homepage: https://github.com/snokvist/wsdr-studio
+Description: lends this host's wifi-sdr adapters to a wsdr-studio hub
+ Runs wsdr-studiod as a fleet node (wsdr-node.service): the hub's Fleet view plans, tunes and shows this
+ host's RTL8812BU / 8812CU / 8812EU adapters over the LAN.

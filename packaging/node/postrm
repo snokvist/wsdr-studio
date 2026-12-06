@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+[ -d /run/systemd/system ] && systemctl daemon-reload || true
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  rm -f /etc/modprobe.d/wsdr-node.conf
+fi
+if [ "$1" = purge ]; then
+  rm -rf /var/lib/wsdr-node /var/cache/wsdr-node
+  getent passwd wsdr-node >/dev/null && userdel wsdr-node || true
+fi

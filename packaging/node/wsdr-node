@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# wsdr-node: this host's side of a wsdr-studio fleet (wsdr-node.service).
+set -eu
+STATE=/var/lib/wsdr-node/wsdr-studio
+DEFAULTS=/etc/default/wsdr-node
+BLACKLIST=/etc/modprobe.d/wsdr-node.conf
+MODS="rtw88_8822bu rtw88_8822cu rtw88_8821cu 88x2cu" # (the kernel's drivers for our adapters)
+
+usage() {
+  cat <<USAGE
+usage: wsdr-node status              is it running, joined, which hub
+       wsdr-node logs [-f]           its log (journalctl)
+       sudo wsdr-node token FILE     join with the hub's secret (its ~/.config/wsdr-studio/lan-token)
+       sudo wsdr-node hub URL|auto   the hub: ws://HOST:8090, or auto (its beacon)
+       sudo wsdr-node blacklist on|off  keep the kernel's Wi-Fi drivers off these adapters
+USAGE
+}
+root() { [ "$(id -u)" = 0 ] || { echo "Run it with sudo" >&2; exit 1; }; }
+
+case "${1:-status}" in
+  status)
+    systemctl is-active --quiet wsdr-node && s=running || s="not running ($(systemctl is-active wsdr-node || true))"
+    echo "wsdr-node: $s"
+    if [ "$(id -u)" = 0 ]; then
+      [ -f "$STATE/lan-token" ] && echo "secret: set" || echo "secret: not set (sudo wsdr-node token FILE)"
+    fi
+    echo "hub: $(. "$DEFAULTS" 2>/dev/null; echo "${WSDR_NODE_ARGS:-auto (beacon)}")"
+    journalctl -u wsdr-node -n 5 --no-pager -o cat 2>/dev/null || true ;;
+  logs) shift; exec journalctl -u wsdr-node "$@" ;;
+  token)
+    root; [ $# -eq 2 ] && [ -f "$2" ] || { usage; exit 2; }
+    install -d -m 0700 -o wsdr-node -g wsdr-node "$STATE"
+    install -m 0600 -o wsdr-node -g wsdr-node "$2" "$STATE/lan-token"
+    systemctl restart wsdr-node && echo "Secret set: joining" ;;
+  hub)
+    root; [ $# -eq 2 ] || { usage; exit 2; }
+    case "$2" in
+      auto) args="" ;;
+      ws://*) args="--node-url $2" ;;
+      *) echo "The hub is ws://HOST:8090, or auto" >&2; exit 2 ;;
+    esac
+    sed -i "s|^WSDR_NODE_ARGS=.*|WSDR_NODE_ARGS=\"$args\"|" "$DEFAULTS"
+    systemctl restart wsdr-node && echo "Hub: ${args:-auto (beacon)}" ;;
+  blacklist)
+    root
+    case "${2:-}" in
+      on) { echo "# wsdr-node blacklist on: these adapters are for SDR (wsdr-node blacklist off undoes it)"
+            for m in $MODS; do echo "blacklist $m"; done; } > "$BLACKLIST"
+          for m in $MODS; do modprobe -r "$m" 2>/dev/null || true; done
+          echo "On: the kernel's drivers stay off these adapters" ;;
+      off) rm -f "$BLACKLIST"; echo "Off (back at the next plug or boot)" ;;
+      *) usage; exit 2 ;;
+    esac ;;
+  -h|--help|help) usage ;;
+  *) usage; exit 2 ;;
+esac

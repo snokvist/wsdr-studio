@@ -1,0 +1,33 @@
+# wsdr-node: lends this host's wifi-sdr adapters to a wsdr-studio hub (its Fleet view).
+# Settings: /etc/default/wsdr-node. Its secret and node id: /var/lib/wsdr-node/wsdr-studio. Status: wsdr-node status.
+[Unit]
+Description=wsdr-node (this host's adapters in a wsdr-studio fleet)
+Documentation=https://github.com/snokvist/wsdr-studio/blob/main/docs/NODE.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=wsdr-node
+Group=wsdr-node
+SupplementaryGroups=plugdev
+Environment=HOME=/var/lib/wsdr-node XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_CACHE_HOME=/var/cache/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node
+EnvironmentFile=-/etc/default/wsdr-node
+ExecStart=/usr/lib/wsdr-node/wsdr-studiod --node $WSDR_NODE_ARGS
+StateDirectory=wsdr-node
+StateDirectoryMode=0700
+CacheDirectory=wsdr-node
+RuntimeDirectory=wsdr-node
+Restart=on-failure
+RestartSec=5s
+# (the streams above a desktop's other work; FFT plans are measured below it, once per host: dsp.cpp)
+Nice=-5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=char-usb_device rw
+
+[Install]
+WantedBy=multi-user.target

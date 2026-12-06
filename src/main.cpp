@@ -289,9 +289,13 @@ int main(int argc, char **argv) {
   if (a.headless > 0)
     return run_headless(a);
   std::string lan_secret;
-  if (a.hub || a.node) { // (before anything starts: a missing secret is a usage error)
+  const std::string token_file = a.lan_token.empty() ? default_lan_token_file() : a.lan_token;
+  // (before anything starts: a hub's secret it cannot make, or a node's that is there but unusable, is a
+  // usage error; a node without one yet waits for it: NodeLink)
+  std::error_code no_ec;
+  if (a.hub || (a.node && fs::exists(token_file, no_ec))) {
     std::string err;
-    if (!load_lan_token(a.lan_token.empty() ? default_lan_token_file() : a.lan_token, a.hub, lan_secret, err)) {
+    if (!load_lan_token(token_file, a.hub, lan_secret, err)) {
       std::fprintf(stderr, "wsdr-studiod: %s\n", err.c_str());
       return 2;
     }
@@ -559,6 +563,24 @@ int main(int argc, char **argv) {
     pl.event = {{"type", "plan"}, {"on", false}, {"version", pl.version}};
     srv->broadcast_text(dump_safe(pl.event));
   };
+  // An open in a stream that is not there yet makes it, and takes it away again when the open fails (an
+  // engine holds a ~32 MiB ring and 4 threads: failed opens must not pile them up). The reply comes on the
+  // engine's thread; the I/O thread removes a failed one.
+  const auto open_new = [&](int stream, json cmd, std::function<void(const json &)> reply) {
+    add_engine(stream);
+    srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
+    Engine *const made = engs[stream].get();
+    made->submit(std::move(cmd), [&, reply = std::move(reply), stream, made](const json &r) {
+      reply(r);
+      if (r.value("type", "") == "error")
+        net::post(io, [&, stream, made] {
+          if (const auto it = engs.find(stream); it != engs.end() && it->second.get() == made && !made->caps().value("open", false)) {
+            engs.erase(it);
+            srv->broadcast_text(tagged({{"type", "caps"}, {"open", false}}, stream));
+          }
+        });
+    });
+  };
   Server::Handlers h;
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
@@ -719,22 +741,7 @@ int main(int argc, char **argv) {
       if (!engs.count(stream)) {
         if (name != "open")
           return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
-        add_engine(stream);
-        srv->broadcast_text(tagged(engs[stream]->caps(), stream)); // a new stream: every client learns of it
-        // an open that fails takes the stream away again (an engine holds a ~32 MiB ring and 4 threads:
-        // failed opens must not pile them up); its reply comes on the engine's thread, the I/O thread
-        // removes it
-        Engine *const made = engs[stream].get();
-        return made->submit(std::move(cmd), [&, reply, stream, made](const json &r) {
-          reply(r);
-          if (r.value("type", "") == "error")
-            net::post(io, [&, stream, made] {
-              if (const auto it = engs.find(stream); it != engs.end() && it->second.get() == made && !made->caps().value("open", false)) {
-                engs.erase(it);
-                srv->broadcast_text(tagged({{"type", "caps"}, {"open", false}}, stream));
-              }
-            });
-        });
+        return open_new(stream, std::move(cmd), reply);
       }
       // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
       engs[stream]->submit(std::move(cmd), reply);
@@ -764,7 +771,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "wsdr-studiod: hub %s: nodes join on TCP %u (beacon UDP %u)\n", hub->id().c_str(), kLanPort, kLanPort);
   }
   if (a.node) {
-    link = std::make_unique<NodeLink>(io, *srv, lan_secret, a.node_url, load_or_create_node_id());
+    link = std::make_unique<NodeLink>(io, *srv, token_file, a.node_url, load_or_create_node_id());
     link->start();
   }
   for (int i = 0; i < kSlots; i++)
@@ -783,6 +790,42 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "wsdr-studiod: %s\n", msg.c_str());
       eng->note_failure(msg);
     });
+
+  // A node without --pid lends every adapter it has: one plugged in and not open goes into a fleet stream
+  // (kSlots..) and opens (the hub's plan then tunes it). Looked for every 3 s: a replug, a new one. One being
+  // opened, or whose open failed (in use), is tried again after 30 s.
+  net::steady_timer lend_timer(io);
+  std::map<std::string, std::chrono::steady_clock::time_point> lend_after; // bus-port: not tried before
+  std::function<void()> lend = [&] {
+    std::set<std::string> open;
+    for (const auto &[i, e] : engs)
+      if (const json c = e->caps(); c.value("open", false))
+        open.insert(std::to_string(c.value("bus", 0)) + "-" + c.value("port", std::string()));
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto &d : scan_devices()) {
+      const std::string k = std::to_string(d.bus) + "-" + d.port;
+      if (!d.can_open || open.count(k) || (lend_after.count(k) && now < lend_after[k]))
+        continue;
+      int s = kSlots;
+      while (s < kMaxStreams && engs.count(s))
+        s++;
+      if (s == kMaxStreams)
+        break;
+      lend_after[k] = now + std::chrono::seconds(30);
+      open_new(s, {{"cmd", "open"}, {"pid", d.pid}, {"bus", d.bus}, {"port", d.port}, {"freq", d.five_ghz_only ? 5190e6 : 2437e6}},
+               [k](const json &r) {
+                 if (r.value("type", "") == "error")
+                   std::fprintf(stderr, "wsdr-studiod: adapter at %s: %s\n", k.c_str(), r.value("msg", "").c_str());
+               });
+    }
+    lend_timer.expires_after(std::chrono::seconds(3));
+    lend_timer.async_wait([&](const boost::system::error_code &ec) {
+      if (!ec)
+        lend();
+    });
+  };
+  if (a.node && !a.pid) // (with --pid it lends the one asked for, in view A)
+    lend();
 
   net::signal_set sig(io, SIGINT, SIGTERM, SIGHUP); // SIGHUP: the terminal closed; finalise cleanly
   sig.async_wait([&](const boost::system::error_code &, int) { io.stop(); });

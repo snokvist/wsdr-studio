@@ -2,6 +2,7 @@
 #include "dsp.h"
 
 #include <atomic>
+#include "lan_auth.h"  // sha256_hex
 #include "stream_cu.h" // la_i/la_q, path_b_i/path_b_q
 
 #include <fftw3.h>
@@ -12,7 +13,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -99,7 +103,39 @@ std::string Spectrum::measure_plans() {
 // 10-25 s on the Cardputer Zero's Cortex-A53. A DSP thread that needs a plan meanwhile (a new path, the
 // signal finder) would wait, and its rows with it; so a child process (this program, --measure-fft)
 // measures, and this one only imports its wisdom.
+// Where this host's measured plans are kept: they hold for this CPU, so the file is named after it
+// ($XDG_CACHE_HOME/wsdr-studio, else ~/.cache/wsdr-studio). Another FFTW's wisdom does not import: measured
+// again. (Not fftwf_version in the name: a binary built against another FFTW reads it with a warning.)
+static std::string wisdom_file() {
+  std::ifstream ci("/proc/cpuinfo");
+  std::string line, cpu;
+  for (const char *k : {"model name", "CPU implementer", "CPU part", "flags", "Features"})
+    for (ci.clear(), ci.seekg(0); std::getline(ci, line);)
+      if (line.rfind(k, 0) == 0) {
+        cpu += "\n" + line;
+        break;
+      }
+  const char *x = std::getenv("XDG_CACHE_HOME"), *h = std::getenv("HOME");
+  const std::string d = (x && *x ? std::string(x) : std::string(h ? h : ".") + "/.cache") + "/wsdr-studio";
+  return d + "/fftw-wisdom-" + sha256_hex(cpu).substr(0, 16);
+}
+
+static bool import_wisdom(const std::string &w) {
+  std::lock_guard<std::mutex> l(fftw_plan_mutex());
+  return !w.empty() && fftwf_import_wisdom_from_string(w.c_str());
+}
+
 void Spectrum::warm_plans() {
+  const std::string cache = wisdom_file();
+  {
+    std::ifstream f(cache);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    if (import_wisdom(ss.str())) { // (measured on an earlier start: a slow host measures once, not each time)
+      s_warm.store(true, std::memory_order_release);
+      return;
+    }
+  }
   if (!measure_in_child) { // (a program that is not wsdr-studiod: here, a size at a time)
     for (int n = 1024; n <= 16384; n <<= 1) {
       std::lock_guard<std::mutex> l(fftw_plan_mutex());
@@ -135,10 +171,12 @@ void Spectrum::warm_plans() {
     }
     close(fd[0]);
   }
-  if (!w.empty()) {
-    std::lock_guard<std::mutex> l(fftw_plan_mutex());
-    if (!fftwf_import_wisdom_from_string(w.c_str()))
-      std::fprintf(stderr, "wsdr-studiod: the measured FFT plans did not import: estimated plans\n");
+  if (import_wisdom(w)) { // kept for the next start (written whole, then renamed: never half a file)
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(cache).parent_path(), ec);
+    const std::string tmp = cache + ".tmp";
+    if (std::ofstream(tmp) << w)
+      std::filesystem::rename(tmp, cache, ec);
   } else {
     std::fprintf(stderr, "wsdr-studiod: no measured FFT plans: estimated ones (about twice the CPU)\n");
   }
