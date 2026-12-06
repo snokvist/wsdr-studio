@@ -210,6 +210,22 @@ bool save_secret(const std::string &path, const std::string &secret, std::string
   return write_private(path, secret + "\n", err);
 }
 
+NodeHub load_node_hub() {
+  std::ifstream f(config_dir() + "/node-hub");
+  const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+  NodeHub h;
+  if (!j.is_object())
+    return h;
+  const auto get = [&](const char *k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>().substr(0, 255) : ""; };
+  h.id = get("hub"), h.name = get("name"), h.host = get("host"), h.port = get("port");
+  return h;
+}
+
+bool save_node_hub(const NodeHub &h, std::string &err) {
+  return write_private(config_dir() + "/node-hub",
+                       nlohmann::json{{"hub", h.id}, {"name", h.name}, {"host", h.host}, {"port", h.port}}.dump() + "\n", err);
+}
+
 std::string node_proof(const std::string &secret, const std::string &hub_nonce, const std::string &node_nonce,
                        const std::string &node_id, const std::string &link) {
   return hmac_sha256_hex(secret, "node|" + hub_nonce + "|" + node_nonce + "|" + node_id + "|" + link);

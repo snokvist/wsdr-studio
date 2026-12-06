@@ -274,6 +274,64 @@ int run_headless(const Args &a) {
   return failed ? 1 : 0;
 }
 
+// One request to the running backend's API on 127.0.0.1:port; its JSON answer with "http": the status.
+// Throws when nothing answers there.
+json local_api(int port, boost::beast::http::verb v, const std::string &target) {
+  namespace beast = boost::beast;
+  namespace http = beast::http;
+  net::io_context io;
+  beast::tcp_stream st(io);
+  st.expires_after(std::chrono::seconds(5));
+  st.connect(net::ip::tcp::endpoint(net::ip::make_address("127.0.0.1"), static_cast<uint16_t>(port)));
+  http::request<http::string_body> req{v, target, 11};
+  req.set(http::field::host, "127.0.0.1:" + std::to_string(port));
+  req.prepare_payload();
+  http::write(st, req);
+  beast::flat_buffer b;
+  http::response<http::string_body> res;
+  http::read(st, b, res);
+  json j = json::parse(res.body(), nullptr, false);
+  if (!j.is_object())
+    j = json::object();
+  j["http"] = res.result_int();
+  return j;
+}
+
+// wsdr-studiod --node-status: the running node's state in words (any user: GET /api/node is open on this
+// host). It answers on 8073 or the next free port (Server). Exit 1 when no node answers.
+constexpr int kDefaultPort = 8073, kPortsTried = 10; // (main tries 8073 and the next nine)
+
+int node_status() {
+  for (int port = kDefaultPort; port < kDefaultPort + kPortsTried; port++) {
+    json n;
+    try {
+      n = local_api(port, boost::beast::http::verb::get, "/api/node");
+    } catch (const std::exception &) {
+      continue;
+    }
+    if (n.value("http", 0) != 200 || !n.contains("node"))
+      continue;
+    const json h = n.value("hub", json::object());
+    const std::string name = h.value("name", ""), host = h.value("host", "");
+    if (!n.value("paired", false)) {
+      std::printf("paired: no (sudo wsdr-node pair)\n");
+    } else {
+      std::printf("paired: yes, with %s%s\n", name.empty() ? "a hub" : name.c_str(),
+                  host.empty() ? "" : (" (" + host + ")").c_str());
+      std::printf("joined: %s\n", h.value("up", false) ? "yes"
+                                   : h.contains("error") ? ("no: " + h.value("error", "")).c_str()
+                                                        : "no (looking for its hub)");
+    }
+    std::string l;
+    for (const json &d : n.value("adapters", json::array()))
+      l += (l.empty() ? "" : ", ") + d.value("chip", std::string("?")) + " " + d.value("mac", "");
+    std::printf("adapters lent: %s\n", l.empty() ? "none" : l.c_str());
+    return 0;
+  }
+  std::printf("the node does not answer (127.0.0.1:%d-%d)\n", kDefaultPort, kDefaultPort + kPortsTried - 1);
+  return 1;
+}
+
 // wsdr-studiod --pair [HOST]: pairs this node. With a node running (the service, as the same user) it asks
 // that one (POST /api/node/pair) and follows its steps (GET /api/node); else it pairs itself and keeps the
 // secret for the next start. Exit 0 once paired.
@@ -303,26 +361,8 @@ int pair_cli(const std::string &host) {
     last = line;
   };
   if (const auto inst = running_instance()) {
-    namespace beast = boost::beast;
-    namespace http = beast::http;
-    const auto request = [&](http::verb v, const std::string &target) -> json {
-      net::io_context io;
-      beast::tcp_stream st(io);
-      st.expires_after(std::chrono::seconds(5));
-      st.connect(net::ip::tcp::endpoint(net::ip::make_address("127.0.0.1"), static_cast<uint16_t>(inst->port)));
-      http::request<http::string_body> req{v, target, 11};
-      req.set(http::field::host, "127.0.0.1:" + std::to_string(inst->port));
-      req.prepare_payload();
-      http::write(st, req);
-      beast::flat_buffer b;
-      http::response<http::string_body> res;
-      http::read(st, b, res);
-      json j = json::parse(res.body(), nullptr, false);
-      if (!j.is_object())
-        j = json::object();
-      j["http"] = res.result_int();
-      return j;
-    };
+    namespace http = boost::beast::http;
+    const auto request = [&](http::verb v, const std::string &target) { return local_api(inst->port, v, target); };
     try {
       const json r = request(http::verb::post, "/api/node/pair?t=" + inst->token + (host.empty() ? "" : "&host=" + host));
       if (r.value("http", 0) == 404) {
@@ -347,8 +387,8 @@ int pair_cli(const std::string &host) {
       return 1;
     }
   }
-  return pair_with_hub(host, load_or_create_node_id(), say, [](const std::string &secret, std::string &err) {
-           return save_secret(default_node_secret_file(), secret, err);
+  return pair_with_hub(host, load_or_create_node_id(), say, [](const std::string &secret, const NodeHub &hub, std::string &err) {
+           return save_secret(default_node_secret_file(), secret, err) && save_node_hub(hub, err);
          })
              ? 0
              : 1;
@@ -359,6 +399,8 @@ int pair_cli(const std::string &host) {
 int main(int argc, char **argv) {
   if (argc >= 2 && argc <= 3 && !std::strcmp(argv[1], "--pair"))
     return pair_cli(argc == 3 ? argv[2] : "");
+  if (argc == 2 && !std::strcmp(argv[1], "--node-status"))
+    return node_status();
   if (argc == 2 && !std::strcmp(argv[1], "--measure-fft")) { // (Spectrum::warm_plans' child: no hardware)
     prctl(PR_SET_PDEATHSIG, SIGKILL);  // (not left measuring when the backend is gone)
     setpriority(PRIO_PROCESS, 0, 10); // (below the streams it runs beside)
@@ -716,15 +758,16 @@ int main(int argc, char **argv) {
     }
     std::thread([pr, host, &io, &link, node_id] {
       std::string secret;
+      NodeHub mine;
       bool ok = false;
       try {
         ok = pair_with_hub(host, node_id, [&](const json &st) {
           std::fprintf(stderr, "wsdr-studiod: pairing: %s\n", dump_safe(st).c_str());
           std::lock_guard<std::mutex> l(pr->m);
           pr->state = st;
-        }, [&](const std::string &s, std::string &err) { // (kept before "paired" is reported)
-          secret = s;
-          return save_secret(default_node_secret_file(), s, err);
+        }, [&](const std::string &s, const NodeHub &hub, std::string &err) { // (kept before "paired" is reported)
+          secret = s, mine = hub;
+          return save_secret(default_node_secret_file(), s, err) && save_node_hub(hub, err);
         });
       } catch (const std::exception &e) { // (never std::terminate the node)
         std::lock_guard<std::mutex> l(pr->m);
@@ -733,9 +776,9 @@ int main(int argc, char **argv) {
       std::lock_guard<std::mutex> l(pr->m);
       pr->running = false;
       if (ok && pr->alive)
-        net::post(io, [&link, secret] {
+        net::post(io, [&link, secret, mine] {
           if (link)
-            link->set_secret(secret); // (and GET /api/node says paired: it reads the link's)
+            link->set_secret(secret, mine); // (and GET /api/node says paired: it reads the link's)
         });
     }).detach();
     return true;
@@ -977,7 +1020,7 @@ int main(int argc, char **argv) {
     }
   }
   if (a.node) {
-    link = std::make_unique<NodeLink>(io, *srv, node_secret, a.node_url, node_id);
+    link = std::make_unique<NodeLink>(io, *srv, node_secret, load_node_hub(), a.node_url, node_id);
     link->start();
     if (node_secret.empty())
       std::fprintf(stderr, "wsdr-studiod: node not paired yet: sudo wsdr-node pair\n");

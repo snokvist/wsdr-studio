@@ -88,7 +88,7 @@ export function BandView(p: {
   const n = Math.ceil((hi - lo) / 1e6);
   const spRef = useRef<HTMLCanvasElement>(null);
   const lnRef = useRef<HTMLCanvasElement>(null);
-  const st = useRef({ stations: new Map<number, Station>(), nodes: new Map<string, { name: string; up: boolean }>(), raf: 0 });
+  const st = useRef({ stations: new Map<number, Station>(), nodes: new Map<string, NodeSeen>(), raf: 0 });
   const [, setTick] = useState(0); // the table below redraws once a second
   const [age, setAge] = useState(60);
   const [layers, setLayers] = useState(true);
@@ -224,7 +224,12 @@ export function BandView(p: {
             return;
           }
           if (e.type === 'node' && typeof e.node === 'string') {
-            t.nodes.set(e.node, { name: e.name ?? e.node, up: e.state === 'up' });
+            const was = t.nodes.get(e.node), up = e.state === 'up';
+            t.nodes.set(e.node, {
+              up,
+              since: up && was?.up ? was.since : Date.now(),
+              devices: Array.isArray(e.devices) ? e.devices.length : (was?.devices ?? -1),
+            });
             return;
           }
           if (typeof e.slot !== 'number' || e.slot < VIEWS) return;
@@ -294,7 +299,12 @@ export function BandView(p: {
   }
 
   // Which stations are drawn: open ones, and any that has heard something.
-  const shown = () => [...st.current.stations.values()].filter((s) => s.open || s.at.some((x) => x > 0)).sort((a, b) => a.stream - b.stream);
+  // A forgotten node's rows go (an offline one's stay: back, it takes them again).
+  const paired = pairing ? new Set(pairing.nodes.map((n) => n.id)) : null;
+  const shown = () =>
+    [...st.current.stations.values()]
+      .filter((s) => (s.open || s.at.some((x) => x > 0)) && (s.open || !s.node || !paired || paired.has(s.node)))
+      .sort((a, b) => a.stream - b.stream);
   // each station's colour by its place in the list: worked out once per draw (draw() calls this per pixel
   // column; shown() walks every station's MHz)
   const colours = useRef(new Map<number, string>());
@@ -773,6 +783,11 @@ export function BandView(p: {
   const free = p.devices.filter((d) => d.can_open && !inFleet.has(devKey(d)));
 
   const list = shown();
+  // joined nodes that lend no adapter (after a few seconds: it opens them as it joins)
+  const idle = (pairing?.nodes ?? []).filter((n) => {
+    const seen = st.current.nodes.get(n.id);
+    return n.up && seen?.up && Date.now() - seen.since > 5000 && !list.some((s) => s.node === n.id && s.open);
+  });
   return (
     <main className="smap fleet" aria-label="Fleet">
       <header className="vhead maphead">
@@ -956,12 +971,29 @@ export function BandView(p: {
                       Remove
                     </button>
                   )}
-                  {s.node && <ForgetButton id={s.node} name={s.label.split(' · ')[0]} label="Forget node" ask={ask} />}
+                  {s.node && paired?.has(s.node) && <ForgetButton id={s.node} name={s.label.split(' · ')[0]} label="Forget node" ask={ask} />}
                 </td>
               </tr>
             );
             })}
-            {!list.length && (
+            {idle.map((n) => {
+              const d = st.current.nodes.get(n.id)?.devices ?? -1;
+              return (
+                <tr key={`node-${n.id}`}>
+                  <td />
+                  <td>
+                    {n.name} <small className="muted">joined · no adapter lent</small>
+                  </td>
+                  <td colSpan={4} className="muted">
+                    {d === 0 ? 'None plugged in there.' : 'Plugged in? A kernel Wi-Fi driver may hold it: on the node, sudo wsdr-node blacklist on.'}
+                  </td>
+                  <td>
+                    <ForgetButton id={n.id} name={n.name} label="Forget node" ask={ask} />
+                  </td>
+                </tr>
+              );
+            })}
+            {!list.length && !idle.length && (
               <tr>
                 <td colSpan={7} className="muted">
                   No adapters in the fleet yet: add one of this PC's below, or add a node.
@@ -998,12 +1030,16 @@ export function BandView(p: {
   );
 }
 
+// A node as its {"type":"node"} events tell: up since when, and how many adapters it has (-1: not told)
+type NodeSeen = { up: boolean; since: number; devices: number };
+
 // The hub's {"type":"pairing"} event (lan.h)
 type Pairing = {
   open: boolean; until_ms?: number; // the window, and when it closes (wall clock)
   nodes: { id: string; name: string; up: boolean }[]; // paired
   request: { node: string; name: string; host: string; code: string; accepted: boolean } | null; // code: the hub's own
-  result: { what: 'paired' | 'refused' | 'left' | 'closed'; name: string; at_ms: number } | null; // the last outcome
+  result: { what: 'paired' | 'refused' | 'left' | 'timeout' | 'closed'; name: string; at_ms: number } | null; // the last outcome
+  stranger: { name: string; host: string; at_ms: number } | null; // the last node that tried to join, not paired here
 };
 type Ask = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 
@@ -1032,7 +1068,8 @@ const RESULT: Record<string, (n: string) => string> = {
   paired: (n) => `Paired with ${n}.`,
   refused: (n) => `Refused ${n}.`,
   left: (n) => `${n} left before pairing.`,
-  closed: () => 'Pairing closed: no node asked.',
+  timeout: (n) => `Time ran out before ${n} was paired.`,
+  closed: () => 'Pairing closed: no node reached this PC (is TCP 8090 open in its firewall?).',
 };
 function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
   const [err, setErr] = useState('');
@@ -1045,6 +1082,8 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
   const left = v?.until_ms ? Math.max(0, Math.round((v.until_ms - Date.now()) / 1000)) : 0;
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   const result = v?.result && Date.now() - v.result.at_ms < 10000 ? RESULT[v.result.what]?.(v.result.name) : '';
+  // a node that tried to join, not paired here: for a minute, while pairing is not open (open, the row says what to run)
+  const stranger = v?.stranger && !v.open && Date.now() - v.stranger.at_ms < 60000 ? v.stranger : null;
   return (
     <div className="pair-row">
       <span aria-live="polite">
@@ -1056,7 +1095,7 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
           <span className="muted">Pairing {r.name}…</span>
         ) : err ? (
           <span className="amber">{err[0].toUpperCase() + err.slice(1)} </span>
-        ) : result && !v?.open ? (
+        ) : result ? (
           <span className="muted">{result} </span>
         ) : null}
       </span>
@@ -1078,6 +1117,12 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
           title="Pair a Linux host or board that runs wsdr-node (docs/NODE.md): press this, then on it run sudo wsdr-node pair. This PC then listens for nodes on TCP/UDP 8090 on the LAN.">
           Add a node
         </button>
+      )}
+      {stranger && (
+        <span className="amber">
+          {' '}· {stranger.name} ({stranger.host}) is not paired with this PC: to pair it, Add a node, then on it run{' '}
+          <code>sudo wsdr-node pair</code>
+        </span>
       )}
       {offline.length > 0 && (
         <span className="muted">

@@ -67,6 +67,14 @@ struct PairSecret {
 bool pair_derive(const std::string &priv, const std::string &peer_pub, const std::string &transcript, PairSecret &out);
 std::string pair_proof(const PairSecret &p, const char *who); // who: "hub" or "node"
 
+// The hub a node is paired with (config_dir()/node-hub): kept at pairing, and when the hub is found at
+// another address. The node dials only this hub (lan.h).
+struct NodeHub {
+  std::string id, name, host, port;
+};
+NodeHub load_node_hub(); // none (or unreadable): all empty
+bool save_node_hub(const NodeHub &h, std::string &err);
+
 struct PairedNode {
   std::string id, name, secret;
   long long paired = 0; // when (Unix seconds)

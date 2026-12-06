@@ -15,8 +15,9 @@
 // "watch":true}, main.cpp) the hub tells its nodes to pause their rows ({"cmd":"rows","on":false}).
 //
 // Discovery: the hub broadcasts a UDP beacon every 2 s ({"wsdr_hub":1,"hub":ID,"name":host,"port":P,
-// "pairing":bool} to port kLanPort); a node without --node-url dials each one it hears (only its own hub
-// proves its secret back), and wsdr-studiod --pair looks for one that is pairing. Security: the hub's LAN listener is
+// "pairing":bool} to port kLanPort, its id kept in config_dir()/hub-id); a node without --node-url dials its own
+// hub where it was last and wherever that hub's beacon is heard, and wsdr-studiod --pair looks for one that
+// is pairing. A node the hub does not know is told {"type":"not_paired"} (it shows that, and waits). Security: the hub's LAN listener is
 // separate from the UI server (which stays on 127.0.0.1) and takes nothing but /node WebSockets without
 // an Origin, at most kMaxUnauthed at a time, 4 KiB messages until the secret is proved.
 #pragma once
@@ -29,6 +30,8 @@
 
 #include <boost/asio/io_context.hpp>
 #include <nlohmann/json.hpp>
+
+#include "lan_auth.h"
 
 namespace studio {
 
@@ -76,12 +79,16 @@ class NodeLink {
 public:
   // hub_url: ws://HOST:PORT, or empty to dial the hubs whose beacons are heard. srv adopts the link once it
   // is up. secret: empty until the node is paired (it dials nothing until set_secret). I/O thread.
-  NodeLink(boost::asio::io_context &io, Server &srv, std::string secret, std::string hub_url, std::string node_id);
+  // hub: the one it is paired with (lan_auth.h NodeHub): without hub_url it dials that one only, where it was
+  // last and wherever its beacon is heard; a hub that answers at its address with another id is not trusted.
+  NodeLink(boost::asio::io_context &io, Server &srv, std::string secret, NodeHub hub, std::string hub_url, std::string node_id);
   ~NodeLink();
   void start();
-  void set_secret(std::string secret); // paired (again): dials with it
+  void set_secret(std::string secret, NodeHub hub); // paired (again): dials that hub with it
   bool up() const;
-  json state() const; // {"up":bool,"paired":bool,"hub":ID,"host":H,"port":P} (the hub last dialled), for /api/node
+  // {"up":bool,"paired":bool,"hub":ID,"name":N,"host":H,"port":P, "error":why (not up),"not_paired":true (the
+  // hub said so)}: the hub last dialled, for /api/node
+  json state() const;
 
   struct Impl;
 
@@ -94,9 +101,9 @@ bool valid_hub_url(const std::string &url); // ws://HOST[:PORT]
 // HOST[:PORT]), runs the exchange and waits for the user there. Blocking: a thread of its own. report gets
 // each step: {"state":"looking"}, {"state":"code","code":"482913","hub":NAME,"host":H}, then
 // {"state":"paired"|"refused"|"failed",...,"msg":why}. Once the hub has kept the pairing, keep gets the
-// node's secret (false + err: failed); "paired" comes after it. Every step has a timeout.
+// node's secret and its hub (false + err: failed); "paired" comes after it. Every step has a timeout.
 bool pair_with_hub(const std::string &host, const std::string &node_id, const std::function<void(const json &)> &report,
-                   const std::function<bool(const std::string &secret, std::string &err)> &keep);
+                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep);
 bool valid_pair_host(const std::string &host); // empty, or a name or address [:PORT]
 std::string load_or_create_node_id();      // persistent per user (config_dir()/node-id)
 
