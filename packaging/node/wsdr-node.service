@@ -3,15 +3,15 @@
 [Unit]
 Description=wsdr-node (this host's adapters in a wsdr-studio fleet)
 Documentation=https://github.com/snokvist/wsdr-studio/blob/main/docs/NODE.md
-After=network-online.target
-Wants=network-online.target
+After=network.target
+# (starts once it has the hub's secret: wsdr-node token FILE puts it there and starts it)
+ConditionPathExists=/var/lib/wsdr-node/wsdr-studio/lan-token
 StartLimitIntervalSec=0
 
 [Service]
 User=wsdr-node
-Group=wsdr-node
 SupplementaryGroups=plugdev
-Environment=HOME=/var/lib/wsdr-node XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_CACHE_HOME=/var/cache/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node
+Environment=XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_CACHE_HOME=/var/cache/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node
 EnvironmentFile=-/etc/default/wsdr-node
 ExecStart=/usr/lib/wsdr-node/wsdr-studiod --node $WSDR_NODE_ARGS
 StateDirectory=wsdr-node
@@ -20,7 +20,9 @@ CacheDirectory=wsdr-node
 RuntimeDirectory=wsdr-node
 Restart=on-failure
 RestartSec=5s
-# (the streams above a desktop's other work; FFT plans are measured below it, once per host: dsp.cpp)
+# (2: a usage error, such as an unreadable secret or a bad option: restarting does not mend it)
+RestartPreventExitStatus=2
+# (the streams above a desktop's other work; FFT plans are measured below it, once per CPU: dsp.cpp)
 Nice=-5
 NoNewPrivileges=yes
 ProtectSystem=strict

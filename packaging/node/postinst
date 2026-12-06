@@ -1,22 +1,21 @@
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
-  getent group plugdev >/dev/null || groupadd --system plugdev
-  getent passwd wsdr-node >/dev/null ||
-    useradd --system --user-group --home-dir /var/lib/wsdr-node --no-create-home --shell /usr/sbin/nologin wsdr-node
-  if command -v udevadm >/dev/null; then
-    udevadm control --reload || true
-    for v in 0bda 2357; do udevadm trigger --subsystem-match=usb --attr-match=idVendor=$v || true; done
+  systemd-sysusers wsdr-node.conf
+  # the adapters already plugged in get the rule's group and mode now
+  for v in $(sed -n 's/.*idVendor}=="\([0-9a-f]*\)".*/\1/p' /usr/lib/udev/rules.d/70-wsdr.rules | sort -u); do
+    udevadm trigger --subsystem-match=usb --attr-match=idVendor="$v" || true
+  done
+  # (as debhelper's dh_installsystemd: enabled on first install, an admin's disable kept)
+  deb-systemd-helper unmask wsdr-node.service >/dev/null || true
+  if deb-systemd-helper --quiet was-enabled wsdr-node.service; then
+    deb-systemd-helper enable wsdr-node.service >/dev/null || true
+  else
+    deb-systemd-helper update-state wsdr-node.service >/dev/null || true
   fi
   if [ -d /run/systemd/system ]; then
-    systemctl daemon-reload
-    systemctl enable wsdr-node.service >/dev/null 2>&1 || true
-    systemctl restart wsdr-node.service || true
+    systemctl --system daemon-reload >/dev/null || true
+    deb-systemd-invoke restart wsdr-node.service >/dev/null || true
   fi
-  cat <<MSG
-wsdr-node is installed and running. To join a hub:
-  sudo wsdr-node token FILE      (FILE: a copy of the hub's ~/.config/wsdr-studio/lan-token)
-  sudo wsdr-node hub ws://HOST:8090   (only if the hub's beacon does not reach this network)
-Then: wsdr-node status
-MSG
+  echo "wsdr-node: next step: wsdr-node status"
 fi

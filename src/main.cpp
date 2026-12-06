@@ -275,6 +275,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   studio::Spectrum::measure_in_child = true; // (this program answers --measure-fft, above)
+  studio::Spectrum::wisdom_dir = studio::cache_dir();
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
@@ -289,13 +290,9 @@ int main(int argc, char **argv) {
   if (a.headless > 0)
     return run_headless(a);
   std::string lan_secret;
-  const std::string token_file = a.lan_token.empty() ? default_lan_token_file() : a.lan_token;
-  // (before anything starts: a hub's secret it cannot make, or a node's that is there but unusable, is a
-  // usage error; a node without one yet waits for it: NodeLink)
-  std::error_code no_ec;
-  if (a.hub || (a.node && fs::exists(token_file, no_ec))) {
+  if (a.hub || a.node) { // (before anything starts: a missing secret is a usage error)
     std::string err;
-    if (!load_lan_token(token_file, a.hub, lan_secret, err)) {
+    if (!load_lan_token(a.lan_token.empty() ? default_lan_token_file() : a.lan_token, a.hub, lan_secret, err)) {
       std::fprintf(stderr, "wsdr-studiod: %s\n", err.c_str());
       return 2;
     }
@@ -771,7 +768,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "wsdr-studiod: hub %s: nodes join on TCP %u (beacon UDP %u)\n", hub->id().c_str(), kLanPort, kLanPort);
   }
   if (a.node) {
-    link = std::make_unique<NodeLink>(io, *srv, token_file, a.node_url, load_or_create_node_id());
+    link = std::make_unique<NodeLink>(io, *srv, lan_secret, a.node_url, load_or_create_node_id());
     link->start();
   }
   for (int i = 0; i < kSlots; i++)
@@ -782,7 +779,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "wsdr-studiod: cannot write %s (a second launch will not find this one)\n",
                  instance_file().c_str());
   std::fprintf(stderr, "wsdr-studiod: serving http://127.0.0.1:%u/ from %s\n", srv->port(), so.webroot.c_str());
-  if (a.pid) // (no client is there yet for the reply: a failure goes to stderr and the view's status)
+  if (a.pid && !a.node) // (no client is there yet for the reply: a failure goes to stderr and the view's status)
     eng->submit(open_cmd(a), [eng](const json &r) {
       if (r.value("type", "") != "error")
         return;
@@ -791,32 +788,29 @@ int main(int argc, char **argv) {
       eng->note_failure(msg);
     });
 
-  // A node without --pid lends every adapter it has: one plugged in and not open goes into a fleet stream
-  // (kSlots..) and opens (the hub's plan then tunes it). Looked for every 3 s: a replug, a new one. One being
-  // opened, or whose open failed (in use), is tried again after 30 s.
+  // A node lends its adapters (those of --pid, when given) while it is joined to a hub: one plugged in and
+  // held by no stream goes into a fleet stream (kSlots..) and opens; the hub's plan then tunes it. Looked
+  // for every 3 s (a replug, a new one); one whose open failed (in use) is tried again after 30 s.
   net::steady_timer lend_timer(io);
-  std::map<std::string, std::chrono::steady_clock::time_point> lend_after; // bus-port: not tried before
+  std::map<std::string, std::chrono::steady_clock::time_point> lend_after; // claim key: not tried before
   std::function<void()> lend = [&] {
-    std::set<std::string> open;
-    for (const auto &[i, e] : engs)
-      if (const json c = e->caps(); c.value("open", false))
-        open.insert(std::to_string(c.value("bus", 0)) + "-" + c.value("port", std::string()));
-    const auto now = std::chrono::steady_clock::now();
-    for (const auto &d : scan_devices()) {
-      const std::string k = std::to_string(d.bus) + "-" + d.port;
-      if (!d.can_open || open.count(k) || (lend_after.count(k) && now < lend_after[k]))
-        continue;
-      int s = kSlots;
-      while (s < kMaxStreams && engs.count(s))
-        s++;
-      if (s == kMaxStreams)
-        break;
-      lend_after[k] = now + std::chrono::seconds(30);
-      open_new(s, {{"cmd", "open"}, {"pid", d.pid}, {"bus", d.bus}, {"port", d.port}, {"freq", d.five_ghz_only ? 5190e6 : 2437e6}},
-               [k](const json &r) {
-                 if (r.value("type", "") == "error")
-                   std::fprintf(stderr, "wsdr-studiod: adapter at %s: %s\n", k.c_str(), r.value("msg", "").c_str());
-               });
+    int s = kSlots;
+    while (s < kMaxStreams && engs.count(s))
+      s++;
+    if (link && link->up() && s < kMaxStreams) {
+      const auto now = std::chrono::steady_clock::now();
+      for (const auto &d : scan_devices()) {
+        const std::string k = claim_key(d.bus, d.port);
+        if ((a.pid && d.pid != a.pid) || !d.can_open || claims->held(k) || now < lend_after[k])
+          continue;
+        lend_after[k] = now + std::chrono::seconds(30);
+        open_new(s, {{"cmd", "open"}, {"pid", d.pid}, {"bus", d.bus}, {"port", d.port}, {"freq", d.five_ghz_only ? 5190e6 : 2437e6}},
+                 [k](const json &r) {
+                   if (r.value("type", "") == "error")
+                     std::fprintf(stderr, "wsdr-studiod: adapter at %s: %s\n", k.c_str(), r.value("msg", "").c_str());
+                 });
+        break; // (the next one in the next look: this stream is taken now)
+      }
     }
     lend_timer.expires_after(std::chrono::seconds(3));
     lend_timer.async_wait([&](const boost::system::error_code &ec) {
@@ -824,7 +818,7 @@ int main(int argc, char **argv) {
         lend();
     });
   };
-  if (a.node && !a.pid) // (with --pid it lends the one asked for, in view A)
+  if (a.node)
     lend();
 
   net::signal_set sig(io, SIGINT, SIGTERM, SIGHUP); // SIGHUP: the terminal closed; finalise cleanly

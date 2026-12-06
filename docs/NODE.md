@@ -11,9 +11,9 @@ Packages are for Debian 12+, Raspberry Pi OS bookworm+ and Ubuntu 22.04+, on x86
 
     sudo apt install ./wsdr-node_<version>_arm64.deb
 
-The package installs and starts `wsdr-node.service`, which runs as the system user `wsdr-node`. It also
-installs the udev rule `70-wsdr.rules`, which grants the plugdev group access to the adapters. The service then
-waits until it has the hub's secret.
+The package installs and enables `wsdr-node.service`, which runs as the system user `wsdr-node`. It also
+installs the udev rule `70-wsdr.rules`, which grants the plugdev group access to the adapters. The service
+starts once it has the hub's secret.
 
 ## Join a hub
 
@@ -25,8 +25,9 @@ waits until it has the hub's secret.
 `wsdr-node status` shows whether the node is running, whether it has the secret, which hub it uses and its
 last log lines. `wsdr-node logs -f` follows the log.
 
-The node opens every adapter that is plugged in, and the hub plans each one as it appears. It looks every
-3 s for one that was replugged. If an adapter is in use, it tries again after 30 s.
+While it is joined to a hub, the node opens every adapter that is plugged in, and the hub plans each one
+as it appears. It looks every 3 s for one that was replugged. If an adapter is in use, it tries again after
+30 s. With `--pid` in the settings, it opens only adapters of that kind.
 
 ## Settings
 
@@ -42,8 +43,9 @@ Restart the service after a change: `sudo systemctl restart wsdr-node`.
 ## Kernel drivers
 
 Opening an adapter detaches the kernel's Wi-Fi driver (rtw88) from it. A host that never uses these
-adapters as Wi-Fi can keep the drivers off for good with `sudo wsdr-node blacklist on`, and undo that with
-`blacklist off`. Do not turn the blacklist on if the host's own network runs over such a dongle.
+adapters as Wi-Fi can keep the drivers off for good with `sudo wsdr-node blacklist on`. That writes
+`/etc/modprobe.d/wsdr-studio.conf`, the same file the studio's README uses. Undo it with `blacklist off`.
+Do not turn the blacklist on if the host's own network runs over such a dongle.
 
 ## Small boards
 
@@ -55,8 +57,8 @@ adapters as Wi-Fi can keep the drivers off for good with `sudo wsdr-node blackli
 
 ## Remove
 
-    sudo apt remove wsdr-node    # the service, the rule and the blacklist go
-    sudo apt purge wsdr-node     # also its secret, its node id, its cache and the user
+    sudo apt remove wsdr-node    # the service and the rule go
+    sudo apt purge wsdr-node     # also its secret, its node id and its cache
 
 ## Build
 

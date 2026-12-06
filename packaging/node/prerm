@@ -1,5 +1,5 @@
 #!/bin/sh
 set -e
 if [ -d /run/systemd/system ] && [ "$1" = remove ]; then
-  systemctl disable --now wsdr-node.service >/dev/null 2>&1 || true
+  deb-systemd-invoke stop wsdr-node.service >/dev/null || true
 fi

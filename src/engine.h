@@ -37,6 +37,9 @@ namespace studio {
 using json = nlohmann::json;
 
 // Which adapter each engine (view slot) has open: two slots must never open the same dongle.
+// An adapter's key in Claims: its USB bus and port ("8-1.2")
+inline std::string claim_key(int bus, const std::string &port) { return std::to_string(bus) + "-" + port; }
+
 class Claims {
 public:
   // Held by an opening engine from choosing its adapter until it has claimed it (USB 3 switch
@@ -56,6 +59,10 @@ public:
     std::lock_guard<std::mutex> l(_m);
     for (auto it = _held.begin(); it != _held.end();)
       it = it->second == slot ? _held.erase(it) : std::next(it);
+  }
+  bool held(const std::string &key) const { // by any slot, opening or open
+    std::lock_guard<std::mutex> l(_m);
+    return _held.count(key) > 0;
   }
   bool held_by_other(const std::string &key, int slot) const {
     std::lock_guard<std::mutex> l(_m);

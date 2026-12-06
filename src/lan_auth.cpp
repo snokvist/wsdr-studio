@@ -144,6 +144,12 @@ std::string config_dir() {
 
 std::string default_lan_token_file() { return config_dir() + "/lan-token"; }
 
+std::string cache_dir() {
+  const char *x = std::getenv("XDG_CACHE_HOME");
+  const char *h = std::getenv("HOME");
+  return (x && *x ? std::string(x) : std::string(h ? h : ".") + "/.cache") + "/wsdr-studio";
+}
+
 bool is_nonce(const std::string &s) {
   return s.size() >= 32 && s.size() <= 128 &&
          std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });

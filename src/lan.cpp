@@ -619,8 +619,7 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
   };
   net::io_context &io;
   Server &srv;
-  std::string token_file, secret, url, node_id, name;
-  bool told_unpaired = false;
+  std::string secret, url, node_id, name;
   tcp::resolver resolver;
   udp::socket listen_sock;
   net::steady_timer retry;
@@ -632,8 +631,8 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
   udp::endpoint from;
   std::array<char, 512> beacon_buf{};
 
-  Impl(net::io_context &io, Server &srv, std::string f, std::string u, std::string id)
-      : io(io), srv(srv), token_file(std::move(f)), url(std::move(u)), node_id(std::move(id)), name(hostname()),
+  Impl(net::io_context &io, Server &srv, std::string s, std::string u, std::string id)
+      : io(io), srv(srv), secret(std::move(s)), url(std::move(u)), node_id(std::move(id)), name(hostname()),
         resolver(io), listen_sock(io), retry(io) {}
 
   void start() {
@@ -676,26 +675,7 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     });
   }
 
-  // the secret, read again at each dial (a node set up before it was paired joins once it is)
-  bool load_secret() {
-    std::string err;
-    if (load_lan_token(token_file, false, secret, err)) {
-      told_unpaired = false;
-      return true;
-    }
-    if (!told_unpaired)
-      std::fprintf(stderr, "wsdr-studiod: node not paired yet (%s): waiting\n", err.c_str());
-    told_unpaired = true;
-    return false;
-  }
-
   void connect() {
-    if (!load_secret()) {
-      busy = false;
-      if (!url.empty())
-        retry_later();
-      return;
-    }
     busy = true;
     resolver.async_resolve(host, port, [self = shared_from_this()](beast::error_code ec, tcp::resolver::results_type r) {
       if (ec)
@@ -740,10 +720,6 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     }
     if (url.empty()) // rediscover: the next beacon dials again
       return;
-    retry_later();
-  }
-
-  void retry_later() {
     retry.expires_after(std::chrono::seconds(backoff_s));
     backoff_s = std::min(backoff_s * 2, 10);
     retry.async_wait([self = shared_from_this()](beast::error_code ec) {
@@ -811,8 +787,8 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
   }
 };
 
-NodeLink::NodeLink(net::io_context &io, Server &srv, std::string token_file, std::string hub_url, std::string node_id)
-    : _impl(std::make_shared<Impl>(io, srv, std::move(token_file), std::move(hub_url), std::move(node_id))) {}
+NodeLink::NodeLink(net::io_context &io, Server &srv, std::string secret, std::string hub_url, std::string node_id)
+    : _impl(std::make_shared<Impl>(io, srv, std::move(secret), std::move(hub_url), std::move(node_id))) {}
 NodeLink::~NodeLink() {
   beast::error_code ignored;
   _impl->retry.cancel();

@@ -67,8 +67,7 @@ private:
 class NodeLink {
 public:
   // hub_url: ws://HOST:PORT, or empty to dial the first beacon heard. srv adopts the link once it is up.
-  // token_file: the secret (lan_auth.h), read at each dial: until it is there (not paired yet) the node waits.
-  NodeLink(boost::asio::io_context &io, Server &srv, std::string token_file, std::string hub_url, std::string node_id);
+  NodeLink(boost::asio::io_context &io, Server &srv, std::string secret, std::string hub_url, std::string node_id);
   ~NodeLink();
   void start();
   bool up() const;

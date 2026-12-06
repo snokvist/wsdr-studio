@@ -50,7 +50,7 @@ echo "== backend + AppImage"
 $DOCKER run --rm -v "$R":/src:ro -v "$OUT":/out -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -e ELECTRON_ZIP="/out/tools/electron-v$ELECTRON_VERSION-linux-x64.zip" wsdr-studio-build:x86_64 bash -euo pipefail -c '
   # (libstdc++ linked in: the host runtime may be older than GCC 12, e.g. RHEL/Alma/Rocky 9)
-  cmake -S /src -B /tmp/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 \
+  cmake -S /src -B /tmp/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_TOOLCHAIN_FILE=/src/packaging/x86_64-linux-gnu.cmake \
       -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" >/dev/null
   cmake --build /tmp/b -j"$(nproc)" --target wsdr-studiod test_core
   /tmp/b/test_core

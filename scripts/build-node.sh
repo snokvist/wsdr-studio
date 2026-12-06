@@ -10,8 +10,8 @@ set -euo pipefail
 R="$(cd "$(dirname "$0")/.." && pwd)"
 ARCH="${1:-}"
 case "$ARCH" in
-  x86_64) DEB_ARCH=amd64 TOOLCHAIN="-DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12" ;;
-  arm64) DEB_ARCH=arm64 TOOLCHAIN="-DCMAKE_TOOLCHAIN_FILE=/src/packaging/aarch64-linux-gnu.cmake" ;;
+  x86_64) DEB_ARCH=amd64 TRIPLE=x86_64-linux-gnu ;;
+  arm64) DEB_ARCH=arm64 TRIPLE=aarch64-linux-gnu ;;
   *) echo "usage: $0 x86_64|arm64" >&2; exit 2 ;;
 esac
 [ -f "$R/external/wifi-sdr/external/devourer/CMakeLists.txt" ] || {
@@ -31,8 +31,8 @@ $DOCKER build -q -t "$IMAGE" --build-arg ARCH="$ARCH" -f "$R/packaging/build.Doc
 
 echo "== wsdr-studiod ($ARCH) and wsdr-node_${VERSION}_$DEB_ARCH.deb"
 $DOCKER run --rm -v "$R":/src:ro -v "$OUT":/out -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-    -e ARCH="$ARCH" -e DEB_ARCH="$DEB_ARCH" -e VERSION="$VERSION" -e TOOLCHAIN="$TOOLCHAIN" "$IMAGE" bash -euo pipefail -c '
-  cmake -S /src -B /tmp/b -DCMAKE_BUILD_TYPE=Release $TOOLCHAIN \
+    -e ARCH="$ARCH" -e DEB_ARCH="$DEB_ARCH" -e VERSION="$VERSION" -e TRIPLE="$TRIPLE" "$IMAGE" bash -euo pipefail -c '
+  cmake -S /src -B /tmp/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=/src/packaging/$TRIPLE.cmake \
       -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc -s" >/dev/null
   cmake --build /tmp/b -j"$(nproc)" --target wsdr-studiod test_core
   if [ "$ARCH" = x86_64 ]; then /tmp/b/test_core; else qemu-aarch64 -L /usr/aarch64-linux-gnu /tmp/b/test_core; fi
@@ -40,6 +40,7 @@ $DOCKER run --rm -v "$R":/src:ro -v "$OUT":/out -e HOST_UID="$(id -u)" -e HOST_G
   install -D -m 0755 /tmp/b/wsdr-studiod $P/usr/lib/wsdr-node/wsdr-studiod
   install -D -m 0755 $N/wsdr-node $P/usr/bin/wsdr-node
   install -D -m 0644 $N/wsdr-node.service $P/usr/lib/systemd/system/wsdr-node.service
+  install -D -m 0644 $N/sysusers.conf $P/usr/lib/sysusers.d/wsdr-node.conf
   install -D -m 0644 /src/external/wifi-sdr/tools/70-wsdr.rules $P/usr/lib/udev/rules.d/70-wsdr.rules
   install -D -m 0644 $N/default $P/etc/default/wsdr-node
   install -D -m 0644 /src/LICENSE $P/usr/share/doc/wsdr-node/copyright

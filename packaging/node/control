@@ -2,7 +2,7 @@ Package: wsdr-node
 Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: wsdr-studio <https://github.com/snokvist/wsdr-studio>
-Depends: libc6 (>= 2.35), libusb-1.0-0, libfftw3-single3, systemd, passwd
+Depends: libc6 (>= 2.35), libusb-1.0-0, libfftw3-single3, systemd, init-system-helpers
 Section: hamradio
 Priority: optional
 Homepage: https://github.com/snokvist/wsdr-studio
