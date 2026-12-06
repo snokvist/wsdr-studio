@@ -125,6 +125,11 @@ std::vector<Assignment> fill(const Stretches &st, const std::vector<Pos> &ends, 
 }
 } // namespace
 
+void adapter_span(PlanAdapter &a, double cont, double gapped) {
+  a.gapped = cont < kMinStepFs && gapped >= kMinStepFs;
+  a.fs = std::min(a.gapped ? gapped : cont, 40e6);
+}
+
 std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanAdapter> &adapters) {
   if (stretches.empty())
     return {};

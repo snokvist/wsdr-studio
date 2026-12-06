@@ -198,7 +198,9 @@ unless noted.
        gapped (5659-5895 MHz), 0 restarts; with ch 149 its own it stared there gapped while the BUs split
        the rest. Its lane filled once Fleet stopped dropping a gapped step's only row as the transient.
        At a 150 ms step it sends one row a step (its CU restarts between steps). Its first rows came
-       minutes late until FFTW's plan warm-up got a time limit (it held the plan lock on the A53).
+       minutes late while the FFT plans were measured (10-25 s a size on the A53, holding FFTW's planner):
+       a child process (`wsdr-studiod --measure-fft`) measures now and the backend imports its wisdom; a
+       time limit would not do, as a measurement cut short leaves no wisdom.
      - The 2 Hz tick plans again (a new version) when the set of adapters changes: plugged, unplugged, a
        node joining or leaving. A join plans at once. A leave waits 3 s, so a flapping link does not retune
        the fleet twice a flap. An adapter that had a share and comes back gets its share sent again,

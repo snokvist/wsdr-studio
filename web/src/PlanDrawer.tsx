@@ -61,10 +61,11 @@ export function PlanDrawer(p: {
   // the grid's columns: the row's name, then each group's cells (a narrow gap between groups), then ×
   const cols = ['max-content', ...groups.map((g, i) => `${i ? '6px ' : ''}repeat(${g.chans.length}, 24px)`), '28px'].join(' ');
   const span = groups.reduce((n, g, i) => n + g.chans.length + (i ? 1 : 0), 0);
+  const presetsFor = `Presets for ${sel.key ? sel.label : 'the split'}`;
   return (
     <section className="plan-drawer" aria-label="Plan">
       <div className="plan-row">
-        <span className="muted ctl-lbl plan-presets-for" title={`Presets for ${sel.key ? sel.label : 'the split'}`}>Presets for {sel.key ? sel.label : 'the split'}</span>
+        <span className="muted ctl-lbl plan-presets-for" title={presetsFor}>{presetsFor}</span>
         {PRESETS.map((r) => (
           <button key={r} onClick={() => p.setChans(sel.key, chansOf(r))} title={`Pick ${RANGES[r].title}`}>
             {RANGES[r].label}
@@ -91,7 +92,7 @@ export function PlanDrawer(p: {
         })}
         <span />
         {p.rows.map((r) => {
-          const elsewhere = r.chans.length > 0 && bandOfChans(r.chans) !== band;
+          const elsewhere = r.chans.length > 0 && bandOfChans(r.chans) !== band, where = `ch ${chanRuns(r.chans)} (${bandOfChans(r.chans)} GHz)`;
           return (
             <Fragment key={r.key}>
               <button className={r.key === sel.key ? 'plan-rowname on' : 'plan-rowname'} aria-pressed={r.key === sel.key} onClick={() => p.setSel(r.key)}
@@ -100,7 +101,7 @@ export function PlanDrawer(p: {
                 <small className={r.warn ? 'amber' : 'muted'}>{r.sub}</small>
               </button>
               {elsewhere ? (
-                <span className="muted plan-elsewhere" style={{ gridColumn: `span ${span}` }} title={`ch ${chanRuns(r.chans)} (${bandOfChans(r.chans)} GHz)`}>ch {chanRuns(r.chans)} ({bandOfChans(r.chans)} GHz): pick the row to change them</span>
+                <span className="muted plan-elsewhere" style={{ gridColumn: `span ${span}` }} title={where}>{where}: pick the row to change them</span>
               ) : (
                 groups.map((g, i) => (
                   <Fragment key={g.name || band}>

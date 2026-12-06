@@ -7,10 +7,21 @@
 #include <fftw3.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#include <string>
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
 
 namespace studio {
 
@@ -18,6 +29,8 @@ std::mutex &fftw_plan_mutex() {
   static std::mutex m;
   return m;
 }
+
+static std::atomic<bool> s_warm{false}; // warm_plans() is done: a Path planned before it replans once
 
 struct Spectrum::Path {
   int index = 0;
@@ -32,7 +45,7 @@ struct Spectrum::Path {
   double row_t0 = 0;              // gapped runs: when the current row started (clock)
 
   int n = 0;                      // FFT size
-  bool measured = false;          // plan from wisdom (else an estimate until warm_plans() is done)
+  bool warm = false;              // planned after warm_plans(): from its wisdom when it has this size
 
   Path(int idx, int n_) : index(idx), n(n_) {
     std::lock_guard<std::mutex> l(fftw_plan_mutex());
@@ -49,8 +62,8 @@ struct Spectrum::Path {
   void replan() { // (the plan mutex held)
     if (plan)
       fftwf_destroy_plan(plan);
+    warm = s_warm.load(std::memory_order_acquire);
     plan = fftwf_plan_dft_1d(n, in, out, FFTW_FORWARD, FFTW_MEASURE | FFTW_WISDOM_ONLY);
-    measured = plan != nullptr;
     if (!plan)
       plan = fftwf_plan_dft_1d(n, in, out, FFTW_FORWARD, FFTW_ESTIMATE);
   }
@@ -65,20 +78,58 @@ struct Spectrum::Path {
 Spectrum::Spectrum() { rebuild(); }
 Spectrum::~Spectrum() = default;
 
-static std::atomic<bool> s_warm{false}; // warm_plans() is done: a Path still on an estimate replans
-
-void Spectrum::warm_plans() {
+std::string Spectrum::measure_plans() {
   for (int n = 1024; n <= 16384; n <<= 1) { // (the sizes configure() allows)
-    std::lock_guard<std::mutex> l(fftw_plan_mutex());
     fftwf_complex *in = fftwf_alloc_complex(n), *out = fftwf_alloc_complex(n);
-    // (a DSP thread that needs a plan waits for this lock: on a slow host, e.g. the Cardputer Zero's
-    // Cortex-A53, an unlimited measurement held it, and with it every row, for minutes)
-    fftwf_set_timelimit(0.5);
     if (fftwf_plan p = fftwf_plan_dft_1d(n, in, out, FFTW_FORWARD, FFTW_MEASURE))
       fftwf_destroy_plan(p); // (its wisdom stays with the process)
-    fftwf_set_timelimit(FFTW_NO_TIMELIMIT);
     fftwf_free(in);
     fftwf_free(out);
+  }
+  char *w = fftwf_export_wisdom_to_string();
+  std::string r = w ? w : "";
+  std::free(w);
+  return r;
+}
+
+// The measuring holds FFTW's planner, one per process, for a second or so per size on a desktop and
+// 10-25 s on the Cardputer Zero's Cortex-A53. A DSP thread that needs a plan meanwhile (a new path, the
+// signal finder) would wait, and its rows with it; so a child process (this program, --measure-fft)
+// measures, and this one only imports its wisdom.
+void Spectrum::warm_plans() {
+  std::string w;
+  int fd[2];
+  if (pipe2(fd, O_CLOEXEC) == 0) {
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fd[1], 1); // (the child's stdout: dup2 drops close-on-exec)
+    char a0[] = "wsdr-studiod", a1[] = "--measure-fft";
+    char *argv[] = {a0, a1, nullptr};
+    pid_t pid;
+    const int rc = posix_spawn(&pid, "/proc/self/exe", &fa, nullptr, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fd[1]);
+    if (rc == 0) {
+      char b[4096];
+      for (ssize_t n; (n = read(fd[0], b, sizeof b)) != 0;)
+        if (n > 0)
+          w.append(b, static_cast<size_t>(n));
+        else if (errno != EINTR)
+          break;
+      int st = 0;
+      while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+      }
+      if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
+        w.clear();
+    }
+    close(fd[0]);
+  }
+  if (!w.empty()) {
+    std::lock_guard<std::mutex> l(fftw_plan_mutex());
+    if (!fftwf_import_wisdom_from_string(w.c_str()))
+      std::fprintf(stderr, "wsdr-studiod: the measured FFT plans did not import: estimated plans\n");
+  } else {
+    std::fprintf(stderr, "wsdr-studiod: no measured FFT plans: estimated ones (about twice the CPU)\n");
   }
   s_warm.store(true, std::memory_order_release);
 }
@@ -167,8 +218,8 @@ void Spectrum::process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &
     Path &p = *pp;
     if (p.index == 1 && meta.paths < 2)
       continue; // no path B on this chip
-    if (!p.measured && s_warm.load(std::memory_order_acquire)) { // (the first paths are built before
-      std::lock_guard<std::mutex> l(fftw_plan_mutex());             //  the warm-up is done)
+    if (!p.warm && s_warm.load(std::memory_order_acquire)) { // (the first paths are built before the
+      std::lock_guard<std::mutex> l(fftw_plan_mutex());         //  warm-up is done)
       p.replan();
     }
     unpack(bank, ns, p.index, meta.cu, _tmp.data());

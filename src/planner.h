@@ -23,10 +23,15 @@ namespace studio {
 
 struct PlanAdapter {
   int stream = 0;
-  double fs = 0;          // its widest continuous span (Hz), at most 40 MHz; under 5 MHz it is not planned
+  double fs = 0;          // the span it takes part on (Hz, see adapter_span); under 5 MHz it is not planned
   bool has24 = true, has5 = true; // what its front end receives
   bool gapped = false;    // fs is a gapped span (it samples part of each step: a slow link)
 };
+
+// The span an adapter takes part on, from its widest continuous and gapped spans (caps): the continuous
+// one if it is a step (5 MHz) at least, else the gapped one (it samples part of each step: a link that
+// carries less, the Cardputer Zero's USB 2 hub); at most 40 MHz. Sets fs and gapped.
+void adapter_span(PlanAdapter &a, double cont, double gapped);
 
 struct Assignment {
   int stream = 0;
@@ -39,7 +44,8 @@ struct Assignment {
 
 // Whether an adapter can take a share of stretches in this band (g24: 2.4 GHz): it tunes the band, and its
 // span is at least the 5 MHz step (a narrower one leaves gaps).
-inline bool can_take(const PlanAdapter &a, bool g24) { return a.fs >= 5e6 && (g24 ? a.has24 : a.has5); }
+constexpr double kMinStepFs = 5e6; // the narrowest span a plan steps with
+inline bool can_take(const PlanAdapter &a, bool g24) { return a.fs >= kMinStepFs && (g24 ? a.has24 : a.has5); }
 
 // stretches: [lo, hi] in whole Hz, ascending, not overlapping, all in one band (2.4 or 5 GHz). Adapters that cannot tune that
 // band get nothing. Empty when no adapter can.

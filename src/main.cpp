@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -266,6 +267,12 @@ int run_headless(const Args &a) {
 } // namespace
 
 int main(int argc, char **argv) {
+  if (argc == 2 && !std::strcmp(argv[1], "--measure-fft")) { // (Spectrum::warm_plans' child: no hardware)
+    prctl(PR_SET_PDEATHSIG, SIGKILL);  // (not left measuring when the backend is gone)
+    setpriority(PRIO_PROCESS, 0, 10); // (below the streams it runs beside)
+    std::fputs(studio::Spectrum::measure_plans().c_str(), stdout);
+    return 0;
+  }
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
@@ -397,22 +404,21 @@ int main(int argc, char **argv) {
         const std::string mac = c.value("mac", "");
         if (!mac.empty() && out.count(mac))
           return;
-        // its widest continuous span if it is a step (5 MHz) at least, else its widest gapped one (it samples
-        // part of each step: a link that carries less, the Cardputer Zero's USB 2 hub)
+        // its widest continuous and gapped spans (the planner picks: adapter_span)
         double cont = 0, gapped = 0;
         for (const auto &r : c.value("rates", json::array()))
           if (r.is_object()) {
             double &m = r.value("gapped", false) ? gapped : cont;
             m = std::max(m, r.value("fs", 0.0));
           }
-        const bool g = cont < 5e6 && gapped >= 5e6;
-        const double fs = std::min(g ? gapped : cont, 40e6);
-        if (fs < 1e6)
-          return;
         // its bands (caps "bands"; a node of before that: the 8812EU, pid a81a, receives 5 GHz only)
         const json bands = c.value("bands", c.value("pid", 0) == 0xa81a ? json::array({"5"}) : json::array({"2.4", "5"}));
         const auto has = [&](const char *b) { return std::find(bands.begin(), bands.end(), b) != bands.end(); };
-        v.push_back({PlanAdapter{s, fs, has("2.4"), has("5"), g}, mac, std::to_string(s) + ":" + std::to_string(fs) + (g ? "g:" : ":") + mac});
+        PlanAdapter pa{s, 0, has("2.4"), has("5")};
+        adapter_span(pa, cont, gapped);
+        if (pa.fs < 1e6)
+          return;
+        v.push_back({pa, mac, std::to_string(s) + ":" + std::to_string(pa.fs) + (pa.gapped ? "g:" : ":") + mac});
       } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
       }
     };

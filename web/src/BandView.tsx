@@ -21,7 +21,7 @@ import { TURBO } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
-import { bandOfChans, devKey, gappedDuty, jaguar3, devLabel, mhz, type Prefs, type Scale } from './util';
+import { bandOfChans, chipNotchHalf, devKey, gappedPct, jaguar3, devLabel, mhz, type Prefs, type Scale } from './util';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -29,6 +29,7 @@ const AXIS_W = 46; // CSS px gutter on the left, as the other plots (the band ru
 const TOP = 32; // (room under the caption for the plan's share bars)
 const AXIS_H = 22;
 const LANE_H = 16;
+const GAPPED_TITLE = 'Takes its span in short slices: covers its share as fast, but samples only part of each step. Short bursts can be missed.';
 const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
 const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
 const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
@@ -183,9 +184,9 @@ export function BandView(p: {
             const v = Number.isFinite(s.prev[k]) ? sm * s.prev[k] + (1 - sm) * raw : raw;
             if (!(s.val[k] >= v)) s.val[k] = v; // (both antennas: the max)
           };
-          // (an 8822C's gapped span has its DC-rejection notch at the centre, as the Single view shades it:
-          // a sweep of such steps would put a dip in every step; offset-tuned spans keep it out of view)
-          const notch = s.cu && r.gapped && !r.offset ? 1e6 : 0;
+          // (an 8822C's gapped span has a notch at its centre, which the Single view shades: left out, so a
+          // sweep of such steps does not put a dip in every step)
+          const notch = chipNotchHalf(s.cu, r, fs);
           for (let i = 0; i < r.bins; i++) {
             const f = r.f0 + i * r.df;
             if (Math.abs(f - c) > EDGE * fs || Math.abs(f - c) < notch) continue;
@@ -658,8 +659,7 @@ export function BandView(p: {
   };
   const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
   // a gapped share: how much of each step it samples (its link as it measured when it opened)
-  const gappedText = (s: Station, a: PlanShare) => `gapped, ~${Math.round(gappedDuty(a.fs, s.usb3, s.shipUs) * 100)} % sampled`;
-  const GAPPED_TITLE = 'Takes its span in short slices: covers its share as fast, but samples only part of each step. Short bursts can be missed.';
+  const gappedText = (s: Station, a: PlanShare) => `gapped, ~${gappedPct(a.fs, s.usb3, s.shipUs)} % sampled`;
   // an adapter's part in the plan, by its MAC
   const modeOf = (mac: string): PlanMode => (who[mac] === 'out' ? 'out' : who[mac] ? 'own' : 'split');
   const setMode = (mac: string, m: PlanMode) => {
@@ -757,6 +757,7 @@ export function BandView(p: {
     };
   };
   const cmp = compare();
+  const cmpGapped = cmp ? [shareOf(cmp.a)?.gapped && 'A', shareOf(cmp.b)?.gapped && 'B'].filter(Boolean).join(' and ') : ''; // (which of A / B)
   const dB = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)} dB`;
 
   // this PC's adapters not in the fleet (views A and B are closed while it shows)
@@ -870,9 +871,9 @@ export function BandView(p: {
                     {' · '}spans differ ({cmp.a.fs / 1e6} / {cmp.b.fs / 1e6} MHz): the narrower one's noise floor is higher
                   </span>
                 )}
-                {[cmp.a, cmp.b].some((x) => shareOf(x)?.gapped) && (
+                {cmpGapped && (
                   <span className="amber" title={GAPPED_TITLE}>
-                    {' · '}{shareOf(cmp.a)?.gapped ? 'A' : 'B'} gapped: bursty signals read low or missing
+                    {' · '}{cmpGapped} gapped: bursty signals read low or missing
                   </span>
                 )}
                 {cmp.a.gainSet && cmp.b.gainSet && cmp.a.gainSet !== cmp.b.gainSet && (
