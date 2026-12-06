@@ -9,7 +9,8 @@
 // ends on whole MHz. An adapter that is not needed gets nothing. Within its share an adapter steps as
 // sweepPlan does: the outer centres a MHz inside the share's ends, the others spread evenly, on the 5 MHz
 // grid, within what the radio tunes at 5 GHz; a share no wider than its span's flat part gets one centre
-// (it stares) if a grid centre's flat part holds it all, else two. Shares are heard whole when any
+// (it stares) if a grid centre's flat part holds it all, else two (an adapter's own channels stare as soon
+// as they fit its span: own_share). Shares are heard whole when any
 // adapter can do it: a 40 MHz span cannot centre below 5090 or above 6155 MHz, so near those ends a
 // narrower adapter takes the part it cannot hear.
 #pragma once
@@ -52,7 +53,10 @@ inline bool can_take(const PlanAdapter &a, bool g24) { return a.fs >= kMinStepFs
 std::vector<Assignment> plan(const std::vector<std::pair<double, double>> &stretches, const std::vector<PlanAdapter> &adapters);
 
 // An adapter on its own stretches (not shared out): it sweeps all of them, as plan()'s shares step, or
-// nothing when it cannot take them (can_take) or they are empty.
+// nothing when it cannot take them (can_take) or they are empty. Channels that fit in its span it stares
+// at, one step at their centre, where a share would take two: their outer MHz on the span's edges is the
+// channels' guard band (a Wi-Fi signal keeps about 1 MHz inside its channel's edges), so their signals
+// stay in the span's flat part (ch 36 + 40 on 40 MHz, ch 36 on 20 MHz).
 std::optional<Assignment> own_share(const std::vector<std::pair<double, double>> &stretches, const PlanAdapter &a);
 
 // The steps of one adapter (span fs) over one stretch [lo, hi]: the web UI's sweepPlan for one stretch.
