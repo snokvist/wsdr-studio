@@ -335,6 +335,10 @@ button.rtab.s1 { background: var(--view-b); }
 .fleet-add button { margin-bottom: 4px; }
 .pair-code { font-family: ui-monospace, monospace; font-size: 14px; letter-spacing: 1px; color: #fff; }
 .pair-row { margin-top: 2px; }
+.pair-bar {
+  flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 12px; flex-wrap: wrap;
+  background: var(--bar); border-bottom: 1px solid var(--line); border-left: 3px solid var(--amber); color: var(--amber);
+}
 .pair-row code { font-size: 11px; }
 .band-stations .swatch, .plan-drawer .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .band-stations td button { margin-right: 4px; }

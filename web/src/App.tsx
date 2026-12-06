@@ -13,7 +13,7 @@ import { BandRuler } from './BandRuler';
 import { OTHER_COLOUR, WIFI_COLOUR } from './display';
 import { Panorama } from './Panorama';
 import { SpectralMap } from './SpectralMap';
-import { BandView, type FleetKeys } from './BandView';
+import { BandView, PairBar, type FleetKeys, type Pairing } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import {
@@ -33,7 +33,7 @@ const KEYS: [string, string, Mode[]][] = [
   ['Space', 'Start / Stop', VIEWS],
   ['Space', 'start / stop the sweep', ['map']],
   ['Space', 'start / stop the plan', ['band']],
-  ['Esc', 'close the plan settings', ['band']],
+  ['Esc', 'close the plan settings; else stop pairing (a node asking: Esc in its bar refuses)', ['band']],
   ['Ctrl+R', 'Record / end the recording', VIEWS],
   ['L', 'link the frequencies of A and B', TWO],
   ['X', 'switch Extend ↔ Compare', TWO],
@@ -118,6 +118,7 @@ export default function App() {
   const inBand = mode === 'band';
   const sel = inMap ? mapSlot : dual ? selSlot : 0;
   const now = useRef({ mode, locks, views });
+  const [pairing, setPairing] = useState<Pairing | null>(null); // a node asking to join: PairBar, in every mode
 
   useEffect(() => {
     hub.start();
@@ -125,12 +126,14 @@ export default function App() {
       slot: null,
       event: (e) => {
         if (e.type === 'devices') setDevices(e.devices);
+        else if (e.type === 'pairing') setPairing(e);
         else if (e.type === 'caps' && e.slot !== undefined)
           setOpenKey((k) => k.map((x, i) => (i === e.slot ? (e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : null) : x)));
         else if (e.type === 'recorded' && e.slot !== undefined && e.slot < SLOT_NAME.length && (!handles.current[e.slot] || leaving.current > 0))
           // a view that is not shown (it was stopped on leaving the two-view modes): its note goes to one that is
           handles.current.find((h, i) => h && i !== e.slot)?.notice(`View ${SLOT_NAME[e.slot]}'s recording saved: ${baseName(e.file)} · ${bytes(e.bytes)}`);
       },
+      connection: (up) => void (up || setPairing(null)), // (the server's snapshot brings it back)
     });
     return () => {
       unsubscribe();
@@ -538,7 +541,7 @@ export default function App() {
       if (inBand) {
         // the fleet: no view runs, nothing for the keys to tune; Space is the plan's
         if (k === ' ' && !onButton) fleetKeys.current?.space();
-        else if (k === 'Escape' && fleetKeys.current?.esc()) return e.preventDefault();
+        else if (k === 'Escape' && !drawerOpen && fleetKeys.current?.esc()) return e.preventDefault(); // (the drawer's Esc is its own)
         else if (k === '?') setHelp((v) => !v);
         else return;
         e.preventDefault();
@@ -664,6 +667,7 @@ export default function App() {
           </div>
         )}
       </header>
+      {pairing && <PairBar pairing={pairing} ask={(cmd, args) => hub.request(cmd, args)} fleet={inBand} />}
       {help && (
         <div className="modal-bg" onClick={() => setHelp(false)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
@@ -899,7 +903,7 @@ export default function App() {
                 />
               ))}
             {inBand && (
-              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
+              <BandView hub={hub} pairing={pairing} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
                 setKeys={(k) => void (fleetKeys.current = k)} period={prefs.bandPeriod} setPeriod={(ms) => updatePrefs({ bandPeriod: ms })}
                 plan={prefs.fleetPlan} setPlan={(x) => updatePrefs((old) => ({ fleetPlan: { ...old.fleetPlan, ...x } }))}
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}
