@@ -356,6 +356,8 @@ int pair_cli(const std::string &host) {
       line = hub + " refused.";
     else if (st == "failed")
       line = "Not paired: " + s.value("msg", "") + ".";
+    else if (st == "cancelled")
+      line = "Pairing cancelled.";
     if (!line.empty() && line != last)
       std::printf("%s\n", line.c_str()), std::fflush(stdout);
     last = line;
@@ -376,7 +378,7 @@ int pair_cli(const std::string &host) {
         const json s = local_api(inst->port, http::verb::get, "/api/node").value("pairing", json::object());
         say(s);
         const std::string st = s.value("state", "");
-        if (st == "paired" || st == "refused" || st == "failed")
+        if (st == "paired" || st == "refused" || st == "failed" || st == "cancelled")
           return st == "paired" ? 0 : 1;
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
       }
@@ -804,8 +806,8 @@ int main(int argc, char **argv) {
     }
     if (path == "/api/node/pair/cancel" && post) {
       std::lock_guard<std::mutex> l(pr->m);
-      if (!pr->running)
-        return {409, R"({"error":"not pairing"})"};
+      if (const std::string st = pr->state.value("state", ""); !pr->running || (st != "looking" && st != "code"))
+        return {409, R"({"error":"not pairing"})"}; // (or it has just ended)
       pr->cancel = true; // (the pairing thread stops within 0.1 s)
       return {202, R"({"state":"cancelling"})"};
     }

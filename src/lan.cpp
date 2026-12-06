@@ -912,12 +912,12 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
   net::io_context io;
   std::string host = host_in, port = std::to_string(kLanPort), hub_name;
   bool reached = false; // (a hub answered: a step that fails after this is not the firewall)
-  bool cancelled = false;
+  bool cancelled = false, committed = false; // committed: the hub's Pair checked out (a cancel no longer counts)
   // io's work until it is done or end; a cancel calls stop (which closes what is open: its handlers end)
   const auto run = [&](std::chrono::steady_clock::time_point end, const std::function<void()> &stop) {
     for (io.restart(); !io.stopped() && std::chrono::steady_clock::now() < end;) {
       io.run_for(std::chrono::milliseconds(100));
-      if (cancel && *cancel && !cancelled)
+      if (cancel && *cancel && !cancelled && !committed)
         cancelled = true, stop();
     }
   };
@@ -976,11 +976,15 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       beast::get_lowest_layer(ws).expires_after(limit);
       start([&ec](beast::error_code e, auto &&...) { ec = e; });
       run(std::chrono::steady_clock::time_point::max(), [&] { beast::get_lowest_layer(ws).close(); });
+      if (cancelled) // (also when the step ended in the same slice)
+        throw std::runtime_error("cancelled");
       if (ec)
         throw boost::system::system_error(ec);
     };
     tcp::resolver r(io);
     const auto eps = r.resolve(host, port);
+    if (cancel && *cancel) // (the name took its time)
+      cancelled = true, throw std::runtime_error("cancelled");
     step(std::chrono::seconds(5), [&](auto h) { beast::get_lowest_layer(ws).async_connect(eps, h); });
     step(std::chrono::seconds(10), [&](auto h) { ws.async_handshake(host + ":" + port, "/node", h); });
     std::chrono::seconds wait{10}; // (for the next answer)
@@ -1046,6 +1050,7 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
     const std::string *proof = str(a, "proof");
     if (type(a) != "pair_ok" || !proof || !same_secret(*proof, pair_proof(ps, "hub")))
       return fail(hub_name + "'s answer did not check out");
+    committed = true; // (the hub keeps it once it has our pair_done: we finish too)
     write({{"type", "pair_done"}, {"proof", pair_proof(ps, "node")}});
     if (type(read()) != "pair_saved") // (the hub keeps it first: a node never holds a secret its hub lacks)
       return fail(hub_name + " did not keep the pairing");
