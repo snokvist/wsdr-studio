@@ -425,6 +425,7 @@ int main(int argc, char **argv) {
         (g && ::chown(a.pair_token.c_str(), static_cast<uid_t>(-1), g->gr_gid) != 0) || ::chmod(a.pair_token.c_str(), 0640) != 0) {
       std::fprintf(stderr, "wsdr-studiod: cannot write the pair token %s%s%s\n", a.pair_token.c_str(),
                    a.pair_group.empty() ? "" : " for group ", a.pair_group.c_str());
+      ::unlink(a.pair_token.c_str()); // (no token left behind that is not accepted)
       so.pair_token.clear();
     }
   }

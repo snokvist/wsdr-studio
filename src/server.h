@@ -35,7 +35,7 @@ using WsStream = boost::beast::websocket::stream<boost::beast::tcp_stream>;
 struct ServerOptions {
   uint16_t port = 8073;
   std::string token;
-  std::string pair_token; // also good for POST /api/... (never for /ws): a board's own app pairs its node with it
+  std::string pair_token; // good for POST /api/node/pair only: a board's own app pairs its node with it
   std::string webroot;
   std::vector<std::string> extra_origins; // e.g. the Vite dev server
 };

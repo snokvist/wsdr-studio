@@ -10,9 +10,13 @@
 # The package: packaging/node (the service, its settings, the wsdr-node command, the udev rule of wifi-sdr).
 set -euo pipefail
 R="$(cd "$(dirname "$0")/.." && pwd)"
-CLEAN=
-[ "${1:-}" = --clean ] && { CLEAN=1; shift; }
-ARCH="${1:-}"
+CLEAN='' ARCH=''
+for a in "$@"; do
+  case "$a" in
+    --clean) CLEAN=1 ;;
+    *) [ -z "$ARCH" ] && ARCH="$a" || ARCH=bad ;;
+  esac
+done
 case "$ARCH" in
   x86_64) DEB_ARCH=amd64 TRIPLE=x86_64-linux-gnu ;;
   arm64) DEB_ARCH=arm64 TRIPLE=aarch64-linux-gnu ;;
