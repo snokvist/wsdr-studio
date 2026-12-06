@@ -548,7 +548,7 @@ export function Overview() {
   const age = !t.up ? (t.lost ? `no data since ${hhmmss(t.lost)}` : '') : stalled ? `no data for ${Math.round((now - lastRow) / 1000)} s` : '';
   const pxPerMHz = plotW * ax.sc;
   const chEm = (pxPerMHz * 20) / em, chs = CH5.filter((c, i) => ax.partOf(mhzOf(c)) && (chEm >= 2.2 || i % (chEm >= 1.1 ? 2 : chEm >= 0.55 ? 4 : 8) === 0));
-  const ch24 = ax.partOf(2437) ? (pxPerMHz * 25 >= 2.2 * em ? CH24 : [6]) : [];
+  const ch24 = (pxPerMHz * 25 >= 2.2 * em ? CH24 : [6]).filter((c) => ax.partOf(mhzOf(c))); // (as the 5 GHz ones: only those on the axis)
   const mStep = [50, 100, 200, 250, 500].find((s) => pxPerMHz * s >= 5.5 * em) ?? 500;
   const mTicks = ax.parts
     .flatMap((p) => (p.b - p.a < mStep ? [p.a] : Array.from({ length: Math.floor(p.b / mStep) - Math.ceil(p.a / mStep) + 1 }, (_, i) => (Math.ceil(p.a / mStep) + i) * mStep)))
