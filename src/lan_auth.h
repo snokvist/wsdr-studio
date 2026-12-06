@@ -72,8 +72,11 @@ std::string pair_proof(const PairSecret &p, const char *who); // who: "hub" or "
 struct NodeHub {
   std::string id, name, host, port;
 };
-NodeHub load_node_hub(); // none (or unreadable): all empty
+std::string node_hub_file(); // config_dir() + "/node-hub"
+NodeHub load_node_hub();     // none (or unreadable): all empty
 bool save_node_hub(const NodeHub &h, std::string &err);
+// A pairing: the hub first, then the secret (a node never holds a secret without its hub)
+bool save_pairing(const std::string &secret, const NodeHub &h, std::string &err);
 
 struct PairedNode {
   std::string id, name, secret;

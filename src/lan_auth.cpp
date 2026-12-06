@@ -210,8 +210,10 @@ bool save_secret(const std::string &path, const std::string &secret, std::string
   return write_private(path, secret + "\n", err);
 }
 
+std::string node_hub_file() { return config_dir() + "/node-hub"; }
+
 NodeHub load_node_hub() {
-  std::ifstream f(config_dir() + "/node-hub");
+  std::ifstream f(node_hub_file());
   const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
   NodeHub h;
   if (!j.is_object())
@@ -222,8 +224,12 @@ NodeHub load_node_hub() {
 }
 
 bool save_node_hub(const NodeHub &h, std::string &err) {
-  return write_private(config_dir() + "/node-hub",
+  return write_private(node_hub_file(),
                        nlohmann::json{{"hub", h.id}, {"name", h.name}, {"host", h.host}, {"port", h.port}}.dump() + "\n", err);
+}
+
+bool save_pairing(const std::string &secret, const NodeHub &h, std::string &err) {
+  return save_node_hub(h, err) && save_secret(default_node_secret_file(), secret, err);
 }
 
 std::string node_proof(const std::string &secret, const std::string &hub_nonce, const std::string &node_nonce,

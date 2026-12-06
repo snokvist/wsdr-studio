@@ -64,8 +64,10 @@ namespace net = boost::asio;
 
 namespace {
 
+constexpr int kDefaultPort = 8073, kPortsTried = 10; // the UI server: 8073, or the next free one of ten
+
 struct Args {
-  uint16_t port = 8073;
+  uint16_t port = kDefaultPort;
   bool ui_pipe = false;
   bool usb3 = true; // switch an 8812BU found at USB 2 to USB 3 at Start
   double max_cont_msps = 0; // the fastest continuous rate on this host (0: as each adapter's link measures)
@@ -204,7 +206,7 @@ bool parse(int argc, char **argv, Args &a) try {
     return false;
   }
   if (!a.node_url.empty() && !valid_hub_url(a.node_url)) {
-    std::fprintf(stderr, "--node-url must be ws://HOST[:PORT]\n");
+    std::fprintf(stderr, "--node-url must be ws://HOST[:PORT] or HOST[:PORT]\n");
     return false;
   }
   return true;
@@ -276,12 +278,12 @@ int run_headless(const Args &a) {
 
 // One request to the running backend's API on 127.0.0.1:port; its JSON answer with "http": the status.
 // Throws when nothing answers there.
-json local_api(int port, boost::beast::http::verb v, const std::string &target) {
+json local_api(int port, boost::beast::http::verb v, const std::string &target, std::chrono::milliseconds limit = std::chrono::seconds(5)) {
   namespace beast = boost::beast;
   namespace http = beast::http;
   net::io_context io;
   beast::tcp_stream st(io);
-  st.expires_after(std::chrono::seconds(5));
+  st.expires_after(limit);
   st.connect(net::ip::tcp::endpoint(net::ip::make_address("127.0.0.1"), static_cast<uint16_t>(port)));
   http::request<http::string_body> req{v, target, 11};
   req.set(http::field::host, "127.0.0.1:" + std::to_string(port));
@@ -299,13 +301,11 @@ json local_api(int port, boost::beast::http::verb v, const std::string &target) 
 
 // wsdr-studiod --node-status: the running node's state in words (any user: GET /api/node is open on this
 // host). It answers on 8073 or the next free port (Server). Exit 1 when no node answers.
-constexpr int kDefaultPort = 8073, kPortsTried = 10; // (main tries 8073 and the next nine)
-
 int node_status() {
   for (int port = kDefaultPort; port < kDefaultPort + kPortsTried; port++) {
     json n;
     try {
-      n = local_api(port, boost::beast::http::verb::get, "/api/node");
+      n = local_api(port, boost::beast::http::verb::get, "/api/node", std::chrono::seconds(1));
     } catch (const std::exception &) {
       continue;
     }
@@ -328,7 +328,7 @@ int node_status() {
     std::printf("adapters lent: %s\n", l.empty() ? "none" : l.c_str());
     return 0;
   }
-  std::printf("the node does not answer (127.0.0.1:%d-%d)\n", kDefaultPort, kDefaultPort + kPortsTried - 1);
+  std::printf("the node does not answer (not running, or still starting: wsdr-node logs)\n");
   return 1;
 }
 
@@ -362,9 +362,8 @@ int pair_cli(const std::string &host) {
   };
   if (const auto inst = running_instance()) {
     namespace http = boost::beast::http;
-    const auto request = [&](http::verb v, const std::string &target) { return local_api(inst->port, v, target); };
     try {
-      const json r = request(http::verb::post, "/api/node/pair?t=" + inst->token + (host.empty() ? "" : "&host=" + host));
+      const json r = local_api(inst->port, http::verb::post, "/api/node/pair?t=" + inst->token + (host.empty() ? "" : "&host=" + host));
       if (r.value("http", 0) == 404) {
         std::fprintf(stderr, "wsdr-studiod: the running wsdr-studiod is not a node\n");
         return 1;
@@ -374,7 +373,7 @@ int pair_cli(const std::string &host) {
         return 1;
       }
       for (const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(3); std::chrono::steady_clock::now() < end;) {
-        const json s = request(http::verb::get, "/api/node").value("pairing", json::object());
+        const json s = local_api(inst->port, http::verb::get, "/api/node").value("pairing", json::object());
         say(s);
         const std::string st = s.value("state", "");
         if (st == "paired" || st == "refused" || st == "failed")
@@ -388,7 +387,7 @@ int pair_cli(const std::string &host) {
     }
   }
   return pair_with_hub(host, load_or_create_node_id(), say, [](const std::string &secret, const NodeHub &hub, std::string &err) {
-           return save_secret(default_node_secret_file(), secret, err) && save_node_hub(hub, err);
+           return save_pairing(secret, hub, err);
          })
              ? 0
              : 1;
@@ -767,7 +766,7 @@ int main(int argc, char **argv) {
           pr->state = st;
         }, [&](const std::string &s, const NodeHub &hub, std::string &err) { // (kept before "paired" is reported)
           secret = s, mine = hub;
-          return save_secret(default_node_secret_file(), s, err) && save_node_hub(hub, err);
+          return save_pairing(s, hub, err);
         });
       } catch (const std::exception &e) { // (never std::terminate the node)
         std::lock_guard<std::mutex> l(pr->m);
@@ -1003,13 +1002,13 @@ int main(int argc, char **argv) {
   };
   std::string err;
   bool ok = false;
-  for (int k = 0; k < 10 && !ok; k++) {
+  for (int k = 0; k < kPortsTried && !ok; k++) {
     so.port = static_cast<uint16_t>(a.port + k);
     srv = std::make_unique<Server>(io, so, h);
     ok = srv->listen(err);
   }
   if (!ok) {
-    std::fprintf(stderr, "wsdr-studiod: cannot listen on 127.0.0.1:%u..%u: %s\n", a.port, a.port + 9, err.c_str());
+    std::fprintf(stderr, "wsdr-studiod: cannot listen on 127.0.0.1:%u..%u: %s\n", a.port, a.port + kPortsTried - 1, err.c_str());
     return 1;
   }
   if (a.hub || (!a.node && fs::exists(keyring_file()))) { // (a node is never a hub too)

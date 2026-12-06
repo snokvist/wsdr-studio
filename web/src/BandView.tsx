@@ -303,7 +303,7 @@ export function BandView(p: {
   const paired = pairing ? new Set(pairing.nodes.map((n) => n.id)) : null;
   const shown = () =>
     [...st.current.stations.values()]
-      .filter((s) => (s.open || s.at.some((x) => x > 0)) && (s.open || !s.node || !paired || paired.has(s.node)))
+      .filter((s) => s.open || (s.at.some((x) => x > 0) && (!s.node || !paired || paired.has(s.node))))
       .sort((a, b) => a.stream - b.stream);
   // each station's colour by its place in the list: worked out once per draw (draw() calls this per pixel
   // column; shown() walks every station's MHz)
@@ -784,10 +784,9 @@ export function BandView(p: {
 
   const list = shown();
   // joined nodes that lend no adapter (after a few seconds: it opens them as it joins)
-  const idle = (pairing?.nodes ?? []).filter((n) => {
-    const seen = st.current.nodes.get(n.id);
-    return n.up && seen?.up && Date.now() - seen.since > 5000 && !list.some((s) => s.node === n.id && s.open);
-  });
+  const idle = (pairing?.nodes ?? [])
+    .map((n) => ({ ...n, seen: st.current.nodes.get(n.id) }))
+    .filter((n) => n.up && n.seen?.up && Date.now() - n.seen.since > 5000 && !list.some((s) => s.node === n.id && s.open));
   return (
     <main className="smap fleet" aria-label="Fleet">
       <header className="vhead maphead">
@@ -977,15 +976,21 @@ export function BandView(p: {
             );
             })}
             {idle.map((n) => {
-              const d = st.current.nodes.get(n.id)?.devices ?? -1;
+              const d = n.seen?.devices ?? -1;
               return (
                 <tr key={`node-${n.id}`}>
                   <td />
                   <td>
-                    {n.name} <small className="muted">joined · no adapter lent</small>
+                    {n.name} <small className="muted">joined · {n.host} · no adapter lent</small>
                   </td>
                   <td colSpan={4} className="muted">
-                    {d === 0 ? 'None plugged in there.' : 'Plugged in? A kernel Wi-Fi driver may hold it: on the node, sudo wsdr-node blacklist on.'}
+                    {d === 0 ? (
+                      'No adapter plugged in on it.'
+                    ) : (
+                      <>
+                        {d > 0 ? `${d} plugged in, none opened` : 'None opened'}: on the node, <code>wsdr-node logs</code>
+                      </>
+                    )}
                   </td>
                   <td>
                     <ForgetButton id={n.id} name={n.name} label="Forget node" ask={ask} />
@@ -1036,9 +1041,9 @@ type NodeSeen = { up: boolean; since: number; devices: number };
 // The hub's {"type":"pairing"} event (lan.h)
 type Pairing = {
   open: boolean; until_ms?: number; // the window, and when it closes (wall clock)
-  nodes: { id: string; name: string; up: boolean }[]; // paired
+  nodes: { id: string; name: string; up: boolean; host: string }[]; // paired (host: while up)
   request: { node: string; name: string; host: string; code: string; accepted: boolean } | null; // code: the hub's own
-  result: { what: 'paired' | 'refused' | 'left' | 'timeout' | 'closed'; name: string; at_ms: number } | null; // the last outcome
+  result: { what: 'paired' | 'refused' | 'left' | 'timeout' | 'ended' | 'closed'; name: string; at_ms: number } | null; // the last outcome
   stranger: { name: string; host: string; at_ms: number } | null; // the last node that tried to join, not paired here
 };
 type Ask = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -1069,7 +1074,8 @@ const RESULT: Record<string, (n: string) => string> = {
   refused: (n) => `Refused ${n}.`,
   left: (n) => `${n} left before pairing.`,
   timeout: (n) => `Time ran out before ${n} was paired.`,
-  closed: () => 'Pairing closed: no node reached this PC (is TCP 8090 open in its firewall?).',
+  ended: () => 'Pairing closed.',
+  closed: () => "Pairing closed: no node asked. If one tried: open TCP 8090 in this PC's firewall.",
 };
 function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
   const [err, setErr] = useState('');
@@ -1118,12 +1124,14 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
           Add a node
         </button>
       )}
-      {stranger && (
-        <span className="amber">
-          {' '}· {stranger.name} ({stranger.host}) is not paired with this PC: to pair it, Add a node, then on it run{' '}
-          <code>sudo wsdr-node pair</code>
-        </span>
-      )}
+      <span aria-live="polite">
+        {stranger && (
+          <span className="amber">
+            {' '}· {stranger.name} ({stranger.host}) is not paired with this PC: to pair it, Add a node, then on it run{' '}
+            <code>sudo wsdr-node pair</code>
+          </span>
+        )}
+      </span>
       {offline.length > 0 && (
         <span className="muted">
           {' '}· Paired, offline: {offline.map((n, i) => (

@@ -63,7 +63,7 @@ for a board's own display:
 `/etc/default/wsdr-node` holds `WSDR_NODE_ARGS`, the options for `wsdr-studiod --node`. Two are useful here:
 
 - `WSDR_NODE_HUB`, a hub to dial always (`ws://HOST:8090`; empty: the one it paired with), which
-  `sudo wsdr-node hub HOST` sets and `sudo wsdr-node hub auto` clears;
+  `sudo wsdr-node hub HOST[:PORT]` sets and `sudo wsdr-node hub auto` clears;
 - `--max-cont-msps X`, which caps the continuous rate on this host.
 
 The backend measures a USB 2 link when it opens, so the cap is rarely needed.
@@ -79,8 +79,10 @@ Restart the service after a change: `sudo systemctl restart wsdr-node`.
 - **A hub PC with two networks** sends its beacon on one of them only. Give its address on the node's network.
 - **"The hub does not know this node"** (the node's status, or the studio's Fleet: "... is not paired with
   this PC"): it was forgotten there, or the studio's `nodes.json` is gone. Pair it again.
-- **Joined, but no adapter lent** (Fleet shows the node with "no adapter lent"): plug one in, or turn the
-  blacklist on (below) if a kernel driver holds it.
+- **"Another hub answers at ..."** (the node's status): the hub PC's studio was reset or reinstalled, or another
+  studio now runs there. Pair again.
+- **Joined, but no adapter lent** (Fleet shows the node with "no adapter lent"): plug one in; if one is
+  plugged in, `wsdr-node logs` on the node says why it did not open (in use by another program, say).
 
 ## Kernel drivers
 

@@ -96,7 +96,7 @@ private:
   std::shared_ptr<Impl> _impl;
 };
 
-bool valid_hub_url(const std::string &url); // ws://HOST[:PORT]
+bool valid_hub_url(const std::string &url); // ws://HOST[:PORT] or HOST[:PORT]
 // The node's side of pairing (lan_auth.h): finds a hub that is pairing (host empty: by its beacon, else
 // HOST[:PORT]), runs the exchange and waits for the user there. Blocking: a thread of its own. report gets
 // each step: {"state":"looking"}, {"state":"code","code":"482913","hub":NAME,"host":H}, then
