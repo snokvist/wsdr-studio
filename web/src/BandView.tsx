@@ -219,7 +219,7 @@ export function BandView(p: {
             s.open = !!e.open;
             s.key = !e.node && e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : '';
             s.mac = e.mac ?? s.mac;
-            s.bands = e.bands ?? ['2.4', '5'];
+            s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
             // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
             const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
             s.label = `${e.node_name ?? e.node ?? 'this PC'} · ${who}`;
@@ -681,7 +681,7 @@ export function BandView(p: {
   }, [drawer, previewKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The drawer's rows: the split, then each adapter on its own channels with what it gives (the preview's)
   const steps = (k: number) => (k === 1 ? 'stares' : `${k} steps · every ${((k * p.period) / 1e3).toFixed(1)} s`);
-  const onSplit = fleet.filter((x) => x.mac && modeOf(x.mac) === 'split').length;
+  const onSplit = fleet.filter((x) => !x.mac || modeOf(x.mac) === 'split').length; // (one without a MAC is always on split)
   const planRows: PlanRow[] = [
     { key: '', label: 'Split', chans, sub: onSplit ? `shared by ${onSplit} adapter${onSplit > 1 ? 's' : ''}` : 'no adapter on split', warn: !onSplit && chans.length > 0 },
     ...ownChans.map(([m, c]): PlanRow => {
@@ -701,13 +701,16 @@ export function BandView(p: {
     return s && colourOf(s);
   };
   const setChansOf = (key: string, c: number[]) => p.setPlan(key ? { who: { ...who, [key]: c } } : { chans: c });
-  // the view fits the plan when it starts or its channels change (the range buttons then only change what is shown)
+  // the view fits the plan when it starts or its channels change: the split's and the own adapters' (the
+  // range buttons then only change what is shown); when no range holds them all (two bands), the split's
   const fitted = useRef('');
   useEffect(() => {
-    const k = planEv.on ? JSON.stringify(planEv.stretches) : '';
+    const own = Object.values(planEv.adapters ?? {}).flatMap((a) => (a === 'out' ? [] : a.stretches));
+    const all = [...(planEv.stretches ?? []), ...own].sort((x, y) => x[0] - y[0]);
+    const k = planEv.on ? JSON.stringify(all) : '';
     if (k === fitted.current) return;
     fitted.current = k;
-    const r = planEv.on ? fitRange(planEv.stretches ?? []) : undefined;
+    const r = planEv.on ? fitRange(all) ?? fitRange(planEv.stretches?.length ? planEv.stretches : own) : undefined;
     if (r && r !== p.range) p.setRange(r);
   }, [planEv]); // eslint-disable-line react-hooks/exhaustive-deps
   // the keys App routes here (it knows when a focused control keeps them): Space starts or stops the

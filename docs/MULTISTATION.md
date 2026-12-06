@@ -185,14 +185,16 @@ unless noted.
        shared range or another adapter's: two adapters of the same span on the same channels step
        together, which is what A − B needs. Each own adapter is on one band, and it may be a different
        band from the shared range. The shared stretches may be empty when some adapter has its own.
-       `revisit_s` is the shared range's; each assignment carries `own`.
+       `revisit_s` is the slowest of all: the most steps any adapter takes, times the period. Each
+       assignment carries `own`.
      - The 2 Hz tick plans again (a new version) when the set of adapters changes: plugged, unplugged, a
        node joining or leaving. A join plans at once. A leave waits 3 s, so a flapping link does not retune
        the fleet twice a flap. An adapter that had a share and comes back gets its share sent again,
        because its node may have restarted.
      - **Only what changed is sent** (PR C). The grid's `t0` stays while the period does, so an adapter
        whose share is unchanged gets no command, keeps sweeping in step, and its status keeps the version
-       that last moved it. A new period, or a plan started afresh, sends to all.
+       that last moved it. A new period, a plan started afresh, or the same plan sent again sends to all;
+       another adapter on the same stream is sent its share.
      - **`"dry_run":true`** answers `{able, assignments}` and touches nothing: how many adapters could
        share the range, and every assignment (own ones too). It is the same build as the
        applied plan, so the Plan drawer's preview is what runs.

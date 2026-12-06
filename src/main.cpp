@@ -372,6 +372,7 @@ int main(int argc, char **argv) {
     int version = 0;
     std::string sig;                   // the adapters it was made for
     std::map<int, std::string> shares; // each adapter that could take a share: what it was sent ("" none)
+    std::map<int, std::string> parts;  // and which adapter it was (its part of sig): another one there is sent its share
     std::set<int> resend;              // ones with a share that went away: sent it again when they are back
     std::chrono::steady_clock::time_point left{}; // since when an adapter is gone (re-planned after kLeftWait)
     json event;                        // the last "plan" event, for a new client
@@ -443,12 +444,12 @@ int main(int argc, char **argv) {
   };
   // What a plan gives the fleet now: the assignments, the most steps any adapter takes (every MHz of the plan
   // is heard at least that many periods apart), the adapters' signature, each adapter that hears the shared
-  // band or has its own stretches with its share ("" none), and how many could share the range.
+  // band or has its own stretches with its share ("" none) and who it is, and how many could share the range.
   struct Built {
     json list = json::array();
     size_t most = 0, able = 0;
     std::string sig;
-    std::map<int, std::string> shares;
+    std::map<int, std::string> shares, parts;
   };
   const auto build = [&](const Stretches &stretches, const std::set<std::string> &out, const std::map<std::string, Stretches> &own) {
     Built b;
@@ -465,6 +466,7 @@ int main(int argc, char **argv) {
     std::vector<PlanAdapter> ad;
     for (const auto &[a, mac, part] : plan_adapters(out)) {
       b.sig += part + ";";
+      b.parts[a.stream] = part;
       if (const auto o = own.find(mac); !mac.empty() && o != own.end()) {
         b.shares[a.stream] = "";
         if (const auto x = own_share(o->second, a))
@@ -486,9 +488,10 @@ int main(int argc, char **argv) {
     pl.version++;
     if (all) // (the second after next: every adapter has the command by then)
       pl.t0 = wsdr::SweepGrid::default_t0();
-    const auto send = [&](int s) {
-      const auto was = pl.shares.find(s);
-      return all || pl.resend.count(s) || was == pl.shares.end() || was->second != b.shares[s];
+    const auto send = [&](int s) { // (all; one that came back; a new share, or a new adapter on that stream)
+      const auto was = pl.shares.find(s), who = pl.parts.find(s);
+      return all || pl.resend.count(s) || was == pl.shares.end() || was->second != b.shares[s] || who == pl.parts.end() ||
+             who->second != b.parts[s];
     };
     for (const auto &a : b.list) {
       const int s = a["stream"];
@@ -510,6 +513,7 @@ int main(int argc, char **argv) {
         stop_sweep(s);
     pl.sig = std::move(b.sig);
     pl.shares = std::move(b.shares);
+    pl.parts = std::move(b.parts);
     pl.resend.clear();
     pl.left = {};
     pl.event = {{"type", "plan"},
@@ -529,6 +533,7 @@ int main(int argc, char **argv) {
         stop_sweep(s);
     pl.on = false;
     pl.shares.clear();
+    pl.parts.clear();
     pl.resend.clear();
     pl.event = {{"type", "plan"}, {"on", false}, {"version", pl.version}};
     srv->broadcast_text(dump_safe(pl.event));
@@ -660,7 +665,8 @@ int main(int argc, char **argv) {
           r["assignments"] = b.list;
           return reply(r);
         }
-        const bool all = !pl.on || period != pl.period_ms;
+        // all: a new grid (started, or a new period), or the same plan again: every adapter is put back on it
+        const bool all = !pl.on || period != pl.period_ms || (st == pl.stretches && out == pl.out && own == pl.own);
         pl.stretches = std::move(st);
         pl.out = std::move(out);
         pl.chans = chans;
