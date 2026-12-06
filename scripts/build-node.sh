@@ -18,8 +18,9 @@ esac
   echo "submodules missing: git submodule update --init external/wifi-sdr && git -C external/wifi-sdr submodule update --init external/devourer" >&2
   exit 1
 }
-# 0+git<date>.<commit>: newer commits sort higher; a tag, when there is one, can replace the 0
-VERSION="0+git$(git -C "$R" log -1 --format=%cd --date=format:%Y%m%d).$(git -C "$R" rev-parse --short HEAD)"
+# 0+git<commit time, UTC>.<commit>: a later commit sorts higher (the hash alone does not: dpkg compares it as
+# text); a tag, when there is one, can replace the 0
+VERSION="0+git$(TZ=UTC git -C "$R" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(git -C "$R" rev-parse --short HEAD)"
 OUT="$R/build-node"
 mkdir -p "$OUT"
 
