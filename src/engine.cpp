@@ -660,6 +660,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
     fail("busy", "this adapter is in use in " + _claims->holder_name(key(bus, port)));
   serial.unlock();
   try {
+    r->limit_continuous(_cont_limit.load());
     r->open(pid, hw_for(s), bus, port);
   } catch (const wsdr::OpenError &e) {
     fail(open_kind(e.kind), e.what());
@@ -870,6 +871,7 @@ json Engine::caps() const {
     j["chip"] = _caps.chip;
     j["superspeed"] = _caps.superspeed;
     j["paths"] = _caps.paths;
+    j["ship_us"] = _caps.ship_us; // (USB 2: how long a bank took to ship when it opened; 0 not measured)
     j["rates"] = rates;
     j["gain_max"] = _caps.gain_max;
     j["gain_step"] = _caps.gain_step;

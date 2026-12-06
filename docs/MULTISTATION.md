@@ -187,6 +187,17 @@ unless noted.
        band from the shared range. The shared stretches may be empty when some adapter has its own.
        `revisit_s` is the slowest of all: the most steps any adapter takes, times the period. Each
        assignment carries `own`.
+     - **Gapped shares** (node caps): an adapter takes part on its widest continuous span if it is 5 MHz
+       at least, else on its widest gapped one (at most 40 MHz): it covers its share as fast, sampling
+       part of each step. The assignment carries `gapped` and its `set` asks for `allow_gapped`. A link's
+       continuous rate comes from the adapter's caps, which wifi-sdr's Receiver measures on USB 2 when it
+       opens (`ship_us` in caps); `--max-cont-msps X` caps it on a host.
+     - **Checked, two machines** (2026-12-06): the desktop as hub with two 8812BUs, the Cardputer Zero
+       (8812CU behind its USB 2 hub) as a node over Ethernet. The node announced 2.5 MS/s continuous and
+       5-40 MS/s gapped (ship 1746 us); over all of 5 GHz each took 7 steps of 40 MHz, the Cardputer's
+       gapped (5659-5895 MHz), 0 restarts; with ch 149 its own it stared there gapped while the BUs split
+       the rest. Its lane filled once Fleet stopped dropping a gapped step's only row as the transient.
+       At a 150 ms step it sends one row a step (its CU restarts between steps).
      - The 2 Hz tick plans again (a new version) when the set of adapters changes: plugged, unplugged, a
        node joining or leaving. A join plans at once. A leave waits 3 s, so a flapping link does not retune
        the fleet twice a flap. An adapter that had a share and comes back gets its share sent again,

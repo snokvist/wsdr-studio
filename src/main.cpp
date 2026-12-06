@@ -9,6 +9,8 @@
 //   wsdr-studiod [options]             server only (scripts, tests); the token is in the instance file
 //   options: [--port 8073] [--web DIR] [--pid 0xb812] [--freq 5190e6] [--rate 40] [--record-dir DIR]
 //            [--no-usb3] (leave an 8812BU at USB 2; by default Start switches it to USB 3)
+//            [--max-cont-msps X] (no faster continuous rate here: faster ones are gapped; by default each
+//            adapter on USB 2 measures its link when it opens)
 //            [--dev-origin http://localhost:5173]
 //            [--hub] (also serve nodes on the LAN, TCP/UDP 8090) [--node] (join the hub whose beacon is heard)
 //            [--node-url ws://HOST:8090] (join that hub) [--lan-token FILE] (the shared secret; lan_auth.h)
@@ -58,6 +60,7 @@ struct Args {
   uint16_t port = 8073;
   bool ui_pipe = false;
   bool usb3 = true; // switch an 8812BU found at USB 2 to USB 3 at Start
+  double max_cont_msps = 0; // the fastest continuous rate on this host (0: as each adapter's link measures)
   std::string web, record_dir;
   std::vector<std::string> dev_origins;
   uint16_t pid = 0;
@@ -167,6 +170,7 @@ bool parse(int argc, char **argv, Args &a) try {
     }
     else if (k == "--ui-pipe") a.ui_pipe = true;
     else if (k == "--no-usb3") a.usb3 = false;
+    else if (k == "--max-cont-msps") a.max_cont_msps = std::stod(v());
     else if (k == "--web") a.web = v();
     else if (k == "--record-dir") a.record_dir = v();
     else if (k == "--dev-origin") a.dev_origins.push_back(v());
@@ -265,7 +269,7 @@ int main(int argc, char **argv) {
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
-                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--hub | --node | --node-url ws://HOST:8090] "
+                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--max-cont-msps X] [--hub | --node | --node-url ws://HOST:8090] "
                          "[--lan-token FILE] | --headless-seconds N --pid ...\n");
     return 2;
   }
@@ -351,6 +355,7 @@ int main(int argc, char **argv) {
                           }},
         a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims);
     engs[i]->set_usb3_default(a.usb3); // also for Start pressed in the app
+    engs[i]->set_continuous_limit(a.max_cont_msps * 1e6);
   };
   // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,
   // "adapters":{mac:"out"|{"stretches":[...],"chans":[...]}}} shares a range between the fleet's adapters
@@ -392,16 +397,22 @@ int main(int argc, char **argv) {
         const std::string mac = c.value("mac", "");
         if (!mac.empty() && out.count(mac))
           return;
-        double fs = 0;
+        // its widest continuous span if it is a step (5 MHz) at least, else its widest gapped one (it samples
+        // part of each step: a link that carries less, the Cardputer Zero's USB 2 hub)
+        double cont = 0, gapped = 0;
         for (const auto &r : c.value("rates", json::array()))
-          if (r.is_object() && !r.value("gapped", false))
-            fs = std::max(fs, r.value("fs", 0.0));
+          if (r.is_object()) {
+            double &m = r.value("gapped", false) ? gapped : cont;
+            m = std::max(m, r.value("fs", 0.0));
+          }
+        const bool g = cont < 5e6 && gapped >= 5e6;
+        const double fs = std::min(g ? gapped : cont, 40e6);
         if (fs < 1e6)
           return;
         // its bands (caps "bands"; a node of before that: the 8812EU, pid a81a, receives 5 GHz only)
         const json bands = c.value("bands", c.value("pid", 0) == 0xa81a ? json::array({"5"}) : json::array({"2.4", "5"}));
         const auto has = [&](const char *b) { return std::find(bands.begin(), bands.end(), b) != bands.end(); };
-        v.push_back({PlanAdapter{s, std::min(fs, 40e6), has("2.4"), has("5")}, mac, std::to_string(s) + ":" + std::to_string(fs) + ":" + mac});
+        v.push_back({PlanAdapter{s, fs, has("2.4"), has("5"), g}, mac, std::to_string(s) + ":" + std::to_string(fs) + (g ? "g:" : ":") + mac});
       } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
       }
     };
@@ -458,7 +469,7 @@ int main(int argc, char **argv) {
       for (double f : x.centres)
         c.push_back(f);
       b.most = std::max(b.most, x.centres.size());
-      json a = {{"stream", x.stream}, {"lo", x.lo}, {"hi", x.hi}, {"fs", x.fs}, {"rate_sel", x.rate_sel}, {"centres", c}, {"own", alone}};
+      json a = {{"stream", x.stream}, {"lo", x.lo}, {"hi", x.hi}, {"fs", x.fs}, {"rate_sel", x.rate_sel}, {"centres", c}, {"own", alone}, {"gapped", x.gapped}};
       b.shares[x.stream] = a.dump();
       b.list.push_back(std::move(a));
     };
@@ -499,7 +510,8 @@ int main(int argc, char **argv) {
         continue;
       stop_owed.erase(s);
       const json &c = a["centres"];
-      send_to(s, {{"cmd", "set"}, {"stream", s}, {"freq", c.front()}, {"rate_sel", a["rate_sel"]}, {"wide", true}, {"assignment", pl.version}});
+      send_to(s, {{"cmd", "set"}, {"stream", s}, {"freq", c.front()}, {"rate_sel", a["rate_sel"]}, {"allow_gapped", a["gapped"]}, {"wide", true},
+                  {"assignment", pl.version}});
       // more than one step: it sweeps on the plan's grid (all adapters change step together); one: it stares
       send_to(s, c.size() > 1 ? json{{"cmd", "sweep"}, {"stream", s}, {"centres", c}, {"period_ms", pl.period_ms}, {"t0", pl.t0},
                                      {"assignment", pl.version}}

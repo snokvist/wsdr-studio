@@ -19,8 +19,9 @@ export const ratesFor = (d: Device | undefined, offsetTuning: boolean): Rate[] =
       })
     : RATES;
 // Share of the time a gapped span samples: one 8192-sample bank, then shipping it: ~1.48 ms over USB 2,
-// ~205 us over USB 3 (measured at 80 MS/s: 33 %).
-export const gappedDuty = (fs: number, usb3 = false) => 8192 / fs / (8192 / fs + (usb3 ? 0.205e-3 : 1.48e-3));
+// ~205 us over USB 3 (measured at 80 MS/s: 33 %), or what the adapter measured when it opened (shipUs, caps).
+export const gappedDuty = (fs: number, usb3 = false, shipUs = 0) =>
+  8192 / fs / (8192 / fs + (shipUs > 0 ? shipUs * 1e-6 : usb3 ? 0.205e-3 : 1.48e-3));
 export const mhz = (hz: number, d = 1) => (hz / 1e6).toFixed(d);
 export const spanLabel = (fs: number) => `${fs / 1e6} MHz`;
 export const devKey = (d: Device) => `${d.bus}-${d.port}`;

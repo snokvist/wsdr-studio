@@ -10,7 +10,7 @@ import { RANGES, chanRuns, chansOf, type Range } from './bands';
 import { bandOfChans } from './util';
 import { Seg } from './ui';
 
-export type PlanShare = { stream: number; lo: number; hi: number; fs: number; centres: number[]; own: boolean };
+export type PlanShare = { stream: number; lo: number; hi: number; fs: number; centres: number[]; own: boolean; gapped?: boolean };
 // a dry run's answer: every assignment, and how many adapters could share the split
 export type PlanPreview = { able: number; assignments: PlanShare[]; error?: string };
 // key: '' the split, else the adapter's MAC; sub: what it gives (warn: why it gives nothing)

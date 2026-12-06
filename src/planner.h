@@ -25,6 +25,7 @@ struct PlanAdapter {
   int stream = 0;
   double fs = 0;          // its widest continuous span (Hz), at most 40 MHz; under 5 MHz it is not planned
   bool has24 = true, has5 = true; // what its front end receives
+  bool gapped = false;    // fs is a gapped span (it samples part of each step: a slow link)
 };
 
 struct Assignment {
@@ -33,6 +34,7 @@ struct Assignment {
   double fs = 0;
   double lo = 0, hi = 0;       // its share of the range (Hz)
   std::vector<double> centres; // its steps, in order
+  bool gapped = false;         // its span is gapped (PlanAdapter::gapped)
 };
 
 // Whether an adapter can take a share of stretches in this band (g24: 2.4 GHz): it tunes the band, and its
