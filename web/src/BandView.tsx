@@ -76,7 +76,7 @@ const REFIT_MS = 3000;
 export type FleetKeys = { space: () => void; esc: () => boolean }; // esc: whether it closed something
 
 export function BandView(p: {
-  hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number;
+  hub: Hub; pairing: Pairing | null; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number;
   period: number; setPeriod: (ms: number) => void; // the plan's step time
   plan: Prefs['fleetPlan']; setPlan: (x: Partial<Prefs['fleetPlan']>) => void; // the plan's channels and who sits out
   setKeys: (k: FleetKeys | null) => void; // what App's shortcuts call here
@@ -96,7 +96,7 @@ export function BandView(p: {
   const [diff, setDiff] = useState<[number | null, number | null]>([null, null]);
   const [hover, setHover] = useState<{ x: number; y: number; text: string; left: boolean } | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [pairing, setPairing] = useState<Pairing | null>(null); // the hub's pairing (lan.h)
+  const pairing = p.pairing; // the hub's pairing (lan.h; App keeps it: PairBar)
   const ask = (cmd: string, args: Record<string, unknown>) => p.hub.request(cmd, args);
   const [detail, setDetail] = useState<{ stream: number; freq: number } | null>(null); // the clicked frequency's adapter, at full resolution
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
@@ -218,10 +218,6 @@ export function BandView(p: {
             setPlanEv(e);
             planRef.current = e;
             requestDraw();
-            return;
-          }
-          if (e.type === 'pairing') {
-            setPairing(e);
             return;
           }
           if (e.type === 'node' && typeof e.node === 'string') {
@@ -750,7 +746,15 @@ export function BandView(p: {
   // the keys App routes here (it knows when a focused control keeps them): Space starts or stops the
   // plan, Esc closes its settings
   useEffect(() => {
-    p.setKeys({ space: planToggle, esc: () => drawer && (setDrawer(false), true) });
+    p.setKeys({
+      space: planToggle,
+      esc: () => { // the plan drawer, else an open pairing window (no node asking: the bar takes that Esc)
+        if (drawer) return setDrawer(false), true;
+        if (!pairing?.open || pairing.request) return false;
+        void ask('pair', { open: false }).catch(() => {});
+        return true;
+      },
+    });
     return () => p.setKeys(null);
   });
   // How the two compared adapters agree where both heard within the window: the median and spread of
@@ -1057,30 +1061,71 @@ const timeLeft = (t?: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-// A node asking to join, shown in every mode under the top bar: its code (this PC's own), Pair / Refuse.
-// Esc while the focus is in it refuses.
-export function PairBar(p: { pairing: Pairing; ask: Ask }) {
+// Pairing under the top bar: a node asking to join, in every mode (its code, this PC's own; Pair / Refuse);
+// outside Fleet also the window while open and the outcome for 10 s (Fleet's pair row shows those). Esc
+// in it refuses, or cancels an open window. Pair waits 1 s after a code shows (a click meant for what the
+// bar pushed down does not pair).
+export function PairBar(p: { pairing: Pairing; ask: Ask; fleet: boolean }) {
   const [err, setErr] = useState('');
   const [, setTick] = useState(0);
+  const [ready, setReady] = useState(false);
+  const before = useRef<EventTarget | null>(null); // where the focus was before it came into the bar
+  const v = p.pairing, r = v.request;
   useEffect(() => {
-    const id = setInterval(() => setTick((x) => x + 1), 1000); // (the time left)
+    const id = setInterval(() => setTick((x) => x + 1), 1000); // (the time left, the outcome's 10 s)
     return () => clearInterval(id);
   }, []);
-  const r = p.pairing.request!;
-  const answer = (accept: boolean) => {
+  useEffect(() => {
+    setReady(false);
+    const t = setTimeout(() => setReady(true), 1000);
+    return () => clearTimeout(t);
+  }, [r?.code]);
+  const send = (args: Record<string, unknown>) => {
     setErr('');
-    void p.ask('pair', { node: r.node, accept }).catch((e: Error) => setErr(e.message));
+    void p.ask('pair', args).catch((e: Error) => setErr(e.message));
   };
+  const result = v.result && Date.now() - v.result.at_ms < 10000 ? RESULT[v.result.what]?.(v.result.name) : '';
+  const shown = !!r || (!p.fleet && (v.open || !!result));
+  useEffect(() => {
+    if (shown) return;
+    if (before.current instanceof HTMLElement && document.activeElement === document.body) before.current.focus(); // (its button went)
+    before.current = null;
+  }, [shown]);
+  if (!shown) return null;
   return (
-    <div className="pair-bar" role="region" aria-label="A node asks to join"
-      onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), answer(false))}>
-      <span aria-live="polite">
-        {r.name} ({r.host}) asks to join this PC&apos;s fleet · code <b className="pair-code">{r.code.slice(0, 3)} {r.code.slice(3)}</b> · Pair
-        if the node shows the same
-      </span>
-      {p.pairing.open && <span className="muted">{timeLeft(p.pairing.until_ms)}</span>}
-      <button className="on" onClick={() => answer(true)}>Pair</button>
-      <button onClick={() => answer(false)} title="Refuse (Esc)">Refuse</button>
+    <div className="pair-bar" role="region" aria-label="Pairing a node"
+      onFocus={(e) => void (before.current ??= e.relatedTarget)}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        if (r && !r.accepted) send({ node: r.node, accept: false });
+        else if (!r && v.open) send({ open: false });
+      }}>
+      {r && !r.accepted ? (
+        <>
+          <span role="alert">
+            {r.name} ({r.host}) asks to join this PC&apos;s fleet · code <b className="pair-code">{r.code.slice(0, 3)} {r.code.slice(3)}</b> ·
+            Pair if the node shows the same
+          </span>
+          {v.open && <span className="muted">{timeLeft(v.until_ms)} left</span>}
+          <button className="on" disabled={!ready} onClick={() => send({ node: r.node, accept: true })}>Pair</button>
+          <button onClick={() => send({ node: r.node, accept: false })}>Refuse</button>
+        </>
+      ) : r ? (
+        <span className="muted">Pairing {r.name}…</span>
+      ) : (
+        <>
+          {result && <span className="muted">{result}</span>}
+          {v.open && (
+            <>
+              <span className="muted">
+                Pairing open · {timeLeft(v.until_ms)} left · on the node: <code>sudo wsdr-node pair</code>
+              </span>
+              <button onClick={() => send({ open: false })} title="Stop pairing (Esc)">Cancel</button>
+            </>
+          )}
+        </>
+      )}
       {err && <span className="amber">{err}</span>}
     </div>
   );
@@ -1096,7 +1141,7 @@ function ForgetButton(p: { id: string; name: string; label: string; ask: Ask }) 
       </button>
     );
   return (
-    <span onKeyDown={(e) => e.key === 'Escape' && setConfirm(false)}>
+    <span onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setConfirm(false))}>
       <span className="amber">{err || `Forget ${p.name}? `}</span>
       <button onClick={() => void p.ask('forget', { node: p.id }).then(() => setConfirm(false), (e: Error) => setErr(e.message))}>Yes</button>
       <button autoFocus onClick={() => setConfirm(false)}>No</button>
@@ -1143,7 +1188,7 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
       {r ? null : v?.open ? (
         <>
           <span className="muted">
-            Pairing open · {clock} · on the node: <code>sudo wsdr-node pair</code>
+            Pairing open · {clock} left · on the node: <code>sudo wsdr-node pair</code>
             {!!v.addrs?.length && (
               <>
                 {' '}(on another network: <code>sudo wsdr-node pair {v.addrs[0]}</code>

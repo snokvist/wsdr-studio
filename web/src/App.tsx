@@ -666,7 +666,7 @@ export default function App() {
           </div>
         )}
       </header>
-      {pairing?.request && !pairing.request.accepted && <PairBar pairing={pairing} ask={(cmd, args) => hub.request(cmd, args)} />}
+      {pairing && <PairBar pairing={pairing} ask={(cmd, args) => hub.request(cmd, args)} fleet={inBand} />}
       {help && (
         <div className="modal-bg" onClick={() => setHelp(false)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
@@ -902,7 +902,7 @@ export default function App() {
                 />
               ))}
             {inBand && (
-              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
+              <BandView hub={hub} pairing={pairing} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
                 setKeys={(k) => void (fleetKeys.current = k)} period={prefs.bandPeriod} setPeriod={(ms) => updatePrefs({ bandPeriod: ms })}
                 plan={prefs.fleetPlan} setPlan={(x) => updatePrefs((old) => ({ fleetPlan: { ...old.fleetPlan, ...x } }))}
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}

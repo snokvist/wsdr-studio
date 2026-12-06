@@ -24,6 +24,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <string_view>
 #include <optional>
 
 namespace studio {
@@ -75,16 +76,28 @@ std::vector<std::string> lan_addresses() {
   ifaddrs *list = nullptr;
   if (::getifaddrs(&list) != 0)
     return out;
-  static const char *skip[] = {"lo", "docker", "br-", "virbr", "veth", "vnet", "tun", "tap", "wg", "zt", "tailscale", "cni", "flannel"};
-  for (const ifaddrs *i = list; i && out.size() < 3; i = i->ifa_next) {
+  static const char *skip[] = {"lo",    "docker", "br-",    "virbr",   "veth",   "vnet", "vboxnet", "vmnet", "lxcbr", "lxdbr",
+                               "incusbr", "podman", "cni", "flannel", "tun", "tap", "wg", "zt", "tailscale", "nordlynx", "ppp"};
+  std::string route; // the default route's interface: its address first (/proc/net/route: Iface Destination ...)
+  {
+    std::ifstream f("/proc/net/route");
+    for (std::string iface, dest, rest; f >> iface >> dest && std::getline(f, rest);)
+      if (dest == "00000000") {
+        route = iface;
+        break;
+      }
+  }
+  for (const ifaddrs *i = list; i; i = i->ifa_next) {
+    const std::string_view name(i->ifa_name);
     if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK) ||
-        std::any_of(std::begin(skip), std::end(skip), [&](const char *p) { return std::string(i->ifa_name).rfind(p, 0) == 0; }))
+        std::any_of(std::begin(skip), std::end(skip), [&](const char *p) { return name.starts_with(p); }))
       continue;
     char b[INET_ADDRSTRLEN] = {};
     if (::inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in *>(i->ifa_addr)->sin_addr, b, sizeof b))
-      out.push_back(b);
+      out.insert(name == route ? out.begin() : out.end(), b);
   }
   ::freeifaddrs(list);
+  out.resize(std::min<size_t>(out.size(), 3));
   return out;
 }
 
@@ -169,7 +182,8 @@ struct Hub::Impl {
     Stage stage = Stage::keyed;
   };
   bool pair_open = false;
-  bool pair_heard = false; // a node asked (or one not paired knocked) while it was open
+  bool pair_heard = false;
+  std::vector<std::string> pair_addrs; // this PC's LAN addresses when it opened (a node on another network dials one) // a node asked (or one not paired knocked) while it was open
   std::chrono::system_clock::time_point pair_until; // (wall clock: the UI shows the time left)
   std::optional<Request> req;
   json pair_result; // {"what":"paired"|"refused"|"left"|"timeout"|"ended"|"closed","name":N,"at_ms":T}: for the UI to say
@@ -652,7 +666,7 @@ json Hub::Impl::pairing_json() const {
             {"stranger", stranger}};
   if (pair_open) {
     r["until_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(pair_until.time_since_epoch()).count();
-    r["addrs"] = lan_addresses(); // (a node on another network: sudo wsdr-node pair ADDR)
+    r["addrs"] = pair_addrs;
   }
   if (req && req->stage != Stage::keyed)
     r["request"] = {{"node", req->node}, {"name", req->name}, {"host", req->host}, {"code", req->secret.code},
@@ -779,6 +793,7 @@ void Hub::pairing(bool open) {
   im.pair_open = true;
   im.pair_result = nullptr;
   im.pair_heard = false;
+  im.pair_addrs = lan_addresses();
   im.arm_window(kPairWindow);
   im.pairing_changed();
 }
