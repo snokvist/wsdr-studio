@@ -19,6 +19,7 @@
 #include <deque>
 #include <fstream>
 #include <map>
+#include <set>
 #include <optional>
 
 namespace studio {
@@ -114,7 +115,8 @@ std::string load_or_create_id(const char *file) {
   if (std::getline(in, id) && id.size() >= 8 && id.size() <= 64)
     return id;
   id = random_hex(8);
-  std::ofstream(f) << id << "\n";
+  if (std::string err; !write_private(f, id + "\n", err)) // (a hub's: its nodes trust it by this id)
+    std::fprintf(stderr, "wsdr-studiod: %s: the id is not kept\n", err.c_str());
   return id;
 }
 
@@ -146,8 +148,9 @@ struct Hub::Impl {
   bool pair_heard = false; // a node asked (or one not paired knocked) while it was open
   std::chrono::system_clock::time_point pair_until; // (wall clock: the UI shows the time left)
   std::optional<Request> req;
-  json pair_result; // {"what":"paired"|"refused"|"left"|"timeout"|"closed","name":N,"at_ms":T}: for the UI to say
+  json pair_result; // {"what":"paired"|"refused"|"left"|"timeout"|"ended"|"closed","name":N,"at_ms":T}: for the UI to say
   json stranger;    // {"node":ID,"name":N,"host":H,"at_ms":T}: the last node that tried to join, not paired here
+  std::chrono::steady_clock::time_point stranger_logged, stranger_sent; // (any node: logged once a minute, sent every 5 s)
 
   // A remote stream is an adapter, known by its efuse MAC wherever it is plugged (MULTISTATION.md), or
   // a node's stream while it holds no adapter ("NODE/N"). Its number stays while the hub runs.
@@ -389,16 +392,16 @@ private:
     const auto &sock = beast::get_lowest_layer(_ws).socket();
     const std::string link = endpoint(sock.remote_endpoint(e1)) + ">" + endpoint(sock.local_endpoint(e2));
     const PairedNode *pn = _hub.paired(*n);
-    const std::string secret = pn ? pn->secret : ""; // (a copy: forget() may drop the entry later)
-    if (e1 || e2 || secret.empty() || !same_secret(*proof, node_proof(secret, _nonce, *nn, *n, link))) {
-      // not paired here (forgotten, or the hub's keyring is gone): told so, the same for an unknown node and a
-      // wrong proof (nothing to learn from it); the node only shows it
+    if (!pn) { // not paired here (forgotten, or the hub's keyring is gone): told so; the node only shows it
       _refused = true;
       _hub.not_paired(n->substr(0, 64), nm && !nm->empty() ? nm->substr(0, 64) : n->substr(0, 64), remote_host());
       send_text(dump_safe({{"type", "not_paired"}}));
       hold_until(std::chrono::steady_clock::now() + kAuthTimeout);
       return true;
     }
+    const std::string secret = pn->secret; // (a copy: forget() may drop the entry later)
+    if (e1 || e2 || !same_secret(*proof, node_proof(secret, _nonce, *nn, *n, link)))
+      return false; // (a wrong proof, or a relay between: the endpoints differ)
     host = sock.remote_endpoint(e1).address().to_string();
     if (!_hub.admit(*n, host))
       return false;
@@ -663,9 +666,15 @@ void Hub::Impl::arm_window(std::chrono::seconds d) {
 
 void Hub::Impl::not_paired(const std::string &node, const std::string &name, const std::string &host) {
   pair_heard = pair_heard || pair_open;
-  if (!stranger.is_object() || stranger["node"] != node || wall_ms() - stranger["at_ms"].get<long long>() > 60000)
+  const auto now = std::chrono::steady_clock::now(); // (a node retries every 30 s: shown while it knocks)
+  if (now - stranger_logged > std::chrono::minutes(1)) {
+    stranger_logged = now;
     std::fprintf(stderr, "wsdr-studiod: hub: node %s (%s) is not paired with this hub (Fleet: Add a node)\n", name.c_str(),
-                 host.c_str()); // (a node retries every 30 s: logged once a minute, shown while it knocks)
+                 host.c_str());
+  }
+  if (now - stranger_sent < std::chrono::seconds(5))
+    return;
+  stranger_sent = now;
   stranger = {{"node", node}, {"name", name}, {"host", host}, {"at_ms", wall_ms()}};
   pairing_changed();
 }
@@ -1061,9 +1070,12 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
   std::string host, port, hub_id, hub_nonce, my_nonce;
   std::string error;       // why the last dial failed (for /api/node); cleared once joined
   bool not_paired = false; // the hub said it does not know this node
+  std::string beacon_name; // the name in the last beacon it followed
+  std::set<std::string> refused_by; // (no hub id kept yet: paired before hubs were kept) hubs that said so
   int backoff_s = 1;
   bool busy = false; // dialling, or the link is up
   std::atomic<bool> adopted{false};
+  Server::ClientPtr client; // the link, once the Server has it
   udp::endpoint from;
   std::array<char, 512> beacon_buf{};
 
@@ -1103,9 +1115,10 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
       if (ec == net::error::operation_aborted)
         return;
       const auto b = ec || self->busy || self->secret.empty() ? std::nullopt : parse_beacon(self->beacon_buf.data(), n);
-      if (b && (self->mine.id.empty() || b->hub == self->mine.id)) { // (only its own hub)
+      if (b && (self->mine.id.empty() ? !self->refused_by.count(b->hub) : b->hub == self->mine.id)) { // (only its own hub)
         self->host = self->from.address().to_string(); // (the retry dials there too)
         self->port = std::to_string(b->port);
+        self->beacon_name = b->name;
         if (std::chrono::steady_clock::now() >= self->retry.expiry()) // (no sooner than the retry)
           self->connect();
       }
@@ -1172,7 +1185,7 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
       beast::error_code ignored;
       beast::get_lowest_layer(c->ws).socket().close(ignored); // (its handlers end with an error; they hold c)
     }
-    const auto wait = std::chrono::seconds(not_paired ? 30 : backoff_s); // (not paired: until it is again)
+    const auto wait = std::chrono::seconds(not_paired && !mine.id.empty() ? 30 : backoff_s); // (not paired: until it is again)
     backoff_s = std::min(backoff_s * 2, 10);
     retry.expires_after(wait);
     retry.async_wait([self = shared_from_this()](beast::error_code ec) {
@@ -1185,7 +1198,9 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     c->ws.async_read(c->buf, [self = shared_from_this(), c](beast::error_code ec, size_t) {
       if (c != self->conn)
         return; // an old dial's last read
-      if (ec) // (a hub that hangs up after our proof did not accept it)
+      if (ec && !self->hub_nonce.empty() && self->mine.id.empty()) // (a hub that hangs up after our proof did not accept it)
+        self->refused_by.insert(self->hub_id);
+      if (ec)
         return self->failed(self->hub_nonce.empty() ? ec.message() : "the hub closed the link (not paired with this hub?)");
       const auto d = c->buf.data();
       const auto *p = static_cast<const char *>(d.data());
@@ -1202,9 +1217,6 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     const std::string *type = str(j, "type"), *nonce = str(j, "nonce"), *hub = str(j, "hub"), *proof = str(j, "proof");
     if (type && *type == "challenge" && hub_nonce.empty() && nonce && is_nonce(*nonce) && hub && !hub->empty() &&
         hub->size() <= 64) {
-      if (!mine.id.empty() && *hub != mine.id) // (its secret is for its own hub only)
-        return failed("another hub answers at " + host + ":" + port + ", not " + (mine.name.empty() ? std::string("its own") : mine.name) +
-                      " (its studio reset, or a new hub? pair again: sudo wsdr-node pair)");
       hub_nonce = *nonce;
       hub_id = *hub;
       my_nonce = random_hex(16);
@@ -1223,6 +1235,8 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
     }
     if (type && *type == "not_paired" && !hub_nonce.empty()) {
       not_paired = true;
+      if (mine.id.empty()) // (which hub is its own is not known: the others are skipped, not waited for)
+        refused_by.insert(hub_id);
       return failed("the hub does not know this node (forgotten there, or its studio was reset): sudo wsdr-node pair");
     }
     if (type && *type == "welcome" && !hub_nonce.empty() && proof &&
@@ -1231,8 +1245,9 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
       conn.reset();
       hub_nonce.clear();
       reset_tries();
-      if (mine.id != hub_id || mine.host != host || mine.port != port) { // (found at a new address: kept)
-        mine.id = hub_id, mine.host = host, mine.port = port;
+      const std::string name_now = mine.name.empty() ? beacon_name : mine.name; // (paired before hubs were kept: learnt)
+      if (mine.id != hub_id || mine.host != host || mine.port != port || mine.name != name_now) { // (found at a new address: kept)
+        mine.id = hub_id, mine.host = host, mine.port = port, mine.name = name_now;
         if (std::string err; !save_node_hub(mine, err))
           std::fprintf(stderr, "wsdr-studiod: %s\n", err.c_str());
       }
@@ -1240,9 +1255,10 @@ struct NodeLink::Impl : std::enable_shared_from_this<NodeLink::Impl> {
       std::fprintf(stderr, "wsdr-studiod: node %s: joined hub %s at %s:%s\n", node_id.c_str(), hub_id.c_str(),
                    host.c_str(), port.c_str());
       c->ws.read_message_max(64 * 1024); // (the hub sends commands only)
-      srv.adopt(std::move(c->ws), [w = std::weak_ptr<Impl>(shared_from_this())] {
+      client = srv.adopt(std::move(c->ws), [w = std::weak_ptr<Impl>(shared_from_this())] {
         if (auto self = w.lock()) {
           self->adopted = false;
+          self->client.reset();
           self->failed("the link to the hub closed");
         }
       });
@@ -1266,10 +1282,15 @@ void NodeLink::set_secret(std::string secret, NodeHub hub) {
   auto &im = *_impl;
   im.secret = std::move(secret);
   im.mine = std::move(hub);
+  im.refused_by.clear();
+  if (const auto c = im.client) // (joined to a hub before: that link ends, this one is dialled; a copy: on_close drops it)
+    im.srv.close(c);
+  else if (im.busy)
+    im.failed("paired again");
+  if (im.url.empty())
+    im.host = im.mine.host, im.port = im.mine.port;
   im.reset_tries();
   im.retry.cancel();
-  if (im.url.empty() && !im.busy) // (busy: a link up to the hub before; it dials this one once that ends)
-    im.host = im.mine.host, im.port = im.mine.port;
   im.connect();
 }
 bool NodeLink::up() const { return _impl->adopted; }

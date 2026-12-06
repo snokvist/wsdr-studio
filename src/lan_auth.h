@@ -72,6 +72,8 @@ std::string pair_proof(const PairSecret &p, const char *who); // who: "hub" or "
 struct NodeHub {
   std::string id, name, host, port;
 };
+// content to path, 0600, atomically (a temp file, fsync, rename); false + err otherwise
+bool write_private(const std::string &path, const std::string &content, std::string &err);
 std::string node_hub_file(); // config_dir() + "/node-hub"
 NodeHub load_node_hub();     // none (or unreadable): all empty
 bool save_node_hub(const NodeHub &h, std::string &err);

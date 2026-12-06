@@ -400,6 +400,8 @@ int main(int argc, char **argv) {
     return pair_cli(argc == 3 ? argv[2] : "");
   if (argc == 2 && !std::strcmp(argv[1], "--node-status"))
     return node_status();
+  if (argc == 3 && !std::strcmp(argv[1], "--check-hub-url")) // (wsdr-node hub: before it is kept)
+    return valid_hub_url(argv[2]) ? 0 : 1;
   if (argc == 2 && !std::strcmp(argv[1], "--measure-fft")) { // (Spectrum::warm_plans' child: no hardware)
     prctl(PR_SET_PDEATHSIG, SIGKILL);  // (not left measuring when the backend is gone)
     setpriority(PRIO_PROCESS, 0, 10); // (below the streams it runs beside)

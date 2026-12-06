@@ -63,6 +63,7 @@ public:
   // client: on_open, on_text and the broadcasts reach it like a UI's. It gets row frames, never taps'
   // frames. on_close runs (I/O thread) when it ends. I/O thread only.
   ClientPtr adopt(WsStream &&ws, std::function<void()> on_close);
+  void close(const ClientPtr &c); // hang up on it (an adopted one's on_close runs)
   // Rows on or off for one client ("rows" command): a hub with nobody watching pauses its nodes' rows.
   void set_rows(const ClientPtr &c, bool on);
   size_t clients() const { return _nclients; }

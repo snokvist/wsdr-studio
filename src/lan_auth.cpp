@@ -161,7 +161,7 @@ static bool lower_hex(const std::string &s) {
 bool is_nonce(const std::string &s) { return s.size() >= 32 && s.size() <= 128 && lower_hex(s); }
 
 // path written whole (0600, then renamed over it: never half a file, never readable by others)
-static bool write_private(const std::string &path, const std::string &content, std::string &err) {
+bool write_private(const std::string &path, const std::string &content, std::string &err) {
   namespace fs = std::filesystem;
   std::error_code ec;
   const fs::path dir = fs::path(path).parent_path();

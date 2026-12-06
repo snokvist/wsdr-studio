@@ -45,17 +45,18 @@ case "${1:-status}" in
     else systemctl restart wsdr-node; fi ;;
   hub)
     root; [ $# -eq 2 ] || { usage; exit 2; }
-    case "$2" in # (the service checks the rest: wsdr-node status)
+    case "$2" in
       auto) hub="" ;;
-      ""|*[!A-Za-z0-9.:/_-]*) echo "The hub is HOST[:PORT] (letters, digits, . : - _), or auto" >&2; exit 2 ;;
-      *) hub="$2" ;;
+      *[!A-Za-z0-9.:/_-]*) echo "The hub is HOST[:PORT] (letters, digits, . : - _), or auto" >&2; exit 2 ;;
+      *) /usr/lib/wsdr-node/wsdr-studiod --check-hub-url "$2" || { echo "The hub is HOST[:PORT], or auto" >&2; exit 2; }
+         hub="$2" ;;
     esac
     if grep -q '^WSDR_NODE_HUB=' "$DEFAULTS"; then
       sed -i "s|^WSDR_NODE_HUB=.*|WSDR_NODE_HUB=\"$hub\"|" "$DEFAULTS"
     else
       echo "WSDR_NODE_HUB=\"$hub\"" >> "$DEFAULTS"
     fi
-    systemctl restart wsdr-node && echo "Hub: ${hub:-auto (beacon)}" ;;
+    systemctl restart wsdr-node && echo "Hub: ${hub:-auto (the one it paired with)}" ;;
   blacklist)
     root
     case "${2:-}" in

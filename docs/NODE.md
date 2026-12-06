@@ -79,8 +79,6 @@ Restart the service after a change: `sudo systemctl restart wsdr-node`.
 - **A hub PC with two networks** sends its beacon on one of them only. Give its address on the node's network.
 - **"The hub does not know this node"** (the node's status, or the studio's Fleet: "... is not paired with
   this PC"): it was forgotten there, or the studio's `nodes.json` is gone. Pair it again.
-- **"Another hub answers at ..."** (the node's status): the hub PC's studio was reset or reinstalled, or another
-  studio now runs there. Pair again.
 - **Joined, but no adapter lent** (Fleet shows the node with "no adapter lent"): plug one in; if one is
   plugged in, `wsdr-node logs` on the node says why it did not open (in use by another program, say).
 

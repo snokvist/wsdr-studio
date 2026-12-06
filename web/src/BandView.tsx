@@ -50,6 +50,7 @@ type Station = {
   bands: string[]; // what its front end receives (caps; the 8812EU: 5 GHz only)
   key: string; // this PC's adapter: its bus-port ('' on a node)
   node: string; // the node it is on ('' on this PC)
+  detached: boolean; // its adapter left (it is on no node now)
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
   // the last row's capture time (UTC s, the station's own clock), first bin and antenna: the other
@@ -119,7 +120,7 @@ export function BandView(p: {
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '' };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false };
       m.set(stream, s);
     }
     return s;
@@ -238,6 +239,7 @@ export function BandView(p: {
             s.open = !!e.open;
             s.key = !e.node && e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : '';
             s.node = e.node ?? '';
+            s.detached = !e.open && !!e.detached;
             s.mac = e.mac ?? s.mac;
             s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
             s.cu = jaguar3(e.chip ?? '');
@@ -786,7 +788,7 @@ export function BandView(p: {
   // joined nodes that lend no adapter (after a few seconds: it opens them as it joins)
   const idle = (pairing?.nodes ?? [])
     .map((n) => ({ ...n, seen: st.current.nodes.get(n.id) }))
-    .filter((n) => n.up && n.seen?.up && Date.now() - n.seen.since > 5000 && !list.some((s) => s.node === n.id && s.open));
+    .filter((n) => n.up && n.seen?.up && Date.now() - n.seen.since > 5000 && !list.some((s) => s.node === n.id && !s.detached));
   return (
     <main className="smap fleet" aria-label="Fleet">
       <header className="vhead maphead">
