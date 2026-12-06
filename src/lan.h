@@ -104,11 +104,10 @@ bool valid_hub_url(const std::string &url); // ws://HOST[:PORT] or HOST[:PORT]
 // {"state":"paired"|"refused"|"failed",...,"msg":why}. Once the hub has kept the pairing, keep gets the
 // node's secret and its hub (false + err: failed); "paired" comes after it. Every step has a timeout.
 // cancel (may be null): set from another thread, it stops pairing ({"state":"cancelled"}; the hub sees it leave).
-// The code's step has "ends_ms": when the hub stops waiting, on steady_ms()'s clock.
+// The code's step has "left": the seconds the hub waits for the user, from when it is reported.
 bool pair_with_hub(const std::string &host, const std::string &node_id, const std::function<void(const json &)> &report,
                    const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep,
                    const std::atomic<bool> *cancel = nullptr);
-long long steady_ms(); // std::chrono::steady_clock in ms
 bool valid_pair_host(const std::string &host); // empty, or a name or address [:PORT]
 std::string load_or_create_node_id();      // persistent per user (config_dir()/node-id)
 

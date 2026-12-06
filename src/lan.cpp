@@ -103,10 +103,6 @@ bool valid_hub_url(const std::string &url_in) {
          std::stoi(port) > 0 && std::stoi(port) < 65536;
 }
 
-long long steady_ms() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 long long wall_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
@@ -207,6 +203,11 @@ struct Hub::Impl {
   bool pair_msg(NodeSession &s, const json &j); // a pairing message before any secret; false closes the link
   void pair_lost(const NodeSession *s);
   void arm_window(std::chrono::seconds d); // pairing open for d from now
+  // when the window closes once a code shows (it stays open kMinAsk at least then); sent to the node as
+  // seconds left (its clock may be off)
+  std::chrono::system_clock::time_point ask_until() const {
+    return std::max(pair_until, std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(kMinAsk));
+  }
   void not_paired(const std::string &node, const std::string &name, const std::string &host);
 
   // The hub stream now on (node, node stream); -1 for a node stream out of range or when all are taken.
@@ -705,8 +706,7 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
     req = Request{s.shared_from_this(), *n, nm && !nm->empty() ? nm->substr(0, 64) : *n, s.remote_host(), *c, pair_key(), {}, Stage::keyed};
     // its key at once (a node that sits on the slot without it is dropped like any unauthenticated link)
     s.hold_until(std::chrono::steady_clock::now() + kAuthTimeout);
-    const auto left = std::max(std::chrono::duration_cast<std::chrono::seconds>(pair_until - std::chrono::system_clock::now()),
-                               std::chrono::duration_cast<std::chrono::seconds>(kMinAsk)); // (seconds: the node's clock may be off)
+    const auto left = std::chrono::duration_cast<std::chrono::seconds>(ask_until() - std::chrono::system_clock::now());
     s.send_text(dump_safe({{"type", "pair_key"}, {"hub", id}, {"name", hostname()}, {"key", req->key.pub}, {"left", left.count()}}));
     return true;
   }
@@ -719,7 +719,7 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
       return false;
     req->stage = Stage::asking;
     s.hold_until(std::chrono::steady_clock::now() + std::chrono::seconds(150)); // (the window ends it sooner)
-    if (pair_until < std::chrono::system_clock::now() + kMinAsk) // (time to compare the codes)
+    if (ask_until() > pair_until) // (time to compare the codes)
       arm_window(kMinAsk);
     std::fprintf(stderr, "wsdr-studiod: hub: %s (%s) asks to pair, code %s\n", req->name.c_str(), req->host.c_str(),
                  req->secret.code.c_str());
@@ -1030,14 +1030,14 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       return fail(hub_name + " sent a key that is no key");
     st["state"] = "code";
     st["code"] = ps.code;
-    if (const auto *l = pk.find("left") != pk.end() && pk["left"].is_number_unsigned() ? &pk["left"] : nullptr)
-      st["ends_ms"] = steady_ms() + 1000 * std::min<long long>(l->get<long long>(), 600); // (GET /api/node: "left")
+    if (const auto l = pk.find("left"); l != pk.end() && l->is_number_unsigned())
+      st["left"] = std::min<long long>(l->get<long long>(), 600); // (the seconds the hub waits, from now)
     report(st);
     wait = std::chrono::seconds(150); // (the user answers there: the hub's window is 2 minutes)
     const json a = read();
     wait = std::chrono::seconds(10);
     st.erase("code");
-    st.erase("ends_ms");
+    st.erase("left");
     if (type(a) == "pair_refused") {
       st["state"] = "refused";
       report(st);

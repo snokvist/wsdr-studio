@@ -747,6 +747,7 @@ int main(int argc, char **argv) {
     json state = {{"state", "idle"}};
     bool running = false, alive = true;
     std::atomic<bool> cancel{false}; // POST /api/node/pair/cancel
+    std::chrono::steady_clock::time_point at; // when state came (its "left" counts from then)
   };
   const auto pr = std::make_shared<PairRun>();
   const std::string node_id = load_or_create_node_id();
@@ -768,6 +769,7 @@ int main(int argc, char **argv) {
           std::fprintf(stderr, "wsdr-studiod: pairing: %s\n", dump_safe(st).c_str());
           std::lock_guard<std::mutex> l(pr->m);
           pr->state = st;
+          pr->at = std::chrono::steady_clock::now();
         }, [&](const std::string &s, const NodeHub &hub, std::string &err) { // (kept before "paired" is reported)
           secret = s, mine = hub;
           return save_pairing(s, hub, err);
@@ -817,8 +819,9 @@ int main(int argc, char **argv) {
       {
         std::lock_guard<std::mutex> l(pr->m);
         r["pairing"] = pr->state;
-        if (json &p = r["pairing"]; p.contains("ends_ms")) // (the time left to answer at the hub)
-          p["left"] = std::max(0LL, (p["ends_ms"].get<long long>() - steady_ms()) / 1000), p.erase("ends_ms");
+        if (json &p = r["pairing"]; p.contains("left")) // (the time left to answer at the hub, now)
+          p["left"] = std::max<long long>(0, p["left"].get<long long>() -
+                                               std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - pr->at).count());
       }
       return {200, dump_safe(r)};
     }
