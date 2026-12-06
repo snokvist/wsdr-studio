@@ -2,7 +2,7 @@
 // The band ruler's channel axis, the Spectral Map's sweep plans and the channel survey.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RANGES, freqAt, pos, sweepPlan, type Range } from '../src/bands';
+import { RANGES, chanRuns, fitRange, freqAt, pos, stretchesOf, stretchesOfChans, sweepPlan, type Range } from '../src/bands';
 import type { Device, Row } from '../src/protocol';
 import { CHANNELS, centre } from '../src/channels';
 import { survey } from '../src/survey';
@@ -117,4 +117,28 @@ test('survey: one row alone does not count (two rows must agree)', () => {
   const s = new Map<number, number>();
   survey(s, row(5190e6, [[5172e6, 5188e6, -50]]));
   assert.equal(s.get(36), undefined);
+});
+
+test('plan picks: stretches merge neighbours and split at a channel left out', () => {
+  // a whole range: the groups' stretches as before (touching groups, and UNII-2e to UNII-3's 5 MHz gap, merge)
+  assert.deepEqual(stretchesOf('u12'), [[5170e6, 5410e6]]);
+  assert.deepEqual(stretchesOf('5'), [[5170e6, 5895e6]]);
+  assert.deepEqual(stretchesOf('2.4'), [[2409.5e6, 2474.5e6]]);
+  // 36 and 44 without 40: two stretches; 2.4 GHz 1 and 3 without 2 too
+  assert.deepEqual(stretchesOfChans([36, 44]), [[5170e6, 5190e6], [5210e6, 5230e6]]);
+  assert.deepEqual(stretchesOfChans([1, 3]), [[2409.5e6, 2414.5e6], [2419.5e6, 2424.5e6]]);
+  // 144 and 149: neighbours across the UNII gap
+  assert.deepEqual(stretchesOfChans([144, 149]), [[5710e6, 5755e6]]);
+  // the order picked does not matter; 64 and 100 are neighbours only with 68-96 between them picked
+  assert.deepEqual(stretchesOfChans([44, 36, 40]), stretchesOfChans([36, 40, 44]));
+  assert.deepEqual(stretchesOfChans([64, 100]), [[5310e6, 5330e6], [5490e6, 5510e6]]);
+  assert.equal(fitRange(stretchesOfChans([36, 40])), 'u12');
+  assert.equal(fitRange(stretchesOfChans([36, 149])), '5');
+  assert.equal(fitRange(stretchesOfChans([6])), '2.4');
+  assert.equal(fitRange([]), undefined);
+  // as text: runs of neighbouring cells, in band order
+  assert.equal(chanRuns([149, 36, 40, 44, 48]), '36–48, 149');
+  assert.equal(chanRuns([64, 68]), '64–68');
+  assert.equal(chanRuns([6]), '6');
+  assert.equal(chanRuns([]), '');
 });

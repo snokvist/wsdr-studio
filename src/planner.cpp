@@ -130,7 +130,7 @@ std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanA
   const bool g24 = stretches.front().first < 3.7e9;
   std::vector<PlanAdapter> able;
   for (const auto &a : adapters)
-    if (a.fs >= 5e6 && (g24 ? a.has24 : a.has5)) // (steps are at least 5 MHz: a narrower span leaves gaps)
+    if (can_take(a, g24))
       able.push_back(a);
   if (able.empty())
     return {};
@@ -171,6 +171,11 @@ std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanA
     return best;
   }
   return {};
+}
+
+std::optional<Assignment> own_share(const Stretches &stretches, const PlanAdapter &a) {
+  const auto v = plan(stretches, {a}); // (one adapter: its share is all of them)
+  return v.empty() ? std::nullopt : std::optional<Assignment>(v.front());
 }
 
 } // namespace studio

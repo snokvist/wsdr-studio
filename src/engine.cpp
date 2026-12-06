@@ -864,6 +864,7 @@ json Engine::caps() const {
     j["adapter"] = _adapter;
     j["mac"] = _caps.mac; // the adapter's efuse MAC: who it is wherever it is plugged ("" if unread)
     j["pid"] = _caps.pid;
+    j["bands"] = _five_ghz_only ? json::array({"5"}) : json::array({"2.4", "5"}); // (what its front end receives)
     j["bus"] = _open_bus;
     j["port"] = _open_port;
     j["chip"] = _caps.chip;

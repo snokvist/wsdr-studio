@@ -73,21 +73,48 @@ export function freqAt(band: Range, x: number) {
 
 export type SweepPlan = { centres: number[]; rate_sel: number; fs: number; step: number; gapped: boolean; lo: number; n: number };
 
+export const chansOf = (r: Range) => RANGES[r].groups.flatMap((g) => g.chans);
+// Picked channels as stretches [lo, hi] (Hz), for the hub's planner (planner.h): neighbouring cells merge
+// (across a gap between groups of up to 5 MHz), a channel left out splits them.
+export function stretchesOfChans(chans: number[]): [number, number][] {
+  const picked = new Set(chans), stretches: [number, number][] = [];
+  let open = false; // (the last cell was picked)
+  for (const g of [...RANGES['2.4'].groups, ...RANGES['5'].groups])
+    for (const c of g.chans) {
+      if (!picked.has(c)) {
+        open = false;
+        continue;
+      }
+      const lo = centre(c) - g.half, hi = centre(c) + g.half, last = stretches[stretches.length - 1];
+      if (open && last && lo <= last[1] + 5e6) last[1] = Math.max(last[1], hi);
+      else stretches.push([lo, hi]);
+      open = true;
+    }
+  return stretches;
+}
+// Picked channels as text, runs of neighbouring cells joined: "36–48, 149"
+export function chanRuns(chans: number[]) {
+  const all = [...chansOf('2.4'), ...chansOf('5')], picked = new Set(chans), runs: [number, number][] = [];
+  let open = false;
+  for (const c of all) {
+    if (picked.has(c) && open) runs[runs.length - 1][1] = c;
+    else if (picked.has(c)) runs.push([c, c]);
+    open = picked.has(c);
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(', ');
+}
+// A range's channels as stretches (the Spectral Map sweeps these)
+export const stretchesOf = (range: Range) => stretchesOfChans(chansOf(range));
+// The narrowest range that shows all of these stretches
+export const fitRange = (stretches: [number, number][]): Range | undefined => {
+  const lo = stretches[0]?.[0], hi = stretches.at(-1)?.[1];
+  if (lo === undefined || hi === undefined) return undefined;
+  return (Object.keys(RANGES) as Range[]).filter((r) => RANGES[r].edge[0] <= lo && RANGES[r].edge[1] >= hi)
+    .sort((x, y) => RANGES[x].edge[1] - RANGES[x].edge[0] - (RANGES[y].edge[1] - RANGES[y].edge[0]))[0];
+};
 // The Spectral Map's steps for a range on this adapter: the widest continuous span it has (gapped 40 MHz
 // only when allowed); groups that touch are swept as one stretch, and each stretch gets evenly spaced
 // steps a little closer than the span (its edges roll off), the outer ones a span's half inside its ends.
-// A range's channel groups as stretches [lo, hi] (Hz): groups that touch are merged. The hub's planner
-// takes these (planner.h).
-export function stretchesOf(range: Range): [number, number][] {
-  const stretches: [number, number][] = [];
-  for (const g of RANGES[range].groups) {
-    const lo = centre(g.chans[0]) - g.half, hi = centre(g.chans[g.chans.length - 1]) + g.half;
-    const last = stretches[stretches.length - 1];
-    if (last && lo <= last[1] + 5e6) last[1] = Math.max(last[1], hi);
-    else stretches.push([lo, hi]);
-  }
-  return stretches;
-}
 export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boolean): SweepPlan | null {
   if (!dev) return null;
   const cont = Math.min(40e6, dev.max_msps * 1e6), wide = (dev.gapped_msps ?? 0) * 1e6;

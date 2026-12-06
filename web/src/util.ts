@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Formatting, the tuning grid, adapter capabilities and the viewer's preferences.
 import type { Range } from './bands';
-import type { Channel } from './channels';
+import { centre, type Channel } from './channels';
 import type { Device, Rate } from './protocol';
 
 export const FFTS = [1024, 2048, 4096, 8192, 16384];
@@ -43,6 +43,7 @@ export const snap = (f: number) => {
   return Math.min(6165e6, Math.max(5080e6, Math.round(f / 5e6) * 5e6));
 };
 export const bandOf = (f: number): '2.4' | '5' => (f < 3.7e9 ? '2.4' : '5');
+export const bandOfChans = (c: number[]) => (c.length ? bandOf(centre(c[0])) : null); // (picked channels are on one band)
 // The 8822C and 8822E: the same receive path (gapped wide spans, a centre notch in them)
 export const jaguar3 = (chip: string) => /8822[CE]/.test(chip);
 // The bands an adapter's front end receives (the 8812EU has no 2.4 GHz one); no adapter: both
@@ -89,6 +90,7 @@ export type Prefs = {
   mapRange: Range; mapDwell: number; mapGapped: boolean; // Spectral Map: what it sweeps, ms per step, gapped steps allowed
   bandRange: Range; bandPeriod: number;           // Fleet: the range shown, ms per sweep step
   fleetLocal: string[];                           // Fleet: this PC's adapters in it (bus-port), opened again on entering
+  fleetPlan: { chans: number[] | null; who: Record<string, 'out' | number[]> }; // Fleet's plan: the split's channels (null: all of 5 GHz); by MAC, left out or its own channels
   wifiMarks: boolean;                             // mark the Wi-Fi frames decoded from the samples
   recFormat: RecFormat;                           // what ● Rec writes
 };
@@ -106,7 +108,7 @@ export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', twoLast: 'panorama', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
-    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], wifiMarks: false,
+    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], fleetPlan: { chans: null, who: {} }, wifiMarks: false,
     recFormat: 'sigmf',
   };
   try {
@@ -118,7 +120,7 @@ export function loadPrefs(): Prefs {
     delete p.collapsed; // before: folding sidebar sections
     delete p.mapGapped; // a gapped span is picked in a session, never remembered (the views' spans too)
     if (p.recFormat !== 'pk48') delete p.recFormat;
-    return { ...d, ...p };
+    return { ...d, ...p, fleetPlan: { ...d.fleetPlan, ...p.fleetPlan } }; // (a test build's prefs had no who)
   } catch {
     return d;
   }

@@ -175,18 +175,50 @@ unless noted.
        narrow enough for one step stares. That one step must cover the whole share: a centre on the
        5 MHz grid within the span's flat part (the first build snapped it without checking and left
        1 MHz unheard).
-   - **`{"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P}`** applies the plan.
-     - It goes to every open adapter at the hub and on its connected nodes: a `set`, then a `sweep` on
-       one shared grid (`t0`), each carrying the plan's version as `assignment`.
-     - A `plan` event (`assignments`, `revisit_s`) reaches the UIs.
+   - **`{"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,"chans":[...],"adapters":{mac:"out"|{"stretches":[...],"chans":[...]}}}`** applies the plan.
+     - It goes to every open fleet adapter at the hub and on its connected nodes, except those `"out"` by
+       MAC in `adapters`: a `set`, then a `sweep` on one shared grid (`t0`), each carrying the plan's
+       version as `assignment`.
+     - A `plan` event (`assignments`, `revisit_s`, `chans`, `adapters`) reaches the UIs.
+     - **Own channels** (PR C): an adapter with its own `{stretches, chans}` in `adapters` takes no share. It sweeps its own
+       stretches on the same grid, or stares when one step covers them. Own stretches may overlap the
+       shared range or another adapter's: two adapters of the same span on the same channels step
+       together, which is what A − B needs. Each own adapter is on one band, and it may be a different
+       band from the shared range. The shared stretches may be empty when some adapter has its own.
+       `revisit_s` is the slowest of all: the most steps any adapter takes, times the period. Each
+       assignment carries `own`.
      - The 2 Hz tick plans again (a new version) when the set of adapters changes: plugged, unplugged, a
-       node joining or leaving.
+       node joining or leaving. A join plans at once. A leave waits 3 s, so a flapping link does not retune
+       the fleet twice a flap. An adapter that had a share and comes back gets its share sent again,
+       because its node may have restarted.
+     - **Only what changed is sent** (PR C). The grid's `t0` stays while the period does, so an adapter
+       whose share is unchanged gets no command, keeps sweeping in step, and its status keeps the version
+       that last moved it. A new period, a plan started afresh, or the same plan sent again sends to all;
+       another adapter on the same stream is sent its share.
+     - **`"dry_run":true`** answers `{able, assignments}` and touches nothing: how many adapters could
+       share the range, and every assignment (own ones too). It is the same build as the
+       applied plan, so the Plan drawer's preview is what runs.
+     - `"chans"` (the UI's picked channels, the split's and each own adapter's) are only echoed in the
+       event, for the drawer's Revert.
+     - An adapter's bands come from its caps (`bands`; the 8812EU: 5 GHz only).
      - `{"cmd":"plan","stop":true}` stops the sweeps.
    - **Checked**, with the BU at the hub and the CU on a node over 36–80:
      - v1 gave the BU 5170–5380 MHz and the CU 5380–5410 MHz, 7 steps each.
      - Stopping the node gave v2 within 0.3 s, the BU alone over the whole range.
      - Its return gave v3, shared again.
      - Each adapter's status reported the version it ran.
+   - **Checked (PR C), two 8812BUs:**
+     - A dry run answered 2 adapters, 3 steps each (0.9 s at 300 ms), and both kept assignment −1.
+     - Leaving one out by MAC stopped it, and the other took the range.
+     - The same plan sent again (v3) left the running adapter on v2.
+     - A new period moved both.
+     - Own channels: one BU staring on ch 149 while the other swept 36–80; the same plan again sent
+       nothing; both own on ch 36–48 stepped together (5185 / 5210 / 5235 MHz at the same moments);
+       own on 2.4 GHz while the shared range was 5 GHz; one `"out"` stopped and the other took the range;
+       an empty, two-band or malformed entry was refused.
+     - With one BU on a node: a node killed and back within ~3 s kept the shares, and only its adapter
+       was sent its share again; the other stayed on its version. A node gone 8 s was planned out
+       3.1 s after it left, and planned back in on its return.
    - **Not done:**
      - A coverage count per slot (k adapters on purpose).
      - Gapped spans in a plan.
@@ -229,7 +261,25 @@ unless noted.
        full resolution under the plot (`BandDetail.tsx`, drawn as the Single view), from the adapter
        heard there most recently; buttons switch to the others that heard it, remote ones included. A
        sweeping adapter's rows count only while its step holds the frequency. It only watches.
-   - **Controls:** Plan / Stop plan, and a per-adapter Sweep when no plan runs.
+   - **Controls:**
+     - ▶ Plan / ■ Stop plan (Space) starts with the last settings, kept in the prefs (`fleetPlan`,
+       `bandPeriod`).
+     - **Plan ▾** opens the plan's settings (`PlanDrawer.tsx`; Esc closes it):
+       - one row of channel cells per assignment, on the same columns, laid out as the ruler lays
+         them out: **Split** (shared between the adapters on split) and one row per adapter on its own
+         channels. Group toggles and the five ranges as presets act on the picked row. Each row is on
+         one band; the cells show the picked row's band. At most 16 stretches a row.
+       - "Own channels for: + adapter" puts an adapter on its own channels, starting from its share.
+       - the step time (150 / 300 / 500 / 1000 ms, each with the revisit it gives).
+       - a preview from a dry run: "2 adapters · 3 steps each · each MHz revisited every 0.9 s".
+       - while a plan runs, changed settings show Apply / Revert.
+     - The table's **In plan** column (split / own / out, kept by MAC) puts an adapter on the split,
+       on its own channels (opening its row) or out; with a plan running, a change shows
+       "changed · apply…". An 8812EU on split shows "no 2.4 GHz" for a 2.4 GHz split.
+     - Above the plot, each adapter's share is a bar in its colour: the split's on one line, own ones
+       on lines above it.
+     - The view fits the plan when it starts or its channels change; the range buttons then only change
+       what is shown.
    - **An A − B readout** gives the median difference of two adapters within the window, with signals
      (6 dB over each one's own floor) and the noise floor kept apart.
    - **Levels across rates and units** (2026-12-05, 8812BU at 20 dB fixed gain, Mean detector unless

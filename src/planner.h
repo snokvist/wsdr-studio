@@ -14,6 +14,7 @@
 // narrower adapter takes the part it cannot hear.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,9 +35,17 @@ struct Assignment {
   std::vector<double> centres; // its steps, in order
 };
 
+// Whether an adapter can take a share of stretches in this band (g24: 2.4 GHz): it tunes the band, and its
+// span is at least the 5 MHz step (a narrower one leaves gaps).
+inline bool can_take(const PlanAdapter &a, bool g24) { return a.fs >= 5e6 && (g24 ? a.has24 : a.has5); }
+
 // stretches: [lo, hi] in whole Hz, ascending, not overlapping, all in one band (2.4 or 5 GHz). Adapters that cannot tune that
 // band get nothing. Empty when no adapter can.
 std::vector<Assignment> plan(const std::vector<std::pair<double, double>> &stretches, const std::vector<PlanAdapter> &adapters);
+
+// An adapter on its own stretches (not shared out): it sweeps all of them, as plan()'s shares step, or
+// nothing when it cannot take them (can_take) or they are empty.
+std::optional<Assignment> own_share(const std::vector<std::pair<double, double>> &stretches, const PlanAdapter &a);
 
 // The steps of one adapter (span fs) over one stretch [lo, hi]: the web UI's sweepPlan for one stretch.
 std::vector<double> centres_for(double lo, double hi, double fs);
