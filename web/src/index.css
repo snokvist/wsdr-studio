@@ -298,7 +298,7 @@ button.rtab.s1 { background: var(--view-b); }
 /* Band (BandView.tsx): the map's layout, lanes under the spectrum and the adapters' table */
 .smap-plots canvas.lanes { flex: none; width: 100%; background: #0b0e13; }
 .band-compare { margin: 8px 12px 0; font-size: 12px; }
-.band-plots { overflow-y: auto; } /* (the detail and the table below the plots scroll) */
+.smap-plots.band-plots { overflow-y: auto; scrollbar-width: thin; } /* (the detail and the table below the plots scroll; .smap-plots, below, would hide them) */
 .band-plots > canvas.spectrum { flex-shrink: 0; }
 .band-detail { flex: none; border-top: 1px solid var(--line); }
 .band-detail-head { display: flex; align-items: center; gap: 6px; margin: 6px 12px; font-size: 12px; flex-wrap: wrap; row-gap: 4px; }
