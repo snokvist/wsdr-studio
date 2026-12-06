@@ -559,7 +559,7 @@ export function BandView(p: {
       if (row >= 1 && row <= list.length) parts.splice(0, parts.length, parts[row - 1]);
     }
     const box = e.currentTarget.parentElement!.getBoundingClientRect(), bx = e.clientX - box.left;
-    setHover({ x: bx, y: e.clientY - box.top, text: `${mhz(lo + k * 1e6, 0)} MHz · ${parts.join(' · ') || 'no adapter'}`, left: bx > box.width - 420 });
+    setHover({ x: bx, y: e.clientY - box.top, text: `${mhz(lo + k * 1e6, 0)} MHz\n${parts.join('\n') || 'no adapter'}`, left: bx > box.width - 420 });
   };
 
   // A click: that frequency's live rows at full resolution (BandDetail), from the adapter heard there
@@ -770,7 +770,6 @@ export function BandView(p: {
       <header className="vhead maphead">
         <span className="mtitle">Fleet</span>
         <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')}</span>
-        {note && <span className="warn-note">{note}</span>}
         <span className="spacer" />
         <div className="seg" role="group" aria-label="Range">
           {(['2.4', '5', 'u12', 'u2e', 'u3'] as Range[]).map((r) => (
@@ -813,6 +812,12 @@ export function BandView(p: {
           </span>
         ))}
       </header>
+      {note && (
+        <div className="strip" role="status">
+          <span className="fleet-note">{note}</span>
+          <button className="x" onClick={() => setNote(null)} title="Dismiss" aria-label="Dismiss the note">×</button>
+        </div>
+      )}
       {drawer && (
         <PlanDrawer rows={planRows} sel={Array.isArray(who[planRow]) ? planRow : ''} setSel={setPlanRow} setChans={setChansOf}
           drop={(m) => setMode(m, 'split')} add={(m) => setMode(m, 'own')} splitN={onSplit}
@@ -917,7 +922,7 @@ export function BandView(p: {
                     '—'
                   )}
                 </td>
-                <td>
+                <td className="share">
                   {(() => {
                     const a = shareOf(s);
                     if (!a)

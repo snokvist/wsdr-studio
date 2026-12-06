@@ -71,8 +71,12 @@ void Spectrum::warm_plans() {
   for (int n = 1024; n <= 16384; n <<= 1) { // (the sizes configure() allows)
     std::lock_guard<std::mutex> l(fftw_plan_mutex());
     fftwf_complex *in = fftwf_alloc_complex(n), *out = fftwf_alloc_complex(n);
+    // (a DSP thread that needs a plan waits for this lock: on a slow host, e.g. the Cardputer Zero's
+    // Cortex-A53, an unlimited measurement held it, and with it every row, for minutes)
+    fftwf_set_timelimit(0.5);
     if (fftwf_plan p = fftwf_plan_dft_1d(n, in, out, FFTW_FORWARD, FFTW_MEASURE))
       fftwf_destroy_plan(p); // (its wisdom stays with the process)
+    fftwf_set_timelimit(FFTW_NO_TIMELIMIT);
     fftwf_free(in);
     fftwf_free(out);
   }
