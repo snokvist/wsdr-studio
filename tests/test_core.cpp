@@ -2462,6 +2462,11 @@ static void test_planner() {
   // does not receive; two of the same span on the same channels take the same steps (A - B compares)
   const auto own1 = own_share(u12, {3, 40e6, true, true});
   CHECK(own1 && own1->stream == 3 && own1->centres == one[0].centres && own1->lo == 5170e6 && own1->hi == 5410e6);
+  // own channels that fit in its span: one step, a stare (ch 36 + 40 on 40 MHz; ch 36 on 20 MHz)
+  const auto stare40 = own_share({{5170e6, 5210e6}}, {4, 40e6, false, true});
+  CHECK(stare40 && stare40->centres == std::vector<double>{5190e6});
+  const auto one20 = own_share({{5170e6, 5190e6}}, {4, 20e6, false, true});
+  CHECK(one20 && one20->centres == std::vector<double>{5180e6});
   const auto ch149 = own_share({{5735e6, 5755e6}}, {4, 40e6, false, true});
   CHECK(ch149 && ch149->centres.size() == 1 && ch149->rate_sel == 1);
   CHECK(!own_share(g24, {5, 40e6, false, true}) && !own_share({}, {5, 40e6, true, true}));
