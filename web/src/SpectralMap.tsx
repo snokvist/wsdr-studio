@@ -9,7 +9,7 @@ import { TURBO } from './colormap';
 import type { Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
-import { gappedDuty, mhz, type Prefs, type Scale } from './util';
+import { dbStep, gappedDuty, mhz, type Prefs, type Scale } from './util';
 
 const MAX_SWEEPS = 150;
 const ROW_H = 6;     // CSS px per sweep in the heatmap
@@ -200,7 +200,7 @@ export function SpectralMap(p: {
     c.font = `${11 * d}px system-ui, sans-serif`;
     c.textBaseline = 'middle';
     c.textAlign = 'right';
-    const step = scale.dbMax - scale.dbMin > 60 ? 10 : 5;
+    const step = dbStep(scale.dbMax - scale.dbMin, (ph - T) / d);
     for (let db = Math.ceil(scale.dbMin / step) * step; db <= scale.dbMax; db += step) {
       const y = Math.round(yOf(db)) + 0.5;
       c.strokeStyle = '#1f2630';

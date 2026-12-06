@@ -8,7 +8,7 @@ import { TURBO } from './colormap';
 import { nearestTransmitter, videoText } from './fpv';
 import type { OtherSignal, Row, WifiFrame, VendorInfo } from './protocol';
 import { BROADCAST, vendorLabel } from './frames';
-import { chipNotchHalf } from './util';
+import { chipNotchHalf, dbStep } from './util';
 
 export type DisplayOpts = {
   dbMin: number; dbMax: number; // spectrum scale (dBFS)
@@ -127,6 +127,7 @@ export class Display {
   private skipped = false;                     // rows went by while the plots were hidden (another mode)
   onHint: (text: string) => void = () => {};
   private dpr = 1;
+  private sized = false;      // resize() has laid the canvases out once (a new Display starts clean)
   private off: (() => void)[] = [];
   opts: DisplayOpts = {
     dbMin: -110, dbMax: -20, wfFloor: -100, wfMode: 'max', wfPath: 0, smooth: 0.7, marker: null, markerLabel: 'requested', chipNotch: false, notchWide: false, colour: '#4fc3f7', pathColours: null, ghostColour: '#c792ea', showAvg: true, showPeak: true,
@@ -227,7 +228,8 @@ export class Display {
     this.dpr = window.devicePixelRatio || 1;
     let keep: HTMLCanvasElement | null = null;
     const w = Math.max(1, Math.round(wf.clientWidth * this.dpr)), h = Math.max(1, Math.round(wf.clientHeight * this.dpr));
-    if (wf.width === w && wf.height === h && this.dpr === oldDpr) {
+    // (a new Display lays out in full, even on canvases already sized: BandDetail makes one per frequency)
+    if (this.sized && wf.width === w && wf.height === h && this.dpr === oldDpr) {
       // only the spectrum changed size: the waterfall and its history stay
       const sw = Math.max(1, Math.round(this.sp.clientWidth * this.dpr)), sh = Math.max(1, Math.round(this.sp.clientHeight * this.dpr));
       if (this.sp.width !== sw || this.sp.height !== sh) {
@@ -239,7 +241,7 @@ export class Display {
       this.dirty = true;
       return;
     }
-    if (wf.width > 1 && wf.height > 1) {
+    if (this.sized && wf.width > 1 && wf.height > 1) { // (a new Display's canvases hold another's rows)
       keep = document.createElement('canvas');
       keep.width = wf.width;
       keep.height = wf.height;
@@ -271,6 +273,7 @@ export class Display {
     }
     this.wfo.width = wf.width;
     this.wfo.height = wf.height;
+    this.sized = true;
     this.placeSeps();
     this.drawSeps();
     this.drawGutter();
@@ -854,7 +857,7 @@ export class Display {
     c.font = `${11 * d}px system-ui, sans-serif`;
     c.textBaseline = 'middle';
     // dB grid + axis caption
-    const step = dbMax - dbMin > 60 ? 10 : 5;
+    const step = dbStep(dbMax - dbMin, (ph - T) / d);
     c.strokeStyle = '#1f2630';
     c.fillStyle = '#7d8896';
     c.lineWidth = 1;

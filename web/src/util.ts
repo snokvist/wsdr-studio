@@ -27,6 +27,12 @@ export const gappedDuty = (fs: number, usb3 = false, shipUs = 0) =>
 export const chipNotchHalf = (cu: boolean, r: { gapped?: boolean; offset?: boolean }, fs: number) => (cu && r.gapped && !r.offset ? fs * 0.015 : 0);
 // the share of time a gapped span samples, in whole %
 export const gappedPct = (fs: number, usb3 = false, shipUs = 0) => Math.round(gappedDuty(fs, usb3, shipUs) * 100);
+// the dB axis' label step for a span of `span` dB over `px` CSS px: 5 or 10 dB, coarser on a short plot so
+// labels stay 16 px apart (11 px text), never wider than the span (its two ends stay labelled)
+export const dbStep = (span: number, px: number) => {
+  const st = [5, 10, 20, 50].find((s) => s >= (span > 60 ? 10 : 5) && (s * px) / Math.max(1, span) >= 16) ?? 50;
+  return Math.max(5, Math.min(st, Math.floor(span / 5) * 5));
+};
 export const mhz = (hz: number, d = 1) => (hz / 1e6).toFixed(d);
 export const spanLabel = (fs: number) => `${fs / 1e6} MHz`;
 export const devKey = (d: Device) => `${d.bus}-${d.port}`;
