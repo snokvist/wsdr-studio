@@ -19,8 +19,14 @@ export const ratesFor = (d: Device | undefined, offsetTuning: boolean): Rate[] =
       })
     : RATES;
 // Share of the time a gapped span samples: one 8192-sample bank, then shipping it: ~1.48 ms over USB 2,
-// ~205 us over USB 3 (measured at 80 MS/s: 33 %).
-export const gappedDuty = (fs: number, usb3 = false) => 8192 / fs / (8192 / fs + (usb3 ? 0.205e-3 : 1.48e-3));
+// ~205 us over USB 3 (measured at 80 MS/s: 33 %), or what the adapter measured when it opened (shipUs, caps).
+export const gappedDuty = (fs: number, usb3 = false, shipUs = 0) =>
+  8192 / fs / (8192 / fs + (shipUs > 0 ? shipUs * 1e-6 : usb3 ? 0.205e-3 : 1.48e-3));
+// half the width of an 8822C's centre notch in a row of span fs (its RX DC rejection, ~-6 dB at +-1.5 % of
+// fs): gapped runs only (an offset-tuned span keeps it out of view); 0 where there is none
+export const chipNotchHalf = (cu: boolean, r: { gapped?: boolean; offset?: boolean }, fs: number) => (cu && r.gapped && !r.offset ? fs * 0.015 : 0);
+// the share of time a gapped span samples, in whole %
+export const gappedPct = (fs: number, usb3 = false, shipUs = 0) => Math.round(gappedDuty(fs, usb3, shipUs) * 100);
 export const mhz = (hz: number, d = 1) => (hz / 1e6).toFixed(d);
 export const spanLabel = (fs: number) => `${fs / 1e6} MHz`;
 export const devKey = (d: Device) => `${d.bus}-${d.port}`;

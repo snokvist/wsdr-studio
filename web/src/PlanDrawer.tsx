@@ -10,7 +10,7 @@ import { RANGES, chanRuns, chansOf, type Range } from './bands';
 import { bandOfChans } from './util';
 import { Seg } from './ui';
 
-export type PlanShare = { stream: number; lo: number; hi: number; fs: number; centres: number[]; own: boolean };
+export type PlanShare = { stream: number; lo: number; hi: number; fs: number; centres: number[]; own: boolean; gapped?: boolean };
 // a dry run's answer: every assignment, and how many adapters could share the split
 export type PlanPreview = { able: number; assignments: PlanShare[]; error?: string };
 // key: '' the split, else the adapter's MAC; sub: what it gives (warn: why it gives nothing)
@@ -61,10 +61,11 @@ export function PlanDrawer(p: {
   // the grid's columns: the row's name, then each group's cells (a narrow gap between groups), then ×
   const cols = ['max-content', ...groups.map((g, i) => `${i ? '6px ' : ''}repeat(${g.chans.length}, 24px)`), '28px'].join(' ');
   const span = groups.reduce((n, g, i) => n + g.chans.length + (i ? 1 : 0), 0);
+  const presetsFor = `Presets for ${sel.key ? sel.label : 'the split'}`;
   return (
     <section className="plan-drawer" aria-label="Plan">
       <div className="plan-row">
-        <span className="muted ctl-lbl">Presets for {sel.key ? sel.label : 'the split'}</span>
+        <span className="muted ctl-lbl plan-presets-for" title={presetsFor}>{presetsFor}</span>
         {PRESETS.map((r) => (
           <button key={r} onClick={() => p.setChans(sel.key, chansOf(r))} title={`Pick ${RANGES[r].title}`}>
             {RANGES[r].label}
@@ -91,16 +92,16 @@ export function PlanDrawer(p: {
         })}
         <span />
         {p.rows.map((r) => {
-          const elsewhere = r.chans.length > 0 && bandOfChans(r.chans) !== band;
+          const elsewhere = r.chans.length > 0 && bandOfChans(r.chans) !== band, where = `ch ${chanRuns(r.chans)} (${bandOfChans(r.chans)} GHz)`;
           return (
             <Fragment key={r.key}>
               <button className={r.key === sel.key ? 'plan-rowname on' : 'plan-rowname'} aria-pressed={r.key === sel.key} onClick={() => p.setSel(r.key)}
-                title={r.key ? `${r.label} sweeps these channels on its own: click to pick it for the presets` : 'Shared out between the adapters on split: click to pick it for the presets'}>
+                title={`${r.label}: ${r.sub}. ${r.key ? 'It sweeps these channels on its own' : 'Shared out between the adapters on split'}: click to pick it for the presets`}>
                 <span>{r.colour && <span className="swatch" style={{ background: r.colour }} />}{r.label}</span>
                 <small className={r.warn ? 'amber' : 'muted'}>{r.sub}</small>
               </button>
               {elsewhere ? (
-                <span className="muted plan-elsewhere" style={{ gridColumn: `span ${span}` }}>ch {chanRuns(r.chans)} ({bandOfChans(r.chans)} GHz): pick the row to change them</span>
+                <span className="muted plan-elsewhere" style={{ gridColumn: `span ${span}` }} title={where}>{where}: pick the row to change them</span>
               ) : (
                 groups.map((g, i) => (
                   <Fragment key={g.name || band}>

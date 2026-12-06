@@ -8,6 +8,7 @@ import { TURBO } from './colormap';
 import { nearestTransmitter, videoText } from './fpv';
 import type { OtherSignal, Row, WifiFrame, VendorInfo } from './protocol';
 import { BROADCAST, vendorLabel } from './frames';
+import { chipNotchHalf } from './util';
 
 export type DisplayOpts = {
   dbMin: number; dbMax: number; // spectrum scale (dBFS)
@@ -963,8 +964,9 @@ export class Display {
         // ~1 MHz wide, at 10 MS/s and up, either width (wifi-sdr FINDINGS: -20 dB at 20 MHz width, -7 at 40
         // with 20 MS/s). Shade it so it is not read as a missing signal.
         const mid0 = (rg.lo + rg.hi) / 2;
-        if (((v.src.chipNotch && lr?.gapped && !lr.offset) || (v.src.notchWide && lr)) && Display.onAxis(ax, mid0)) {
-          const hw = v.src.notchWide ? 1e6 : (rg.hi - rg.lo) * 0.015;
+        const chipHw = lr ? chipNotchHalf(!!v.src.chipNotch, lr, rg.hi - rg.lo) : 0;
+        if ((chipHw || (v.src.notchWide && lr)) && Display.onAxis(ax, mid0)) {
+          const hw = v.src.notchWide ? 1e6 : chipHw;
           const x0 = xOf(mid0 - hw), x1 = xOf(mid0 + hw);
           if (x1 - x0 >= 3 * d) {
             c.fillStyle = 'rgba(160,170,190,0.10)';

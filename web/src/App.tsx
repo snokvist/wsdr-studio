@@ -17,7 +17,7 @@ import { BandView, type FleetKeys } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import {
-  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedDuty, isDual, loadPrefs, savePrefs, snap, spanLabel, type DualMode, type Locks, type Mode, type Prefs, type Scale,
+  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedPct, isDual, loadPrefs, savePrefs, snap, spanLabel, type DualMode, type Locks, type Mode, type Prefs, type Scale,
 } from './util';
 
 // [keys, what, the modes it acts in]
@@ -736,7 +736,7 @@ export default function App() {
                         Gapped {mapDev.gapped_msps} MHz steps
                         <small>
                           {prefs.mapGapped
-                            ? `faster, ~${Math.round(gappedDuty((mapDev.gapped_msps ?? 0) * 1e6, mapDev.speed_mbps >= 5000) * 100)} % sampled`
+                            ? `faster, ~${gappedPct((mapDev.gapped_msps ?? 0) * 1e6, mapDev.speed_mbps >= 5000)} % sampled`
                             : `continuous ${Math.min(40, mapDev.max_msps)} MHz steps`}
                         </small>
                       </span>

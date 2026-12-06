@@ -2467,6 +2467,24 @@ static void test_planner() {
   CHECK(!own_share(g24, {5, 40e6, false, true}) && !own_share({}, {5, 40e6, true, true}));
   const auto ownGap = own_share(gap, {6, 40e6, true, true});
   CHECK(ownGap && ownGap->centres.size() == 12 && own_share(gap, {7, 40e6, true, true})->centres == ownGap->centres);
+  // a gapped span (a slow link: the Cardputer Zero's 8812CU, 40 MHz gapped) takes a share like any other,
+  // flagged; own channels on one too
+  const auto withGapped = plan(u12, {{0, 40e6, true, true}, {16, 40e6, true, true, true}});
+  CHECK(withGapped.size() == 2 && withGapped[0].gapped != withGapped[1].gapped);
+  for (const auto &x : withGapped)
+    CHECK(x.gapped == (x.stream == 16));
+  CHECK(own_share(u12, {16, 40e6, true, true, true})->gapped);
+  // which span an adapter takes part on: continuous from 5 MHz (an 8812CU on a desktop: 5 MS/s, not 40
+  // gapped), else gapped (the Cardputer Zero: 2.5 continuous), at most 40 MHz; neither: none
+  PlanAdapter sp;
+  adapter_span(sp, 80e6, 0);
+  CHECK(sp.fs == 40e6 && !sp.gapped);
+  adapter_span(sp, 5e6, 40e6);
+  CHECK(sp.fs == 5e6 && !sp.gapped);
+  adapter_span(sp, 2.5e6, 40e6);
+  CHECK(sp.fs == 40e6 && sp.gapped);
+  adapter_span(sp, 2.5e6, 0);
+  CHECK(sp.fs == 2.5e6 && !sp.gapped && plan(u12, {sp}).empty());
   // only 40 MHz adapters there: as well as the radio tunes, not nothing
   CHECK(!plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}}).empty());
   // under 5 MHz: not planned (its steps would be wider than its span)

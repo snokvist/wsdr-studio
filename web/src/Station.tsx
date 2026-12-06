@@ -13,7 +13,7 @@ import type { Caps, Device, DspSettings, FramePoints, Rate, RxSettings, Row, Sta
 import { Seg } from './ui';
 import {
   ANT_COLOUR, LOCKED, SLOT_NAME, UDEV_CMD, isDual, VIEW_COLOUR, bandOf, baseName, bytes, chanShort, contMsps, devKey, devLabel, devTitle, fmtClock,
-  fmtDur, gappedDuty, hears, jaguar3, loadPrefs, mhz, ratesFor, recBytesPerSample, snap, spanLabel, type Mode, type Prefs,
+  fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, ratesFor, recBytesPerSample, snap, spanLabel, type Mode, type Prefs,
   type RecFormat, type Scale, type Tuning,
 } from './util';
 
@@ -915,7 +915,7 @@ export function Station(p: {
           >
             {rates.map((r) => (
               <option key={r.rate_sel} value={r.rate_sel}>
-                {r.gapped ? `${spanLabel(r.fs)} · gapped ~${Math.round(gappedDuty(r.hw_fs ?? r.fs, usb3) * 100)} %` : `${spanLabel(r.fs)} · ${r.fs / 1e6} MS/s`}
+                {r.gapped ? `${spanLabel(r.fs)} · gapped ~${gappedPctOf(r.hw_fs ?? r.fs, usb3, caps.ship_us)} %` : `${spanLabel(r.fs)} · ${r.fs / 1e6} MS/s`}
               </option>
             ))}
           </select>

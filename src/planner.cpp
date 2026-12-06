@@ -111,6 +111,7 @@ std::vector<Assignment> fill(const Stretches &st, const std::vector<Pos> &ends, 
     as.stream = ad.stream;
     as.fs = fs;
     as.rate_sel = static_cast<int>(std::lround(std::log2(80e6 / fs)));
+    as.gapped = ad.gapped;
     as.lo = at.f;
     as.hi = end.f;
     as.centres = std::move(best);
@@ -123,6 +124,11 @@ std::vector<Assignment> fill(const Stretches &st, const std::vector<Pos> &ends, 
   return {};
 }
 } // namespace
+
+void adapter_span(PlanAdapter &a, double cont, double gapped) {
+  a.gapped = cont < kMinStepFs && gapped >= kMinStepFs;
+  a.fs = std::min(a.gapped ? gapped : cont, 40e6);
+}
 
 std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanAdapter> &adapters) {
   if (stretches.empty())

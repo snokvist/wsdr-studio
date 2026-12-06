@@ -91,6 +91,7 @@ public:
   // Start switches an 8812BU found at USB 2 to USB 3 unless the open command says otherwise
   // (its "usb3" field) or this default is off (--no-usb3).
   void set_usb3_default(bool on) { _usb3_default = on; }
+  void set_continuous_limit(double fs) { _cont_limit = fs; } // (wsdr::Receiver::limit_continuous; 0: none)
   ~Engine();
 
   // A command from a client ({"cmd": ..., ...}); `reply` gets {"type":"ack"|"error", ...}. Non-blocking.
@@ -194,6 +195,7 @@ private:
   } _crop;
   bool _crop_dirty = false;
   std::atomic<bool> _usb3_default{true};
+  std::atomic<double> _cont_limit{0};
   std::atomic<int> _assignment{-1}; // status(): the hub's version this stream runs (-1: none)
   // Off by default: the view is what the adapter's own receiver sees (its centre notch included).
   // On: the 8812CU's 10/20 MHz gapped views are offset-tuned to keep the notch out (hw_for).

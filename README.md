@@ -108,6 +108,9 @@ new windows and permissions are locked down), so no outside web content is ever 
   USB 3 the way the kernel driver does (a few register writes, lost when it is unplugged; nothing is
   written to the dongle permanently). In a port or cable without USB 3 it stays at USB 2 and the app
   says so; then 10-40 MHz spans are offered gapped. `--no-usb3` leaves it at USB 2.
+- **A slow USB 2 link** (a hub on a small board): each adapter on USB 2 measures its link when it opens
+  and streams continuously only what it carries (the Cardputer Zero: 2.5 MS/s, wider spans gapped).
+  `--max-cont-msps X` sets a limit for a host instead.
 
 **Recording:** press **● Rec** (or Ctrl+R) in a view's header while it streams a continuous span;
 press it again to stop. Recordings go to `~/.local/share/wsdr-studio/recordings/`, in the format chosen

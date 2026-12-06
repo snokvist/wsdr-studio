@@ -13,7 +13,7 @@ export type Device = {
   bands?: ('2.4' | '5')[]; // what its front end receives (the 8812EU: 5 GHz only); missing = both
 };
 export type Caps = {
-  open: boolean; adapter?: string; pid?: number; bus?: number; port?: string; chip?: string; superspeed?: boolean; paths?: number;
+  open: boolean; adapter?: string; pid?: number; bus?: number; port?: string; chip?: string; superspeed?: boolean; ship_us?: number; paths?: number;
   rates?: Rate[]; gain_max?: number; gain_step?: number;
 };
 // allow_gapped: a gapped span may be used (only ever because the user picked one)

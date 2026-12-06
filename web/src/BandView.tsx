@@ -21,7 +21,7 @@ import { TURBO } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
-import { bandOfChans, devKey, devLabel, mhz, type Prefs, type Scale } from './util';
+import { bandOfChans, chipNotchHalf, devKey, gappedPct, jaguar3, devLabel, mhz, type Prefs, type Scale } from './util';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -29,6 +29,7 @@ const AXIS_W = 46; // CSS px gutter on the left, as the other plots (the band ru
 const TOP = 32; // (room under the caption for the plan's share bars)
 const AXIS_H = 22;
 const LANE_H = 16;
+const GAPPED_TITLE = 'Takes its span in short slices: covers its share as fast, but samples only part of each step. Short bursts can be missed.';
 const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
 const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
 const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
@@ -58,6 +59,7 @@ type Station = {
   run: string; runAt: number; // the run (gen:step) of the last row and when it started (ms): a retune starts a new one
   fs: number; // its span now (Hz; 0 unknown)
   gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
+  cu: boolean; usb3: boolean; shipUs: number; // 8822C / 8822E (a centre notch in its gapped spans); its link (caps)
 };
 
 const SETTLE_MS = 80; // a retune's transient (the server's StepHold.kSettle_s)
@@ -114,7 +116,7 @@ export function BandView(p: {
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0 };
       m.set(stream, s);
     }
     return s;
@@ -152,7 +154,9 @@ export function BandView(p: {
             s.runAt = when;
           }
           s.last = Date.now();
-          if (when - s.runAt < SETTLE_MS) return;
+          // (a gapped run's banks are separate captures, each taken after the restart that retuned it: a short
+          // step's only row, which a slow node sends once per step, must not be dropped as the transient)
+          if (!r.gapped && when - s.runAt < SETTLE_MS) return;
           // the average smoothed across this run's rows, as the other views'
           const sm = opts.current.smooth;
           // the MHz cells this row covers: the mean linear power of its bins there (average and peak
@@ -180,9 +184,12 @@ export function BandView(p: {
             const v = Number.isFinite(s.prev[k]) ? sm * s.prev[k] + (1 - sm) * raw : raw;
             if (!(s.val[k] >= v)) s.val[k] = v; // (both antennas: the max)
           };
+          // (an 8822C's gapped span has a notch at its centre, which the Single view shades: left out, so a
+          // sweep of such steps does not put a dip in every step)
+          const notch = chipNotchHalf(s.cu, r, fs);
           for (let i = 0; i < r.bins; i++) {
             const f = r.f0 + i * r.df;
-            if (Math.abs(f - c) > EDGE * fs) continue;
+            if (Math.abs(f - c) > EDGE * fs || Math.abs(f - c) < notch) continue;
             const kk = Math.floor((f - lo) / 1e6);
             if (kk < 0 || kk >= n || !Number.isFinite(r.avg[i]) || !Number.isFinite(r.max[i])) continue;
             if (kk !== k) {
@@ -220,6 +227,9 @@ export function BandView(p: {
             s.key = !e.node && e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : '';
             s.mac = e.mac ?? s.mac;
             s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
+            s.cu = jaguar3(e.chip ?? '');
+            s.usb3 = !!e.superspeed;
+            s.shipUs = e.ship_us ?? 0;
             // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
             const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
             s.label = `${e.node_name ?? e.node ?? 'this PC'} · ${who}`;
@@ -550,7 +560,7 @@ export function BandView(p: {
       if (row >= 1 && row <= list.length) parts.splice(0, parts.length, parts[row - 1]);
     }
     const box = e.currentTarget.parentElement!.getBoundingClientRect(), bx = e.clientX - box.left;
-    setHover({ x: bx, y: e.clientY - box.top, text: `${mhz(lo + k * 1e6, 0)} MHz · ${parts.join(' · ') || 'no adapter'}`, left: bx > box.width - 420 });
+    setHover({ x: bx, y: e.clientY - box.top, text: `${mhz(lo + k * 1e6, 0)} MHz\n${parts.join('\n') || 'no adapter'}`, left: bx > box.width - 420 });
   };
 
   // A click: that frequency's live rows at full resolution (BandDetail), from the adapter heard there
@@ -648,6 +658,8 @@ export function BandView(p: {
     if (planEv.period_ms) p.setPeriod(planEv.period_ms);
   };
   const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
+  // a gapped share: how much of each step it samples (its link as it measured when it opened)
+  const gappedText = (s: Station, a: PlanShare) => `gapped, ~${gappedPct(a.fs, s.usb3, s.shipUs)} % sampled`;
   // an adapter's part in the plan, by its MAC
   const modeOf = (mac: string): PlanMode => (who[mac] === 'out' ? 'out' : who[mac] ? 'own' : 'split');
   const setMode = (mac: string, m: PlanMode) => {
@@ -682,8 +694,10 @@ export function BandView(p: {
   // The drawer's rows: the split, then each adapter on its own channels with what it gives (the preview's)
   const steps = (k: number) => (k === 1 ? 'stares' : `${k} steps · every ${((k * p.period) / 1e3).toFixed(1)} s`);
   const onSplit = fleet.filter((x) => !x.mac || modeOf(x.mac) === 'split').length; // (one without a MAC is always on split)
+  const splitGapped = preview?.assignments.filter((x) => !x.own && x.gapped).length ?? 0;
   const planRows: PlanRow[] = [
-    { key: '', label: 'Split', chans, sub: onSplit ? `shared by ${onSplit} adapter${onSplit > 1 ? 's' : ''}` : 'no adapter on split', warn: !onSplit && chans.length > 0 },
+    { key: '', label: 'Split', chans, warn: !onSplit && chans.length > 0,
+      sub: onSplit ? `shared by ${onSplit} adapter${onSplit > 1 ? 's' : ''}${splitGapped ? ` (${splitGapped} gapped)` : ''}` : 'no adapter on split' },
     ...ownChans.map(([m, c]): PlanRow => {
       const s = byMac(m), a = s && preview?.assignments.find((x) => x.own && x.stream === s.stream), b = bandOfChans(c);
       const twin = a && preview?.assignments.find((x) => x !== a && x.own && x.centres.join() === a.centres.join());
@@ -692,7 +706,7 @@ export function BandView(p: {
         : !s?.open ? 'not in the fleet now'
         : !preview ? 'planning…'
         : !a ? (b && !s.bands.includes(b) ? `cannot hear these: it receives ${s.bands.join(' and ')} GHz only` : 'cannot take these channels')
-        : `${steps(a.centres.length)}${twinName ? ` · same steps as ${twinName}` : ''}`;
+        : `${steps(a.centres.length)}${a.gapped ? ` · ${gappedText(s, a)}` : ''}${twinName ? ` · same steps as ${twinName}` : ''}`;
       return { key: m, label: s?.label ?? m, colour: s && colourOf(s), chans: c, sub, warn: !c.length || !s?.open || (!!preview && !a) };
     }),
   ];
@@ -743,6 +757,7 @@ export function BandView(p: {
     };
   };
   const cmp = compare();
+  const cmpGapped = cmp ? [shareOf(cmp.a)?.gapped && 'A', shareOf(cmp.b)?.gapped && 'B'].filter(Boolean).join(' and ') : ''; // (which of A / B)
   const dB = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)} dB`;
 
   // this PC's adapters not in the fleet (views A and B are closed while it shows)
@@ -752,11 +767,10 @@ export function BandView(p: {
 
   const list = shown();
   return (
-    <main className="smap" aria-label="Fleet">
+    <main className="smap fleet" aria-label="Fleet">
       <header className="vhead maphead">
         <span className="mtitle">Fleet</span>
         <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')}</span>
-        {note && <span className="warn-note">{note}</span>}
         <span className="spacer" />
         <div className="seg" role="group" aria-label="Range">
           {(['2.4', '5', 'u12', 'u2e', 'u3'] as Range[]).map((r) => (
@@ -799,6 +813,12 @@ export function BandView(p: {
           </span>
         ))}
       </header>
+      {note && (
+        <div className="strip" role="status">
+          <span className="fleet-note">{note}</span>
+          <button className="x" onClick={() => setNote(null)} title="Dismiss" aria-label="Dismiss the note">×</button>
+        </div>
+      )}
       {drawer && (
         <PlanDrawer rows={planRows} sel={Array.isArray(who[planRow]) ? planRow : ''} setSel={setPlanRow} setChans={setChansOf}
           drop={(m) => setMode(m, 'split')} add={(m) => setMode(m, 'own')} splitN={onSplit}
@@ -851,6 +871,11 @@ export function BandView(p: {
                     {' · '}spans differ ({cmp.a.fs / 1e6} / {cmp.b.fs / 1e6} MHz): the narrower one's noise floor is higher
                   </span>
                 )}
+                {cmpGapped && (
+                  <span className="amber" title={GAPPED_TITLE}>
+                    {' · '}{cmpGapped} gapped: bursty signals read low or missing
+                  </span>
+                )}
                 {cmp.a.gainSet && cmp.b.gainSet && cmp.a.gainSet !== cmp.b.gainSet && (
                   <span className="amber" title="A gain setting is a step of the chip's gain table, not exact dB: steps of 10 dB measured 6 to 12 dB on an 8812BU and up to 43 dB on an 8812CU (docs/MULTISTATION.md). Levels compare only at the same setting.">
                     {' · '}gain settings differ ({cmp.a.gainSet} / {cmp.b.gainSet}): levels do not compare
@@ -898,14 +923,15 @@ export function BandView(p: {
                     '—'
                   )}
                 </td>
-                <td>
+                <td className="share">
                   {(() => {
                     const a = shareOf(s);
                     if (!a)
                       return mode === 'split' && band && !s.bands.includes(band)
                         ? <span className="muted" title={`Its front end receives ${s.bands.join(' and ')} GHz only: give it channels of its own`}>no {band} GHz</span> : '—';
                     const what = a.own ? `own · ch ${chanRuns(Array.isArray(evWho[s.mac]) ? (evWho[s.mac] as number[]) : [])}` : `${mhz(a.lo, 0)}–${mhz(a.hi, 0)} MHz`;
-                    return `${what} · ${a.centres.length} step${a.centres.length > 1 ? 's' : ''} of ${a.fs / 1e6} MHz`;
+                    const text = `${what} · ${a.centres.length} step${a.centres.length > 1 ? 's' : ''} of ${a.fs / 1e6} MHz`;
+                    return a.gapped ? <span title={GAPPED_TITLE}>{text} · {gappedText(s, a)}</span> : text;
                   })()}
                 </td>
                 <td>{s.last ? `${Math.round((Date.now() - s.last) / 1000)} s ago` : '—'}</td>

@@ -29,6 +29,8 @@
 #include "iqdsp.h"
 #include "receiver.h"
 
+#include <string>
+
 namespace studio {
 
 // the 8812BU's continuous 20 and 40 MS/s spans: what the Wi-Fi finder and the video tap decode
@@ -64,8 +66,12 @@ public:
   ~Spectrum();
   void configure(const DspConfig &c);
   // Measure FFT plans for every size once (a second or so, on a thread of its own at startup): the
-  // paths then use measured plans. Without it they use estimated ones, about twice as slow.
+  // paths then use measured plans. Without it they use estimated ones, about twice as slow. It runs
+  // wsdr-studiod --measure-fft (measure_plans, its wisdom on stdout) and imports what that prints.
   static void warm_plans();
+  static std::string measure_plans();
+  // the program answers --measure-fft (wsdr-studiod): else warm_plans measures in this process
+  static inline bool measure_in_child = false;
   // One raw LA bank. Resets state when meta.gen changes (new tuning / rate).
   void process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &meta,
                const std::function<void(const Row &)> &emit);
