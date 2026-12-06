@@ -110,6 +110,7 @@ export class Client {
   onConnection: (up: boolean) => void = () => {};
   onGiveUp: (why: string) => void = () => {};
   private failures = 0; // connection attempts that never opened, in a row
+  private retry: ReturnType<typeof setTimeout> | undefined; // the next attempt, while one waits
 
   private url: string;
   private giveUp: boolean; // after 3 failed tries (a stale token) it stops; else it tries every retryMs
@@ -160,7 +161,7 @@ export class Client {
         this.onGiveUp('Lost the connection to wsdr-studio (it was closed or restarted). Start wsdr-studio again.');
         return;
       }
-      setTimeout(() => this.connect(), opened ? 1000 : this.retryMs);
+      this.retry = setTimeout(() => this.connect(), opened ? 1000 : this.retryMs);
     };
     ws.onmessage = (m) => {
       if (m.data instanceof ArrayBuffer) {
@@ -187,6 +188,7 @@ export class Client {
 
   close() {
     this.closed = true;
+    clearTimeout(this.retry); // (a retry waiting would open a socket nobody owns)
     this.ws?.close();
   }
 
