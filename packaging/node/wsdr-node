@@ -12,7 +12,7 @@ usage() {
   cat <<USAGE
 usage: wsdr-node status                 running? joined? which hub?
        wsdr-node logs [-f]              its log
-       sudo wsdr-node token FILE        join with the hub's secret (its ~/.config/wsdr-studio/lan-token)
+       sudo wsdr-node pair [HOST]       pair with a hub (in its studio: Fleet, Add a node; HOST: another network's)
        sudo wsdr-node hub URL|auto      the hub: ws://HOST:8090, or auto (its beacon)
        sudo wsdr-node blacklist on|off  keep the kernel's Wi-Fi drivers off these adapters
 USAGE
@@ -21,20 +21,21 @@ root() { [ "$(id -u)" = 0 ] || { echo "Run it with sudo" >&2; exit 1; }; }
 
 case "${1:-status}" in
   status)
-    if [ "$(systemctl show -p ConditionResult --value wsdr-node)" = no ]; then
-      echo "wsdr-node: waiting for the hub's secret: sudo wsdr-node token FILE"
-    else
-      echo "wsdr-node: $(systemctl is-active wsdr-node || true)"
+    echo "wsdr-node: $(systemctl is-active wsdr-node || true)"
+    if [ "$(id -u)" = 0 ]; then
+      [ -f "$STATE/node-secret" ] && echo "paired: yes" || echo "paired: no (sudo wsdr-node pair)"
     fi
     # shellcheck disable=SC1090
     echo "hub: $(. "$DEFAULTS" 2>/dev/null; echo "${WSDR_NODE_HUB:-auto (beacon)}")"
     journalctl -u wsdr-node -n 5 --no-pager -o cat 2>/dev/null || true ;;
   logs) shift; exec journalctl -u wsdr-node "$@" ;;
-  token)
-    root; [ $# -eq 2 ] && [ -f "$2" ] || { usage; exit 2; }
+  pair)
+    root; [ $# -le 2 ] || { usage; exit 2; }
     install -d -m 0700 -o wsdr-node -g wsdr-node /var/lib/wsdr-node "$STATE"
-    install -m 0600 -o wsdr-node -g wsdr-node "$2" "$STATE/lan-token"
-    systemctl restart wsdr-node && echo "Secret set: joining (wsdr-node status)" ;;
+    # (as the service's user, with its directories: it asks the running node, or pairs and keeps the secret)
+    runuser -u wsdr-node -- env XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node \
+      XDG_CACHE_HOME=/var/cache/wsdr-node /usr/lib/wsdr-node/wsdr-studiod --pair ${2:+"$2"}
+    systemctl is-active --quiet wsdr-node || systemctl start wsdr-node ;;
   hub)
     root; [ $# -eq 2 ] || { usage; exit 2; }
     case "$2" in

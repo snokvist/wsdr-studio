@@ -49,6 +49,7 @@ type Station = {
   stream: number; label: string; detail: string; mac: string; open: boolean;
   bands: string[]; // what its front end receives (caps; the 8812EU: 5 GHz only)
   key: string; // this PC's adapter: its bus-port ('' on a node)
+  node: string; // the node it is on ('' on this PC)
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
   // the last row's capture time (UTC s, the station's own clock), first bin and antenna: the other
@@ -94,6 +95,11 @@ export function BandView(p: {
   const [diff, setDiff] = useState<[number | null, number | null]>([null, null]);
   const [hover, setHover] = useState<{ x: number; y: number; text: string; left: boolean } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // the hub's pairing (lan.h): open or not, a node asking, the paired nodes; until: when the window closes
+  const [pairing, setPairing] = useState<{ open: boolean; until: number; nodes: { id: string; name: string; up: boolean }[];
+    request: { node: string; name: string; host: string; code: string; accepted: boolean } | null } | null>(null);
+  const [forgetAsk, setForgetAsk] = useState<string | null>(null); // the node whose Forget waits for Yes
+  const ask = (cmd: string, args: Record<string, unknown>) => void p.hub.request(cmd, args).catch((e: Error) => setNote(e.message));
   const [detail, setDetail] = useState<{ stream: number; freq: number } | null>(null); // the clicked frequency's adapter, at full resolution
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
   const [drawer, setDrawer] = useState(false); // the plan's settings shown
@@ -116,7 +122,7 @@ export function BandView(p: {
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0 };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '' };
       m.set(stream, s);
     }
     return s;
@@ -216,6 +222,10 @@ export function BandView(p: {
             requestDraw();
             return;
           }
+          if (e.type === 'pairing') {
+            setPairing({ ...e, until: Date.now() + (e.left_s ?? 0) * 1000 });
+            return;
+          }
           if (e.type === 'node' && typeof e.node === 'string') {
             t.nodes.set(e.node, { name: e.name ?? e.node, up: e.state === 'up' });
             return;
@@ -225,6 +235,7 @@ export function BandView(p: {
             const s = station(e.slot);
             s.open = !!e.open;
             s.key = !e.node && e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : '';
+            s.node = e.node ?? '';
             s.mac = e.mac ?? s.mac;
             s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
             s.cu = jaguar3(e.chip ?? '');
@@ -763,7 +774,6 @@ export function BandView(p: {
   // this PC's adapters not in the fleet (views A and B are closed while it shows)
   const inFleet = new Set([...fleet.map((x) => x.key), ...opening.current.values()]);
   const free = p.devices.filter((d) => d.can_open && !inFleet.has(devKey(d)));
-  const SETUP = 'Let other PCs and boards join this fleet:\n1. Start this studio with --hub (it listens on TCP/UDP 8090 on the LAN).\n2. On each of them install the wsdr-node package (docs/NODE.md): sudo apt install ./wsdr-node_<version>_<arch>.deb\n3. Copy ~/.config/wsdr-studio/lan-token from this PC to it, and there run: sudo wsdr-node token lan-token\n   (it finds this hub by its beacon; on another subnet: sudo wsdr-node hub ws://THIS-PC:8090)';
 
   const list = shown();
   return (
@@ -949,6 +959,17 @@ export function BandView(p: {
                       Remove
                     </button>
                   )}
+                  {s.node && (forgetAsk === s.node ? (
+                    <>
+                      <span className="amber">Forget? </span>
+                      <button onClick={() => (setForgetAsk(null), ask('forget', { node: s.node }))}>Yes</button>
+                      <button onClick={() => setForgetAsk(null)}>No</button>
+                    </>
+                  ) : (
+                    <button onClick={() => setForgetAsk(s.node)} title="Unpair its node: it leaves the fleet with all its adapters, and cannot join again until it is paired again">
+                      Forget
+                    </button>
+                  ))}
                 </td>
               </tr>
             );
@@ -956,7 +977,7 @@ export function BandView(p: {
             {!list.length && (
               <tr>
                 <td colSpan={7} className="muted">
-                  No adapters in the fleet yet: add one of this PC's below, or let other PCs join as nodes.
+                  No adapters in the fleet yet: add one of this PC's below, or add a node.
                 </td>
               </tr>
             )}
@@ -975,9 +996,7 @@ export function BandView(p: {
                 ) : (
                   <span className="muted">No free adapter on this PC</span>
                 )}{' '}
-                <button onClick={() => (navigator.clipboard ? void navigator.clipboard.writeText(SETUP).then(() => setNote('Setup steps copied'), () => setNote(SETUP)) : setNote(SETUP))} title={SETUP}>
-                  Other PCs: copy setup
-                </button>
+                <PairRow pairing={pairing} ask={ask} />
               </td>
             </tr>
           </tbody>
@@ -989,5 +1008,54 @@ export function BandView(p: {
         )}
       </div>
     </main>
+  );
+}
+
+// The table foot's pairing (lan.h): Add a node; while open, what to run on the node and the time left; a
+// node asking, with the code this hub derived (the node prints its own: the same code, no one between);
+// paired nodes that are away, to forget.
+const ADD_TITLE = 'Pair a Linux host or board that runs wsdr-node (docs/NODE.md): press this, then on it run sudo wsdr-node pair. This PC then listens for nodes on TCP/UDP 8090 on the LAN.';
+function PairRow(p: {
+  pairing: { open: boolean; until: number; nodes: { id: string; name: string; up: boolean }[];
+    request: { node: string; name: string; host: string; code: string; accepted: boolean } | null } | null;
+  ask: (cmd: string, args: Record<string, unknown>) => void;
+}) {
+  const v = p.pairing, r = v?.request;
+  const away = v?.nodes.filter((n) => !n.up) ?? [];
+  const left = v ? Math.max(0, Math.round((v.until - Date.now()) / 1000)) : 0;
+  return (
+    <span className="pair-row">
+      {r && !r.accepted ? (
+        <>
+          <span className="amber" title={`It asks from ${r.host}. The node shows its own code: the same one means no one stands between the two`}>
+            {r.name} asks to join · code <b className="pair-code">{r.code.slice(0, 3)} {r.code.slice(3)}</b>: the same on the node?
+          </span>
+          <button className="on" onClick={() => p.ask('pair', { node: r.node, accept: true })}>Pair</button>
+          <button onClick={() => p.ask('pair', { node: r.node, accept: false })}>Refuse</button>
+        </>
+      ) : r ? (
+        <span className="muted">Pairing {r.name}…</span>
+      ) : v?.open ? (
+        <>
+          <span className="muted">
+            Pairing open · {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} · on the node: <code>sudo wsdr-node pair</code>
+          </span>
+          <button onClick={() => p.ask('pair', { open: false })}>Cancel</button>
+        </>
+      ) : (
+        <button onClick={() => p.ask('pair', { open: true })} title={ADD_TITLE}>Add a node</button>
+      )}
+      {away.length > 0 && (
+        <span className="muted" title="Paired nodes not connected now">
+          {' '}· Paired, away: {away.map((n, i) => (
+            <span key={n.id}>
+              {i > 0 && ', '}
+              {n.name}{' '}
+              <button onClick={() => p.ask('forget', { node: n.id })} title="Unpair it: it cannot join again until it is paired again">Forget</button>
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
   );
 }

@@ -1,11 +1,10 @@
 # wsdr-node: lends this host's wifi-sdr adapters to a wsdr-studio hub (its Fleet view).
-# Settings: /etc/default/wsdr-node. Its secret and node id: /var/lib/wsdr-node/wsdr-studio. Status: wsdr-node status.
+# Settings: /etc/default/wsdr-node. Its secret and node id: /var/lib/wsdr-node/wsdr-studio. Status: wsdr-node status,
+# or GET http://127.0.0.1:8073/api/node. Not paired yet it waits: sudo wsdr-node pair.
 [Unit]
 Description=wsdr-node (this host's adapters in a wsdr-studio fleet)
 Documentation=https://github.com/snokvist/wsdr-studio/blob/main/docs/NODE.md
 After=network.target
-# (starts once it has the hub's secret: wsdr-node token FILE puts it there and starts it)
-ConditionPathExists=/var/lib/wsdr-node/wsdr-studio/lan-token
 StartLimitIntervalSec=0
 
 [Service]

@@ -2,7 +2,7 @@
 # wsdr-studio: backend (wsdr-studiod) + tests. The web UI (web/) is built with npm and served by the
 # backend. wifi-sdr (and through it devourer) comes in as a pinned submodule.
 cmake_minimum_required(VERSION 3.21)
-project(wsdr_studio CXX)
+project(wsdr_studio C CXX) # (C: Monocypher)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,11 +25,14 @@ find_package(Threads REQUIRED)
 # kepyur's analog video decoder, vendored unchanged (third_party/kepyur/README.md)
 # (not on the include path: its video.h would shadow src/video.h; src/video.cpp includes it by path)
 add_library(kepyur STATIC third_party/kepyur/video.cpp third_party/kepyur/log.cpp)
+# Monocypher, vendored unchanged (third_party/monocypher/README): X25519 for node pairing (src/lan_auth.cpp)
+add_library(monocypher STATIC third_party/monocypher/monocypher.c)
 
 add_library(studio_core STATIC src/dsp.cpp src/protocol.cpp src/device_scan.cpp src/recorder.cpp src/engine.cpp src/wifi.cpp src/vendor_frames.cpp src/signals.cpp
             src/tap.cpp src/video.cpp src/lan_auth.cpp src/planner.cpp)
 target_include_directories(studio_core PUBLIC src)
 target_link_libraries(studio_core PUBLIC wsdrcore iqdsp kepyur PkgConfig::FFTW3F nlohmann_json::nlohmann_json Threads::Threads)
+target_link_libraries(studio_core PRIVATE monocypher)
 target_compile_options(studio_core PRIVATE -Wall -Wextra)
 # The finder's complex arithmetic without Annex G: no NaN/Inf recovery (nothing there relies on it),
 # so a complex product is four multiplies instead of a library call per sample (GCC 11 made every one).

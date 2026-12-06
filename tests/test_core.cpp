@@ -2390,6 +2390,35 @@ static void test_lan_auth() {
   CHECK(is_nonce(random_hex(16)) && !is_nonce("") && !is_nonce("abc") && !is_nonce(std::string(32, 'g')));
   CHECK(same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", ""));
   CHECK(random_hex(16).size() == 32 && random_hex(16) != random_hex(16));
+
+  // pairing: both sides derive the same code and secret from what they saw; a man in the middle (each
+  // side's exchange with another key) gets other ones; the commit binds the node's key
+  const PairKey n = pair_key(), h = pair_key(), m = pair_key();
+  CHECK(is_key(n.pub) && is_key(n.priv) && n.pub != h.pub);
+  const std::string c = pair_commit(n.pub), T = pair_transcript("node1", "hub1", c, n.pub, h.pub);
+  PairSecret at_node, at_hub, mitm;
+  CHECK(pair_derive(n.priv, h.pub, T, at_node) && pair_derive(h.priv, n.pub, T, at_hub));
+  CHECK(at_node.code == at_hub.code && at_node.secret == at_hub.secret && at_node.code.size() == 6 && at_node.secret.size() == 64);
+  CHECK(pair_derive(n.priv, m.pub, pair_transcript("node1", "hub1", c, n.pub, m.pub), mitm) && mitm.secret != at_hub.secret);
+  CHECK(pair_proof(at_node, "hub") == pair_proof(at_hub, "hub") && pair_proof(at_hub, "hub") != pair_proof(at_hub, "node"));
+  CHECK(pair_commit(m.pub) != c);
+  CHECK(!pair_derive(n.priv, std::string(64, '0'), T, mitm)); // (the all-zero point: no shared secret)
+  CHECK(!pair_derive(n.priv, "zz", T, mitm));
+
+  // the keyring and a node's secret: 0600 files, read back
+  namespace fs = std::filesystem;
+  const auto dir = fs::temp_directory_path() / ("wsdr-keyring-" + random_hex(4));
+  ::setenv("XDG_CONFIG_HOME", dir.c_str(), 1);
+  std::string err, sec;
+  CHECK(load_keyring(err).empty() && err.empty());
+  CHECK(save_keyring({{"node1", "pi", at_hub.secret, 1700000000}}, err));
+  const auto kr = load_keyring(err);
+  CHECK(kr.size() == 1 && kr[0].id == "node1" && kr[0].name == "pi" && kr[0].secret == at_hub.secret && kr[0].paired == 1700000000);
+  CHECK((fs::status(keyring_file()).permissions() & fs::perms::group_all) == fs::perms::none);
+  CHECK(!load_secret(default_node_secret_file(), sec, err) && save_secret(default_node_secret_file(), at_node.secret, err) &&
+        load_secret(default_node_secret_file(), sec, err) && sec == at_node.secret);
+  ::unsetenv("XDG_CONFIG_HOME");
+  fs::remove_all(dir);
 }
 
 // The multi-station planner (planner.h).

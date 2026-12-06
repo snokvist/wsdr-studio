@@ -18,5 +18,5 @@ if [ "$1" = configure ]; then
     systemctl --system daemon-reload >/dev/null || true
     deb-systemd-invoke restart wsdr-node.service >/dev/null || true
   fi
-  echo "wsdr-node: next step: wsdr-node status"
+  echo "wsdr-node: next step: sudo wsdr-node pair (in the studio first: Fleet, Add a node)"
 fi

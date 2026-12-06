@@ -20,7 +20,7 @@ export type Sub = {
 };
 
 export const VIEWS = 2; // streams 0 and 1 are views A and B; 2 and up are the fleet's (this PC's, then the nodes')
-const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap', 'node', 'plan']); // node: a hub's nodes (one each)
+const KEPT = new Set(['hello', 'devices', 'caps', 'settings', 'status', 'tap', 'node', 'plan', 'pairing']); // node: a hub's nodes (one each)
 
 export class Hub {
   private client: Client | null = null;

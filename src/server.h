@@ -6,7 +6,8 @@
 // browser sends one, an Origin from the same two hosts (cross-site WebSocket). The token never appears
 // in a URL the server hands out or on a command line: the desktop shell reads it from the backend's
 // stdout and gives it to its own page over IPC; scripts read it from the private instance file. Static
-// files (the UI, no secrets) come from one directory, canonicalised.
+// files (the UI, no secrets) come from one directory, canonicalised. /api/... (on_api): GET for anyone on
+// this host (state, no secrets), POST only with the token (?t=TOKEN): it changes something.
 //
 // Thread safety: broadcast_* and send_text may be called from any thread; they post to the I/O thread.
 // Each client has a bounded queue of binary frames: a slow client loses rows, nobody blocks.
@@ -44,6 +45,8 @@ public:
   struct Handlers {
     std::function<void(const ClientPtr &)> on_open;
     std::function<void(const ClientPtr &, const std::string &text)> on_text;
+    // /api/PATH other than /api/hello (I/O thread): its status and JSON body; query: the URL's query
+    std::function<std::pair<int, std::string>(bool post, const std::string &path, const std::string &query)> on_api;
   };
   Server(boost::asio::io_context &io, ServerOptions o, Handlers h);
   ~Server();

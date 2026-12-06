@@ -11,29 +11,48 @@ Packages are for Debian 12+, Raspberry Pi OS bookworm+ and Ubuntu 22.04+, on x86
 
     sudo apt install ./wsdr-node_<version>_arm64.deb
 
-The package installs and enables `wsdr-node.service`, which runs as the system user `wsdr-node`. It also
-installs the udev rule `70-wsdr.rules`, which grants the plugdev group access to the adapters. The service
-starts once it has the hub's secret.
+The package installs and starts `wsdr-node.service`, which runs as the system user `wsdr-node`. It also
+installs the udev rule `70-wsdr.rules`, which grants the plugdev group access to the adapters. Until the node
+is paired, the service waits.
 
-## Join a hub
+## Pair it with a hub
 
-1. On the hub, start the app with `--hub`. This creates `~/.config/wsdr-studio/lan-token`.
-2. Copy that file to the node and run: `sudo wsdr-node token lan-token`
-3. The node finds the hub by its beacon (UDP 8090, every 2 s). When the beacon cannot reach the node, as on
-   another subnet, set the hub's address with `sudo wsdr-node hub ws://HOST:8090`.
+1. In the studio on the hub PC, open Fleet and press **Add a node**. Pairing stays open for 2 minutes.
+2. On the node, run `sudo wsdr-node pair`. It finds the hub by its beacon (UDP 8090) and prints a 6-digit
+   code. On another subnet, give the hub's address: `sudo wsdr-node pair 192.168.2.242`.
+3. The studio shows the node and a code. If it is the same code, press **Pair**. The node then joins, and
+   its adapters appear in Fleet.
 
-`wsdr-node status` shows whether the node is running, whether it has the secret, which hub it uses and its
-last log lines. `wsdr-node logs -f` follows the log.
+How it works: the two sides run an X25519 exchange in which the node commits to its key first, and both
+derive the code from it. Someone in between would make the two sides show different codes. Each node
+then has a secret of its own, derived on both sides and never sent: the hub keeps it in
+`~/.config/wsdr-studio/nodes.json`, the node in `/var/lib/wsdr-node/wsdr-studio/node-secret` (both 0600).
+**Forget**, on the node's row in Fleet, removes it from the hub: it cannot join again until it is paired again.
+Once a node is paired, the studio listens for its nodes every time it starts.
+
+`wsdr-node status` shows whether the node runs, whether it is paired, which hub it uses and its last log
+lines. `wsdr-node logs -f` follows the log.
 
 While it is joined to a hub, the node opens every adapter that is plugged in, and the hub plans each one
 as it appears. It looks every 3 s for one that was replugged. If an adapter is in use, it tries again after
 30 s. With `--pid` in the settings, it opens only adapters of that kind.
 
+## Its local API
+
+The node answers on `http://127.0.0.1:8073` (the next free port if that one is taken), on this host only,
+for a board's own display:
+
+- `GET /api/node` returns its state: `paired`, `hub` (`up`, `host`, `hub`), its open `adapters`, and
+  `pairing` (`state`: idle, looking, code, paired, refused or failed, with `code`, `hub`, `msg`).
+- `POST /api/node/pair[?host=HOST]` starts pairing. It needs the node's token (`?t=TOKEN`, from
+  `/run/wsdr-node/wsdr-studio/instance`), so only root and the `wsdr-node` user can call it.
+  `sudo wsdr-node pair` does this, and follows the steps with `GET /api/node`.
+
 ## Settings
 
 `/etc/default/wsdr-node` holds `WSDR_NODE_ARGS`, the options for `wsdr-studiod --node`. Two are useful here:
 
-- `--node-url ws://HOST:8090`, which `wsdr-node hub` sets;
+- `WSDR_NODE_HUB`, the hub to dial (`ws://HOST:8090`; empty: by its beacon), which `wsdr-node hub` sets;
 - `--max-cont-msps X`, which caps the continuous rate on this host.
 
 The backend measures a USB 2 link when it opens, so the cap is rarely needed.

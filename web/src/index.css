@@ -333,6 +333,8 @@ button.rtab.s1 { background: var(--view-b); }
 .band-stations td.share { white-space: normal; max-width: 340px; }
 .band-stations tr.fleet-add td { white-space: normal; }
 .fleet-add button { margin-bottom: 4px; }
+.pair-code { font-family: ui-monospace, monospace; font-size: 14px; letter-spacing: 1px; color: #fff; }
+.pair-row code { font-size: 11px; }
 .band-stations .swatch, .plan-drawer .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .band-stations td button { margin-right: 4px; }
 .band-stations td button.on { outline: 1px solid #e6ebf1; }
