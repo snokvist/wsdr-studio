@@ -831,10 +831,12 @@ int main(int argc, char **argv) {
   };
   h.on_open = [&](const Server::ClientPtr &c) {
     std::weak_ptr<WsClient> w = c;
-    const char *home = std::getenv("HOME");
+    const bool view = Server::is_view(c); // (the overview: no home folder, and no USB scan for it)
+    const char *home = view ? nullptr : std::getenv("HOME");
     srv->send_text(w, json{{"type", "hello"}, {"version", kProtocolVersion}, {"app", "wsdr-studio"}, {"home", home ? home : ""},
                            {"slots", kSlots}, {"streams", streams()}, {"max_streams", kMaxStreams}}.dump());
-    engs[0]->submit({{"cmd", "scan"}}, nullptr); // broadcasts "devices"; USB enumeration stays off the I/O thread
+    if (!view)
+      engs[0]->submit({{"cmd", "scan"}}, nullptr); // broadcasts "devices"; USB enumeration stays off the I/O thread
     for (const auto &[i, e] : engs) {
       srv->send_text(w, tagged(e->caps(), i));
       srv->send_text(w, tagged(e->settings(), i));
@@ -867,7 +869,9 @@ int main(int argc, char **argv) {
       const std::string name = cmd["cmd"];
       if (name.rfind('_', 0) == 0)
         return refuse("bad_request", "unknown command"); // internal commands (_lost, _rec_stop) are the engine's own
-      if (Server::is_view(c) && name != "fleet" && name != "rows") // (the overview page: it only watches)
+      // the overview's socket (server.h /ws/view) only watches: what its rows are, nothing else
+      static const std::set<std::string> kWatchCommands = {"fleet", "rows"};
+      if (Server::is_view(c) && !kWatchCommands.count(name))
         return refuse("view_only", "this connection only watches: the wsdr-studio app runs the radios");
       if (name == "fleet") { // {"cmd":"fleet","watch":bool}: this client shows the fleet (its nodes' rows flow)
         if (cmd.value("watch", false))

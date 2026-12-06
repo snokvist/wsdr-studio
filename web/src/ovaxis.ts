@@ -11,6 +11,7 @@ const SNAP = 10; // an extent's ends go out to whole 10 MHz (the axis stays put 
 export type Part = { a: number; b: number; x0: number; x1: number }; // MHz a..b drawn over x0..x1 (0..1)
 export type Axis = {
   parts: Part[]; sc: number; // the share of the width per MHz
+  cells: Int32Array; // every MHz cell on it (its lower edge), part by part
   X: (f: number) => number; // 0..1 (out of every part: the nearest end)
   fAt: (x: number) => number | null; // the MHz at x (null: in a break)
   partOf: (f: number) => Part | undefined;
@@ -34,7 +35,8 @@ export function makeAxis(ranges: [number, number][]): Axis {
     const p = parts.find((q) => x >= q.x0 && x <= q.x1);
     return p ? Math.min(p.b, Math.round(p.a + (x - p.x0) / sc)) : null;
   };
-  return { parts, sc, X, fAt, partOf };
+  const cells = Int32Array.from(parts.flatMap((p) => Array.from({ length: p.b - p.a }, (_, i) => p.a + i)));
+  return { parts, sc, cells, X, fAt, partOf };
 }
 
 // The axis' ranges for spans heard or planned (MHz): per band, their extent there, its ends out to whole

@@ -9,12 +9,12 @@
 // picked channels between them, planner.h; PlanDrawer.tsx sets them); otherwise each stares where it was opened or left.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { RANGES, chanRuns, chansOf, fitRange, freqAt, pos, stretchesOfChans, sweepPlan, type Range } from './bands';
-import { TURBO } from './colormap';
+import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
 import { bandOfChans, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
-import { COLOURS, PEAK_DB_S, clearStation, ingestRow, merged, mergedFrom, mergedPeak, newStation, stationEvent, type Station } from './fleetdata';
+import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, merged, mergedFrom, mergedPeak, newStation, stationEvent, type Fit, type Station } from './fleetdata';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -37,9 +37,6 @@ const MODE_TITLE: Record<PlanMode, string> = {
 };
 
 
-// Auto scale: a new peak widens it at once; otherwise it moves only when the fit has been 10 dB or more
-// off for this long (live rows refit it many times a second, which made the axis jump)
-const REFIT_MS = 3000;
 
 export type FleetKeys = { space: () => void; esc: () => boolean }; // esc: whether it closed something
 
@@ -78,7 +75,7 @@ export function BandView(p: {
   const mine = useRef(new Set<number>()); // the streams this view opened: leaving closes these (not another window's or a script's)
   const gone = useRef(false); // left: an open still in flight is closed when it lands
   const coverRef = useRef({ v: 0, t: 0 }); // the coverage readout's stalest age, held 3 s (it does not flicker)
-  const fitRef = useRef<{ dbMin: number; dbMax: number; off: number } | null>(null); // Auto's scale now; off: since when the fit is away
+  const fitRef = useRef<Fit | null>(null); // Auto's scale now (fitScale)
   useEffect(() => {
     opts.current = { age, layers, diff, wfMode: p.wfMode, smooth: p.smooth };
     requestDraw();
@@ -234,21 +231,8 @@ export function BandView(p: {
     if (p.scale) {
       ({ dbMin, dbMax } = p.scale);
     } else {
-      const fMin = all.length > 10 ? Math.floor((all[Math.floor(all.length * 0.2)] - 8) / 5) * 5 : -110;
-      const fMax = all.length > 10 ? Math.max(fMin + 30, Math.ceil((top + 5) / 5) * 5) : -30;
-      let f = fitRef.current;
-      if (!f || all.length <= 10) {
-        f = { dbMin: fMin, dbMax: fMax, off: 0 };
-      } else if (fMax > f.dbMax) {
-        f = { dbMin: Math.min(f.dbMin, fMin), dbMax: fMax, off: 0 }; // (a new peak: at once)
-      } else if (Math.abs(fMin - f.dbMin) >= 10 || f.dbMax - fMax >= 10) {
-        if (!f.off) f.off = now;
-        else if (now - f.off > REFIT_MS) f = { dbMin: fMin, dbMax: fMax, off: 0 };
-      } else {
-        f.off = 0;
-      }
-      fitRef.current = f;
-      ({ dbMin, dbMax } = f);
+      fitRef.current = fitScale(all, top, fitRef.current, now);
+      ({ dbMin, dbMax } = fitRef.current);
     }
 
     // spectrum: each station's line (layers), the merged line over them
@@ -361,20 +345,13 @@ export function BandView(p: {
     const g = ln.getContext('2d')!, lh = Math.round(LANE_H * d);
     g.fillStyle = '#0b0e13';
     g.fillRect(0, 0, ln.width, ln.height);
-    const span = Math.max(1, dbMax - dbMin);
-    const heat = (v: number) => TURBO[Math.max(0, Math.min(255, Math.round(30 + ((v - dbMin) * 225) / span)))];
     const img = g.createImageData(w, lh);
     const px = new Uint32Array(img.data.buffer);
     const lane = (row: number, valAt: (k: number) => [number, number] | null, label: string, swatch: string | null) => {
       for (let x = 0; x < w; x++) {
         const k = col[x], va = k < 0 ? null : valAt(k);
         let colour = k < 0 ? 0xff221a14 : 0xff1c1712; // between groups / not heard
-        if (va && Number.isFinite(va[0])) {
-          const fade = Math.max(0.2, 1 - (0.8 * va[1]) / win); // newest at full colour, at the window's end a fifth
-          const t = heat(va[0]);
-          const r = (t & 0xff) * fade, gg = ((t >> 8) & 0xff) * fade, b = ((t >> 16) & 0xff) * fade;
-          colour = (0xff << 24) | (Math.round(b) << 16) | (Math.round(gg) << 8) | Math.round(r);
-        }
+        if (va && Number.isFinite(va[0])) colour = fadePx(heatPx(va[0], dbMin, dbMax), va[1], win);
         for (let y = 0; y < lh - Math.round(d); y++) px[y * w + x] = colour;
       }
       g.putImageData(img, L, row * lh);
@@ -401,11 +378,7 @@ export function BandView(p: {
       for (let x = 0; x < w; x++) {
         const k = col[x];
         let colour = k < 0 ? 0xff221a14 : 0xff1c1712;
-        if (a && b && k >= 0 && now - a.at[k] < win && now - b.at[k] < win) {
-          const t = Math.max(-1, Math.min(1, (a.val[k] - b.val[k]) / 12)); // ±12 dB to full colour
-          const r = t > 0 ? 255 : Math.round(255 * (1 + t)), bl = t < 0 ? 255 : Math.round(255 * (1 - t)), gg = Math.round(255 * (1 - Math.abs(t)));
-          colour = (0xff << 24) | (bl << 16) | (gg << 8) | r;
-        }
+        if (a && b && k >= 0 && now - a.at[k] < win && now - b.at[k] < win) colour = diffPx(a.val[k] - b.val[k]);
         for (let y = 0; y < lh - Math.round(d); y++) px[y * w + x] = colour;
       }
       g.putImageData(img, L, row * lh);

@@ -39,6 +39,7 @@ export type Station = {
   gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
   cu: boolean; usb3: boolean; shipUs: number; // 8822C / 8822E (a centre notch in its gapped spans); its link (caps)
   gapped: boolean; // its last row was a gapped capture (takes its span in short slices)
+  spanLo: number; spanHi: number; // where its last row's kept part is (Hz): where a sweep is now
 };
 
 export function newStation(stream: number, n: number): Station {
@@ -46,7 +47,7 @@ export function newStation(stream: number, n: number): Station {
     stream, label: `stream ${stream}`, name: `#${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'],
     val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0,
     rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN),
-    run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false,
+    run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
   };
 }
 
@@ -59,8 +60,8 @@ export function clearStation(s: Station, n: number) {
 }
 
 // A live row into its station's MHz cells lo + k MHz (k < n). smooth: the average's smoothing (0..1).
-// false: the row was left out (a retune's transient).
-export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: number): boolean {
+// The cells it wrote, k0..k1 (k0 > k1: none); null: the row was left out (a retune's transient).
+export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: number): { k0: number; k1: number } | null {
   const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2);
   // the other antenna's row of the same samples (one bank's rows all share tUtc: the antenna tells)
   const same = r.tUtc === s.rowT && r.f0 === s.rowF0 && r.path !== s.rowPath;
@@ -77,15 +78,19 @@ export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: num
   s.gapped = !!r.gapped;
   // (a gapped run's banks are separate captures, each taken after the restart that retuned it: a short
   // step's only row, which a slow node sends once per step, must not be dropped as the transient)
-  if (!r.gapped && when - s.runAt < SETTLE_MS) return false;
+  if (!r.gapped && when - s.runAt < SETTLE_MS) return null;
+  s.spanLo = c - EDGE * fs;
+  s.spanHi = c + EDGE * fs;
   // the MHz cells this row covers: the mean linear power of its bins there (average and peak
   // detector), times bins per MHz (a cell the kept part covers only partly counts as whole), in
   // dB, less the gain
   // (bins run up in frequency, so a row's cells come in order: one running sum, no map)
   const perMhz = 10 * Math.log10(1e6 / r.df);
-  let k = -1, lin = 0, linPk = 0, cnt = 0;
+  let k = -1, lin = 0, linPk = 0, cnt = 0, k0 = n, k1 = -1;
   const put = () => {
     if (!cnt) return;
+    k0 = Math.min(k0, k);
+    k1 = Math.max(k1, k);
     const raw = 10 * Math.log10(lin / cnt) + perMhz - s.gain, rawPk = 10 * Math.log10(linPk / cnt) + perMhz - s.gain;
     const pair = same && s.at[k] === when; // (the other antenna's row of the same samples)
     const sink = pair ? 0 : (PEAK_DB_S * Math.min(ROW_MAX_MS, Math.max(0, when - s.at[k]))) / 1000;
@@ -121,7 +126,7 @@ export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: num
   s.rowT = r.tUtc;
   s.rowF0 = r.f0;
   s.rowPath = r.path;
-  return true;
+  return { k0, k1 };
 }
 
 // A stream's caps, settings or status event into its station (others: nothing).
@@ -168,4 +173,21 @@ export function mergedPeak(list: Station[], k: number, now: number, win: number)
   let v = NaN;
   for (const s of list) if (now - s.at[k] < win && !(v >= s.pk[k])) v = s.pk[k];
   return v;
+}
+
+// Auto scale (the Fleet view's and the overview's): from the merged floor (its quietest fifth, less 8 dB)
+// to over the highest trace, in 5 dB steps, at least 30 dB. A new peak widens it at once; otherwise it
+// moves only when the fit has been 10 dB or more off for REFIT_MS (live rows refit it many times a
+// second, which made the axis jump). sorted: the merged values, ascending.
+export type Fit = { dbMin: number; dbMax: number; off: number }; // off: since when the fit is away (0: it is not)
+const REFIT_MS = 3000;
+export function fitScale(sorted: number[], top: number, prev: Fit | null, now: number): Fit {
+  const enough = sorted.length > 10;
+  const fMin = enough ? Math.floor((sorted[Math.floor(sorted.length * 0.2)] - 8) / 5) * 5 : -110;
+  const fMax = enough ? Math.max(fMin + 30, Math.ceil((top + 5) / 5) * 5) : -30;
+  if (!prev || !enough) return { dbMin: fMin, dbMax: fMax, off: 0 };
+  if (fMax > prev.dbMax) return { dbMin: Math.min(prev.dbMin, fMin), dbMax: fMax, off: 0 }; // (a new peak: at once)
+  if (Math.abs(fMin - prev.dbMin) < 10 && prev.dbMax - fMax < 10) return { ...prev, off: 0 };
+  if (!prev.off) return { ...prev, off: now };
+  return now - prev.off > REFIT_MS ? { dbMin: fMin, dbMax: fMax, off: 0 } : prev;
 }

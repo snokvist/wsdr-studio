@@ -30,15 +30,15 @@ export class Hub {
   private up = false;
   private fatal: string | null = null;
 
-  private view: boolean; // the overview's (Client.viewer: it only watches)
+  private make: () => Promise<Client>; // the socket: the app's (its token), or the overview's (Client.viewer)
 
-  constructor(view = false) {
-    this.view = view;
+  constructor(make: () => Promise<Client> = Client.fromLocation) {
+    this.make = make;
   }
 
   start() {
     const gen = ++this.gen;
-    (this.view ? Client.viewer() : Client.fromLocation())
+    this.make()
       .then((c) => {
         if (gen !== this.gen) return; // stopped meanwhile
         this.client = c;

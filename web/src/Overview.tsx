@@ -11,11 +11,13 @@
 // them (the tools show while the pointer is over an area); the layout stays on this PC. After 3 s
 // without a move the pointer and the tools hide. Double-click or F: full screen. The screen stays awake
 // while something runs.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { RANGES } from './bands';
-import { TURBO } from './colormap';
-import { COLOURS, ingestRow, mergedFrom, mergedPeak, newStation, stationEvent, type Station } from './fleetdata';
-import { Hub } from './hub';
+import { centre } from './channels';
+import { diffPx, fadePx, heatPx } from './colormap';
+import { COLOURS, fitScale, ingestRow, merged, newStation, stationEvent, type Fit, type Station } from './fleetdata';
+import { Client } from './protocol';
+import { Hub, VIEWS } from './hub';
 import { BANDS, coverage, makeAxis, sameRanges, type Axis } from './ovaxis';
 import { gappedPct } from './util';
 
@@ -28,8 +30,10 @@ const STALL_MS = 3000; // an adapter open and no row for this long: "no data for
 const BUSY_TAU_MS = 60_000; // a channel's busy share: over about this long
 const BUSY_DB = 6; // busy: this far over the adapter's floor (its quietest fifth)
 const CH5 = RANGES['5'].groups.filter((g) => !g.out).flatMap((g) => g.chans); // Wi-Fi channels (68-96 are none)
+const CH24_ALL = RANGES['2.4'].groups[0].chans;
 const CH24 = [1, 6, 11]; // (2.4 GHz channels overlap: the three that do not)
-const fOfCh = (c: number) => (c <= 14 ? 2407 + 5 * c : 5000 + 5 * c);
+const mhzOf = (c: number) => centre(c) / 1e6;
+const GAP = 0xff130e0b, NONE = 0xff1c1712, EMPTY = 0xff1c1510; // a break, a lane cell not heard, a waterfall cell not heard
 
 type AreaId = 'spec' | 'lanes' | 'wf';
 type Layout = { order: AreaId[]; spec: number; lane: number }; // sizes in em; the waterfall takes the rest
@@ -38,6 +42,10 @@ const SIZE = { spec: [5, 60], lane: [0.8, 4] } as const;
 const STORE = 'wsdr-overview-layout';
 const NAME: Record<AreaId, string> = { spec: 'spectrum', lanes: 'lanes', wf: 'waterfall' };
 
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const minus = (v: number) => (v < 0 ? `−${-v}` : `${v}`);
+const hhmmss = (t: number) => new Date(t).toTimeString().slice(0, 8);
+const lanesParam = () => (new URLSearchParams(location.search).get('lanes') === 'mean' ? 'mean' : 'max');
 function loadLayout(): Layout {
   try {
     const l = JSON.parse(localStorage.getItem(STORE) ?? 'null');
@@ -48,25 +56,31 @@ function loadLayout(): Layout {
   }
   return LAYOUT;
 }
-const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const minus = (v: number) => (v < 0 ? `−${-v}` : `${v}`);
-const hhmmss = (t: number) => new Date(t).toTimeString().slice(0, 8);
-const lanesParam = () => (new URLSearchParams(location.search).get('lanes') === 'mean' ? 'mean' : 'max');
+// a canvas' backing store to its CSS size times the pixel ratio; true if it changed
+function fit(c: HTMLCanvasElement, d: number) {
+  const w = Math.max(1, Math.round(c.clientWidth * d)), h = Math.max(1, Math.round(c.clientHeight * d));
+  if (c.width === w && c.height === h) return false;
+  [c.width, c.height] = [w, h];
+  return true;
+}
 
 type Lane = { kind: 'all' } | { kind: 'ad'; s: Station } | { kind: 'diff' };
 
 export function Overview() {
-  const hub = useRef<Hub | null>(null);
   const st = useRef({
     stations: new Map<number, Station>(),
-    span: new Map<number, [number, number, number]>(), // stream -> its last row's MHz and when (the sweep's place)
+    colours: new Map<number, string>(), // stream -> its colour (stable: as the Fleet view's)
     planOn: false, plan: [] as [number, number][], // the plan's stretches (MHz)
-    acc: new Float32Array(N).fill(NaN), lastRow: 0, // the waterfall row being gathered, since when
+    acc: new Float32Array(N).fill(NaN) as Float32Array, lastRow: 0, // the waterfall row being gathered, since when
     rows: [] as Float32Array[], // newest first, one a CSS px
     busy: new Float32Array(N), busyAt: new Float64Array(N), // per MHz: the busy share and when it was last counted
-    scale: { lo: -100, hi: -40, set: false },
+    fit: null as Fit | null,
+    lanes: [] as Lane[], apart: '', // the lane rows and the difference's mean (once a second)
+    // per MHz, this frame's: how many adapters heard it within HEARD_MS, the first two of them, the merged peak
+    cnt: new Uint8Array(N), a: new Int16Array(N), b: new Int16Array(N), peak: new Float32Array(N),
+    laneImg: null as ImageData | null, rowImg: null as ImageData | null, cellCol: new Uint32Array(N),
     up: false, lost: 0, // the socket; when it went down
-    raf: 0, drawn: 0,
+    raf: 0, drawn: 0, mean: false,
   });
   const [lanesMode, setLanesMode] = useState<'max' | 'mean'>(lanesParam);
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
@@ -74,17 +88,15 @@ export function Overview() {
   const [hover, setHover] = useState<number | null>(null);
   const [idle, setIdle] = useState(false);
   const [, setTick] = useState(0);
-  const [plotW, setPlotW] = useState(1200);
-  const [em, setEm] = useState(14);
+  const [geo, setGeo] = useState({ w: 1200, off: 0, mainW: 1400, em: 14 }); // the plot's width and offset in main, the text size
   const spRef = useRef<HTMLCanvasElement>(null), lnRef = useRef<HTMLCanvasElement>(null), wfRef = useRef<HTMLCanvasElement>(null);
-  const mainRef = useRef<HTMLElement>(null), rootRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const drag = useRef<{ j: number; y: number; base: Layout } | null>(null);
   const moved = useRef(Date.now());
-  const axis = useRef<Axis>(makeAxis([]));
-  const lanesRef = useRef(lanesMode);
-  lanesRef.current = lanesMode;
-  const axisNow = makeAxis(ranges);
-  axis.current = axisNow;
+  const ax = useMemo(() => makeAxis(ranges), [ranges]);
+  const axis = useRef<Axis>(ax);
+  axis.current = ax;
+  st.current.mean = lanesMode === 'mean';
 
   const station = (stream: number) => {
     const m = st.current.stations;
@@ -92,22 +104,38 @@ export function Overview() {
     if (!s) m.set(stream, (s = newStation(stream, N)));
     return s;
   };
-  // the adapters shown: those heard within HEARD_MS, by stream; their colours by place
-  const shown = (now = Date.now()) => [...st.current.stations.values()].filter((s) => now - s.last < HEARD_MS).sort((a, b) => a.stream - b.stream);
-  const colourOf = (list: Station[], s: Station) => COLOURS[list.indexOf(s) % COLOURS.length];
+  // the adapters shown: those heard within HEARD_MS, by stream
+  const shown = (now: number) => [...st.current.stations.values()].filter((s) => now - s.last < HEARD_MS).sort((a, b) => a.stream - b.stream);
+  const colourOf = (s: Station) => st.current.colours.get(s.stream) ?? COLOURS[0];
+
+  // this frame's per-MHz facts over the axis (into the reused arrays in st)
+  function cellPass(list: Station[], now: number) {
+    const t = st.current;
+    for (const f of axis.current.cells) {
+      const k = f - LO;
+      let n = 0, pk = NaN;
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        if (now - s.at[k] >= HEARD_MS || !Number.isFinite(s.val[k])) continue;
+        if (n === 0) t.a[k] = i;
+        else if (n === 1) t.b[k] = i;
+        n++;
+        if (!(s.pk[k] <= pk)) pk = s.pk[k];
+      }
+      t.cnt[k] = Math.min(255, n);
+      t.peak[k] = pk;
+    }
+  }
 
   // the socket: every live row of every stream into its station, and into the waterfall row being gathered
   useEffect(() => {
-    const h = new Hub(true);
-    hub.current = h;
+    const h = new Hub(Client.viewer);
     const off = h.subscribe({
       slot: null,
       any: (r) => {
-        const s = station(r.slot), t = st.current;
-        if (!ingestRow(s, r, LO * 1e6, N, SMOOTH)) return;
-        const k0 = Math.max(0, Math.floor(r.f0 / 1e6 - LO)), k1 = Math.min(N - 1, Math.floor((r.f0 + r.bins * r.df) / 1e6 - LO));
-        for (let k = k0; k <= k1; k++) if (s.at[k] === s.lastWhen && !(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
-        t.span.set(r.slot, [r.f0 / 1e6, (r.f0 + r.bins * r.df) / 1e6, Date.now()]);
+        const s = station(r.slot), t = st.current, w = ingestRow(s, r, LO * 1e6, N, SMOOTH);
+        if (!w) return;
+        for (let k = w.k0; k <= w.k1; k++) if (!(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
         requestDraw();
       },
       connection: (up) => {
@@ -135,66 +163,75 @@ export function Overview() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // once a second: the axis, the scale, the busy shares, the text
+  // once a second: the axis, the colours, the scale, the lane rows, the busy shares, the text
   useEffect(() => {
     const id = setInterval(() => {
-      const t = st.current, now = Date.now(), list = shown(now);
+      const t = st.current, now = Date.now(), list = shown(now), cells = axis.current.cells;
       // the axis: what was heard within the waterfall's time, and the plan
       const spans: [number, number][] = [...t.plan];
       for (const s of t.stations.values()) {
         if (now - s.last > WIN_S * 1000) continue;
         let a = -1, b = -1;
-        for (let k = 0; k < N; k++) if (now - s.at[k] < WIN_S * 1000) (a < 0 && (a = k), (b = k));
+        for (const [ba, bb] of BANDS)
+          for (let k = ba - LO; k < bb - LO; k++)
+            if (now - s.at[k] < WIN_S * 1000) {
+              if (a < 0) a = k;
+              b = k;
+            }
         if (a >= 0) spans.push([LO + a, LO + b + 1]);
       }
       const next = coverage(spans);
       setRanges((r) => (sameRanges(r, next) ? r : next));
-      // the scale: the merged floor to over its peak, in 5 dB steps; it moves on a new peak or 10 dB off
+      // colours by place, as the Fleet view's: its adapters (open, or heard), then the views'
+      [...t.stations.values()]
+        .filter((s) => s.open || s.last > 0)
+        .sort((a, b) => Number(a.stream < VIEWS) - Number(b.stream < VIEWS) || a.stream - b.stream)
+        .forEach((s, i) => t.colours.set(s.stream, COLOURS[i % COLOURS.length]));
+      // the scale (fitScale, as the Fleet view's), the lane rows and the difference's mean
+      cellPass(list, now);
       const vals: number[] = [];
-      let top = -Infinity;
-      for (const p of axis.current.parts)
-        for (let f = p.a; f < p.b; f++) {
-          const k = f - LO, v = mergedFrom(list, k, now, HEARD_MS)[0], pk = mergedPeak(list, k, now, HEARD_MS);
-          if (Number.isFinite(v)) vals.push(v);
-          if (Number.isFinite(pk)) top = Math.max(top, pk);
-        }
-      if (vals.length > 10) {
-        vals.sort((a, b) => a - b);
-        const lo = Math.floor((vals[Math.floor(vals.length * 0.2)] - 8) / 5) * 5, hi = Math.max(lo + 30, Math.ceil((top + 5) / 5) * 5);
-        const sc = t.scale;
-        if (!sc.set || hi > sc.hi || Math.abs(lo - sc.lo) >= 10 || sc.hi - hi >= 10) {
-          t.scale = { lo, hi, set: true };
-          paintWaterfall(true);
+      let top = -Infinity, overlap = false, sum = 0, cnt = 0;
+      for (const f of cells) {
+        const k = f - LO, v = merged(list, k, now, HEARD_MS);
+        if (Number.isFinite(v)) vals.push(v);
+        if (Number.isFinite(t.peak[k])) top = Math.max(top, t.peak[k]);
+        if (t.cnt[k] > 1) {
+          overlap = true;
+          sum += list[t.a[k]].val[k] - list[t.b[k]].val[k];
+          cnt++;
         }
       }
+      const was = t.fit;
+      t.fit = fitScale(vals.sort((a, b) => a - b), top, t.fit, now);
+      if (was && (was.dbMin !== t.fit.dbMin || was.dbMax !== t.fit.dbMax)) paintWaterfall(true);
+      t.lanes = [...(list.length > 1 ? [{ kind: 'all' } as Lane] : []), ...list.map((s) => ({ kind: 'ad', s }) as Lane), ...(overlap ? [{ kind: 'diff' } as Lane] : [])];
+      t.apart = cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : '';
       // the busy shares: each MHz heard since it was last counted, busy if an adapter that heard it there
       // heard it BUSY_DB over its own floor (adapters' floors differ: gain, calibration, a gapped capture)
-      const floors = new Map<Station, number>();
-      for (const s of list) {
+      const floors = list.map((s) => {
         const own: number[] = [];
-        for (const p of axis.current.parts) for (let k = p.a - LO; k < p.b - LO; k++) if (now - s.at[k] < HEARD_MS && Number.isFinite(s.val[k])) own.push(s.val[k]);
-        if (own.length > 10) floors.set(s, own.sort((a, b) => a - b)[Math.floor(own.length * 0.2)]);
+        for (const f of cells) if (now - s.at[f - LO] < HEARD_MS && Number.isFinite(s.val[f - LO])) own.push(s.val[f - LO]);
+        return own.length > 10 ? own.sort((a, b) => a - b)[Math.floor(own.length * 0.2)] : NaN;
+      });
+      for (const f of cells) {
+        const k = f - LO;
+        let heard = false, ind = 0;
+        list.forEach((s, i) => {
+          if (!Number.isFinite(floors[i]) || now - s.at[k] >= 1000 || !Number.isFinite(s.val[k])) return;
+          heard = true;
+          if (s.val[k] > floors[i] + BUSY_DB) ind = 1;
+        });
+        if (!heard) continue;
+        const dt = t.busyAt[k] ? now - t.busyAt[k] : Infinity;
+        t.busy[k] += (1 - Math.exp(-dt / BUSY_TAU_MS)) * (ind - t.busy[k]);
+        t.busyAt[k] = now;
       }
-      for (const p of axis.current.parts)
-        for (let k = p.a - LO; k < p.b - LO; k++) {
-          let heard = false, ind = 0;
-          for (const s of list) {
-            const fl = floors.get(s);
-            if (fl === undefined || now - s.at[k] >= 1000 || !Number.isFinite(s.val[k])) continue;
-            heard = true;
-            if (s.val[k] > fl + BUSY_DB) ind = 1;
-          }
-          if (!heard) continue;
-          const dt = t.busyAt[k] ? now - t.busyAt[k] : Infinity;
-          t.busy[k] += (1 - Math.exp(-dt / BUSY_TAU_MS)) * (ind - t.busy[k]);
-          t.busyAt[k] = now;
-        }
       setTick((x) => x + 1);
     }, 1000);
     return () => clearInterval(id);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the waterfall: a row each WIN_S / its height, scrolled in
+  // the waterfall: a row each WIN_S / its height, scrolled in (the row a trim drops is the next one's buffer)
   useEffect(() => {
     const id = setInterval(() => {
       const t = st.current, c = wfRef.current, now = Date.now();
@@ -204,12 +241,11 @@ export function Overview() {
       let added = 0;
       while (now - t.lastRow >= rowMs && added < H) {
         t.rows.unshift(t.acc);
-        t.acc = new Float32Array(N).fill(NaN);
+        t.acc = (t.rows.length > H ? t.rows.pop()! : new Float32Array(N)).fill(NaN);
         t.lastRow += rowMs;
         added++;
       }
       if (now - t.lastRow >= rowMs) t.lastRow = now; // (a stall longer than the whole waterfall)
-      if (t.rows.length > H) t.rows.length = H;
       if (added) paintWaterfall(false, added);
     }, 100);
     return () => clearInterval(id);
@@ -227,10 +263,9 @@ export function Overview() {
     const id = setInterval(() => {
       if (!drag.current && Date.now() - moved.current > IDLE_MS) setIdle(true);
     }, 500);
-    let lock: WakeLockSentinel | null = null, want = false;
+    let lock: WakeLockSentinel | null = null;
     const sync = async () => {
-      const t = st.current;
-      want = document.visibilityState === 'visible' && t.up && shown().length > 0;
+      const want = document.visibilityState === 'visible' && st.current.up && shown(Date.now()).length > 0;
       try {
         if (want && !lock && 'wakeLock' in navigator) {
           lock = await navigator.wakeLock.request('screen');
@@ -257,170 +292,161 @@ export function Overview() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the plot's width and the text size (for the labels that fit)
+  // the plot's width and place, and the text size (for the labels that fit and the readout)
   useLayoutEffect(() => {
     const c = spRef.current, m = mainRef.current;
     if (!c || !m) return;
     const ro = new ResizeObserver(() => {
-      setPlotW(c.clientWidth);
-      setEm(parseFloat(getComputedStyle(m).fontSize) || 14);
-      paintWaterfall(true);
+      setGeo({ w: c.clientWidth, off: c.getBoundingClientRect().left - m.getBoundingClientRect().left, mainW: m.clientWidth, em: parseFloat(getComputedStyle(m).fontSize) || 14 });
+      paintWaterfall(false); // (fit() tells whether its size changed)
       requestDraw();
     });
-    ro.observe(c);
-    ro.observe(m);
+    for (const el of [c, m, wfRef.current!]) ro.observe(el);
     return () => ro.disconnect();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // a new axis, layout or lanes mode: drawn again at once
-  useEffect(() => {
-    paintWaterfall(true);
-    requestDraw();
-  }, [ranges, layout, lanesMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a new axis: the waterfall again from its rows; a new axis, layout or lanes mode: drawn at once
+  useEffect(() => paintWaterfall(true), [ax]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => requestDraw(), [ax, layout, lanesMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function requestDraw() {
     const t = st.current;
     if (t.raf) return;
     // (at most 10 a second: a wall screen need not spend more)
-    const wait = Math.max(0, 100 - (performance.now() - t.drawn));
     t.raf = window.setTimeout(() => requestAnimationFrame(() => {
       t.raf = 0;
       t.drawn = performance.now();
       draw();
-    }), wait);
+    }), Math.max(0, 100 - (performance.now() - t.drawn)));
   }
 
-  // the waterfall's canvas: all rows (a new scale, axis or size), or `added` new ones scrolled in
-  function paintWaterfall(all: boolean, added = 0) {
-    const c = wfRef.current;
-    if (!c) return;
-    const t = st.current, d = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(c.clientWidth * d)), H = Math.max(1, c.clientHeight), h = Math.round(H * d);
-    if (c.width !== w || c.height !== h) {
-      [c.width, c.height] = [w, h];
-      all = true;
-    }
-    if (t.rows.length > H) t.rows.length = H;
-    const g = c.getContext('2d')!, col = columns(w), { lo, hi } = t.scale;
-    const paint = (row: Float32Array, y: number) => {
-      const y0 = Math.round(y * d), rh = Math.max(1, Math.round((y + 1) * d) - y0);
-      const img = g.createImageData(w, rh), px = new Uint32Array(img.data.buffer);
-      for (let x = 0; x < w; x++) {
-        const k = col[x], v = k < 0 ? NaN : row[k];
-        const p = k < 0 ? 0xff130e0b : Number.isFinite(v) ? TURBO[clamp(Math.round(((v - lo) / (hi - lo)) * 255), 0, 255)] : 0xff1c1510;
-        for (let yy = 0; yy < rh; yy++) px[yy * w + x] = p;
-      }
-      g.putImageData(img, 0, y0);
-    };
-    if (all) {
-      g.fillStyle = '#10151c';
-      g.fillRect(0, 0, w, h);
-      t.rows.forEach(paint);
-    } else if (added) {
-      const dy = Math.round(added * d);
-      g.drawImage(c, 0, 0, w, h - dy, 0, dy, w, h - dy);
-      for (let y = 0; y < added && y < t.rows.length; y++) paint(t.rows[y], y);
-    }
-  }
-
-  // each canvas column's MHz cell (-1: a break)
-  const colCache = useRef<{ key: string; col: Int32Array }>({ key: '', col: new Int32Array(0) });
+  // each canvas column's MHz cell (-1: a break), per width and axis
+  const colCache = useRef<{ w: number; ax: Axis | null; col: Int32Array }>({ w: 0, ax: null, col: new Int32Array(0) });
   function columns(w: number) {
-    const ax = axis.current, key = `${w}:${ax.parts.map((p) => `${p.a}-${p.b}`).join(',')}`;
-    if (colCache.current.key !== key) {
+    const cc = colCache.current, a = axis.current;
+    if (cc.w !== w || cc.ax !== a) {
       const col = new Int32Array(w);
       for (let x = 0; x < w; x++) {
-        const f = ax.fAt((x + 0.5) / w);
-        col[x] = f == null ? -1 : clamp(f, ax.partOf(f)!.a, ax.partOf(f)!.b - 1) - LO;
+        const f = a.fAt((x + 0.5) / w);
+        col[x] = f == null ? -1 : clamp(f, a.partOf(f)!.a, a.partOf(f)!.b - 1) - LO;
       }
-      colCache.current = { key, col };
+      colCache.current = { w, ax: a, col };
     }
     return colCache.current.col;
   }
 
-  // the lane rows: all (several adapters), each adapter, the difference where two overlap
-  function laneRows(list: Station[], now: number): Lane[] {
-    const overlap = list.length > 1 && axis.current.parts.some((p) => {
-      for (let f = p.a; f < p.b; f++) if (heardBy(list, f - LO, now).length > 1) return true;
-      return false;
-    });
-    return [...(list.length > 1 ? [{ kind: 'all' } as Lane] : []), ...list.map((s) => ({ kind: 'ad', s }) as Lane), ...(overlap ? [{ kind: 'diff' } as Lane] : [])];
+  // the waterfall's canvas: all rows (a new scale, axis or size: into one image), or `added` new ones scrolled in
+  function paintWaterfall(all: boolean, added = 0) {
+    const c = wfRef.current;
+    if (!c) return;
+    const t = st.current, d = window.devicePixelRatio || 1;
+    if (fit(c, d)) all = true;
+    const w = c.width, H = Math.max(1, c.clientHeight), col = columns(w), lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40;
+    const g = c.getContext('2d')!;
+    // a row's pixels into px from line y0, rh lines
+    const put = (row: Float32Array | undefined, px: Uint32Array, y0: number, rh: number) => {
+      for (let x = 0; x < w; x++) {
+        const k = col[x], v = k < 0 || !row ? NaN : row[k];
+        px[y0 * w + x] = k < 0 ? GAP : Number.isFinite(v) ? heatPx(v, lo, hi) : EMPTY;
+      }
+      for (let y = 1; y < rh; y++) px.copyWithin((y0 + y) * w, y0 * w, (y0 + 1) * w);
+    };
+    if (all) {
+      const img = g.createImageData(w, c.height), px = new Uint32Array(img.data.buffer);
+      for (let y = 0; y < H; y++) {
+        const y0 = Math.round(y * d), y1 = Math.min(c.height, Math.round((y + 1) * d));
+        if (y1 > y0) put(t.rows[y], px, y0, y1 - y0);
+      }
+      g.putImageData(img, 0, 0);
+    } else if (added) {
+      const dy = Math.round(added * d);
+      g.drawImage(c, 0, 0, w, c.height - dy, 0, dy, w, c.height - dy);
+      const rh = Math.max(1, Math.round(d));
+      if (!t.rowImg || t.rowImg.width !== w || t.rowImg.height !== rh) t.rowImg = g.createImageData(w, rh);
+      const px = new Uint32Array(t.rowImg.data.buffer);
+      for (let y = 0; y < added && y < t.rows.length; y++) {
+        put(t.rows[y], px, 0, rh);
+        g.putImageData(t.rowImg, 0, Math.round(y * d));
+      }
+    }
   }
-  const heardBy = (list: Station[], k: number, now: number) => list.filter((s) => now - s.at[k] < HEARD_MS && Number.isFinite(s.val[k]));
 
   function draw() {
     const sp = spRef.current, ln = lnRef.current;
     if (!sp || !ln) return;
-    const t = st.current, now = Date.now(), list = shown(now), d = window.devicePixelRatio || 1, { lo, hi } = t.scale;
-    for (const c of [sp, ln]) {
-      const w = Math.max(1, Math.round(c.clientWidth * d)), h = Math.max(1, Math.round(c.clientHeight * d));
-      if (c.width !== w || c.height !== h) [c.width, c.height] = [w, h];
-    }
-    const w = sp.width, col = columns(w);
-    // spectrum
+    const t = st.current, now = Date.now(), list = shown(now), d = window.devicePixelRatio || 1, a = axis.current;
+    const lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40;
+    fit(sp, d);
+    fit(ln, d);
+    cellPass(list, now);
+    const xOf = (f: number) => a.X(f) * sp.width;
+    // spectrum: breaks; shaded where two adapters hear the same MHz; the grid; the max; each adapter's line
     const c = sp.getContext('2d')!, H = sp.height, yOf = (v: number) => H * (1 - (clamp(v, lo, hi) - lo) / (hi - lo));
-    c.fillStyle = '#10151c';
-    c.fillRect(0, 0, w, H);
     c.fillStyle = '#0b0e13';
-    for (let x = 0; x < w; x++) if (col[x] < 0) c.fillRect(x, 0, 1, H);
-    c.fillStyle = 'rgba(169,184,201,0.1)'; // where two adapters hear the same MHz
-    for (let x = 0; x < w; x++) if (col[x] >= 0 && heardBy(list, col[x], now).length > 1) c.fillRect(x, 0, 1, H);
+    c.fillRect(0, 0, sp.width, H);
+    c.fillStyle = '#10151c';
+    for (const p of a.parts) c.fillRect(xOf(p.a), 0, xOf(p.b) - xOf(p.a), H);
+    c.fillStyle = 'rgba(169,184,201,0.1)';
+    for (let i = 0; i < a.cells.length; ) {
+      if (t.cnt[a.cells[i] - LO] < 2) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j + 1 < a.cells.length && a.cells[j + 1] === a.cells[j] + 1 && t.cnt[a.cells[j + 1] - LO] > 1) j++;
+      c.fillRect(xOf(a.cells[i]), 0, xOf(a.cells[j] + 1) - xOf(a.cells[i]), H);
+      i = j + 1;
+    }
     c.fillStyle = '#1d2733';
-    for (const v of ticks(lo, hi)) c.fillRect(0, Math.round(yOf(v)), w, Math.max(1, Math.round(d)));
+    for (const v of ticks(lo, hi)) c.fillRect(0, Math.round(yOf(v)), sp.width, Math.max(1, Math.round(d)));
+    // a line through each MHz cell's centre (a new stroke at a gap or a break)
     const line = (val: (k: number) => number, colour: string, width: number) => {
       c.strokeStyle = colour;
       c.lineWidth = width * d;
       c.beginPath();
-      let pen = false;
-      for (let x = 0; x < w; x++) {
-        const v = col[x] < 0 ? NaN : val(col[x]);
+      let prev = NaN;
+      for (const f of a.cells) {
+        const v = val(f - LO);
         if (!Number.isFinite(v)) {
-          pen = false;
+          prev = NaN;
           continue;
         }
-        if (pen) c.lineTo(x + 0.5, yOf(v));
-        else c.moveTo(x + 0.5, yOf(v));
-        pen = true;
+        if (prev === f - 1) c.lineTo(xOf(f + 0.5), yOf(v));
+        else c.moveTo(xOf(f + 0.5), yOf(v));
+        prev = f;
       }
       c.stroke();
     };
-    line((k) => mergedPeak(list, k, now, HEARD_MS), '#8d99a8', 1);
-    for (const s of list) line((k) => (now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(list, s), 1.5);
-    // lanes
-    const rows = laneRows(list, now), g = ln.getContext('2d')!, lh = ln.height / Math.max(1, rows.length);
-    const img = g.createImageData(ln.width, ln.height), px = new Uint32Array(img.data.buffer), mean = lanesRef.current === 'mean';
-    const NONE = 0xff1c1712, GAP = 0xff130e0b;
-    const heat = (v: number, age: number) => {
-      const p = TURBO[clamp(Math.round(((v - lo) / (hi - lo)) * 255), 0, 255)], fade = Math.max(0.2, 1 - (0.8 * age) / HEARD_MS);
-      return (0xff << 24) | (Math.round(((p >> 16) & 0xff) * fade) << 16) | (Math.round(((p >> 8) & 0xff) * fade) << 8) | Math.round((p & 0xff) * fade);
-    };
-    const lw = ln.width, lcol = columns(lw);
+    line((k) => t.peak[k], '#8d99a8', 1);
+    for (const s of list) line((k) => (now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(s), 1.5);
+    // lanes: per lane a colour per MHz cell, one pixel line of it, copied down; a dark line between lanes
+    const rows = t.lanes.filter((r) => r.kind !== 'ad' || list.includes(r.s)), lw = ln.width, lcol = columns(lw);
+    if (!t.laneImg || t.laneImg.width !== lw || t.laneImg.height !== ln.height) t.laneImg = ln.getContext('2d')!.createImageData(lw, ln.height);
+    const px = new Uint32Array(t.laneImg.data.buffer), lh = ln.height / Math.max(1, rows.length), cell = t.cellCol;
+    px.fill(GAP);
     rows.forEach((r, ri) => {
-      const y0 = Math.round(ri * lh), y1 = Math.round((ri + 1) * lh), y2 = y1 - Math.max(1, Math.round(d)); // (a gap between lanes)
-      for (let x = 0; x < lw; x++) {
-        const k = lcol[x];
-        let p = k < 0 ? GAP : NONE;
-        if (k >= 0 && r.kind === 'diff') {
-          const [a, b] = heardBy(list, k, now);
-          if (a && b) { // (the first two heard there: a above b red, below blue, equal white; ±12 dB full colour)
-            const q = clamp((a.val[k] - b.val[k]) / 12, -1, 1);
-            p = (0xff << 24) | ((q < 0 ? 255 : Math.round(255 * (1 - q))) << 16) | (Math.round(255 * (1 - Math.abs(q))) << 8) | (q > 0 ? 255 : Math.round(255 * (1 + q)));
-          }
-        } else if (k >= 0) {
+      for (const f of a.cells) {
+        const k = f - LO;
+        let p = NONE;
+        if (r.kind === 'diff') {
+          if (t.cnt[k] > 1) p = diffPx(list[t.a[k]].val[k] - list[t.b[k]].val[k]); // (the first two heard there)
+        } else {
           let v = NaN, age = Infinity;
-          for (const s of r.kind === 'all' ? list : r.kind === 'ad' ? [r.s] : []) {
-            const a = now - s.at[k];
-            if (a >= HEARD_MS) continue;
-            const x = mean ? s.val[k] : s.pk[k];
+          for (const s of r.kind === 'all' ? list : [r.s]) {
+            const ag = now - s.at[k], x = t.mean ? s.val[k] : s.pk[k];
+            if (ag >= HEARD_MS) continue;
             if (!(x <= v)) v = x;
-            age = Math.min(age, a);
+            age = Math.min(age, ag);
           }
-          if (Number.isFinite(v)) p = heat(v, age);
+          if (Number.isFinite(v)) p = fadePx(heatPx(v, lo, hi), age, HEARD_MS);
         }
-        for (let y = y0; y < y2; y++) px[y * lw + x] = p;
-        for (let y = Math.max(y0, y2); y < y1; y++) px[y * lw + x] = GAP;
+        cell[k] = p;
       }
+      const y0 = Math.round(ri * lh), y1 = Math.round((ri + 1) * lh) - Math.max(1, Math.round(d));
+      if (y1 <= y0) return;
+      for (let x = 0; x < lw; x++) px[y0 * lw + x] = lcol[x] < 0 ? GAP : cell[lcol[x]];
+      for (let y = y0 + 1; y < y1; y++) px.copyWithin(y * lw, y0 * lw, (y0 + 1) * lw);
     });
-    g.putImageData(img, 0, 0);
+    ln.getContext('2d')!.putImageData(t.laneImg, 0, 0);
   }
 
   // ---- the layout: kept on this PC
@@ -441,8 +467,8 @@ export function Overview() {
   // the divider between places j and j+1 sizes the area above it, or the one below when that is the waterfall
   const resized = (j: number, dy: number, base: Layout, nLanes: number): Layout => {
     const up = base.order[j], target = up !== 'wf' ? up : base.order[j + 1], sign = up !== 'wf' ? 1 : -1;
-    if (target === 'spec') return { ...base, spec: clamp(base.spec + (sign * dy) / em, ...SIZE.spec) };
-    if (target === 'lanes') return { ...base, lane: clamp(base.lane + (sign * dy) / em / Math.max(1, nLanes), ...SIZE.lane) };
+    if (target === 'spec') return { ...base, spec: clamp(base.spec + (sign * dy) / geo.em, ...SIZE.spec) };
+    if (target === 'lanes') return { ...base, lane: clamp(base.lane + (sign * dy) / geo.em / Math.max(1, nLanes), ...SIZE.lane) };
     return base;
   };
   const pickLanes = (v: 'max' | 'mean') => {
@@ -453,39 +479,28 @@ export function Overview() {
   };
 
   // ---- what the text says (once a second, and on a move)
-  const t = st.current, now = Date.now(), list = shown(now), ax = axisNow;
-  const open = [...t.stations.values()].filter((s) => s.open);
+  const t = st.current, now = Date.now(), list = shown(now), { w: plotW, em } = geo;
+  const rows = t.lanes.filter((r) => r.kind !== 'ad' || list.includes(r.s)), laneH = layout.lane * em;
   const lastRow = Math.max(0, ...[...t.stations.values()].map((s) => s.last));
-  const running = t.up && (list.length > 0 || open.length > 0);
-  const stalled = running && now - lastRow > STALL_MS;
-  const rows = laneRows(list, now), laneH = layout.lane * em;
-  const sweeping = list.filter((s) => s.sweeping);
-  const status = !t.up ? 'No connection' : !running ? 'Not running'
-    : `${t.planOn ? 'Fleet' : sweeping.length ? 'Sweep' : 'Live'} · ${list.length} adapter${list.length === 1 ? '' : 's'}`;
+  const live = t.up && (list.length > 0 || [...t.stations.values()].some((s) => s.open));
+  const stalled = live && now - lastRow > STALL_MS;
+  const status = !t.up ? 'No connection' : !live ? 'Not running'
+    : `${t.planOn ? 'Fleet' : list.some((s) => s.sweeping) ? 'Sweep' : 'Live'} · ${list.length} adapter${list.length === 1 ? '' : 's'}`;
   const age = !t.up ? (t.lost ? `no data since ${hhmmss(t.lost)}` : '') : stalled ? `no data for ${Math.round((now - lastRow) / 1000)} s` : '';
   const pxPerMHz = plotW * ax.sc;
-  const chEm = (pxPerMHz * 20) / em, chs = CH5.filter((c, i) => ax.partOf(fOfCh(c)) && (chEm >= 2.2 || i % (chEm >= 1.1 ? 2 : chEm >= 0.55 ? 4 : 8) === 0));
+  const chEm = (pxPerMHz * 20) / em, chs = CH5.filter((c, i) => ax.partOf(mhzOf(c)) && (chEm >= 2.2 || i % (chEm >= 1.1 ? 2 : chEm >= 0.55 ? 4 : 8) === 0));
   const ch24 = ax.partOf(2437) ? (pxPerMHz * 25 >= 2.2 * em ? CH24 : [6]) : [];
   const mStep = [50, 100, 200, 250, 500].find((s) => pxPerMHz * s >= 5.5 * em) ?? 500;
   const mTicks = ax.parts
     .flatMap((p) => (p.b - p.a < mStep ? [p.a] : Array.from({ length: Math.floor(p.b / mStep) - Math.ceil(p.a / mStep) + 1 }, (_, i) => (Math.ceil(p.a / mStep) + i) * mStep)))
     .filter((f) => ax.X(f) <= 1 - (2.5 * em) / Math.max(1, plotW)); // (none under "MHz")
   const pctOf = (s: Station) => (s.gapped ? ` ${gappedPct(s.fs, s.usb3, s.shipUs)} %` : '');
-  let apart = '';
-  if (rows.some((r) => r.kind === 'diff')) {
-    let sum = 0, cnt = 0;
-    for (const p of ax.parts)
-      for (let f = p.a; f < p.b; f++) {
-        const [a, b] = heardBy(list, f - LO, now);
-        if (a && b) (sum += a.val[f - LO] - b.val[f - LO]), cnt++;
-      }
-    apart = cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : 'difference';
-  }
   const laneName = (r: Lane, i: number) =>
-    (r.kind === 'all' ? 'all' : r.kind === 'diff' ? apart : r.s.name + pctOf(r.s)) + (i === 0 ? ` · ${lanesMode}` : '');
-  const busiest = [...CH24, ...CH5].map((c) => [c, fOfCh(c)])
-    .filter(([, f]) => ax.partOf(f) && list.length)
-    .map(([c, f]) => {
+    (r.kind === 'all' ? 'all' : r.kind === 'diff' ? t.apart || 'difference' : r.s.name + pctOf(r.s)) + (i === 0 ? ` · ${lanesMode}` : '');
+  const busiest = !list.length ? [] : [...CH24, ...CH5]
+    .map((c) => ({ c, f: mhzOf(c) }))
+    .filter(({ f }) => ax.partOf(f))
+    .map(({ c, f }) => {
       let s = 0;
       for (let k = f - 9 - LO; k <= f + 9 - LO; k++) s += t.busy[k];
       return { c, f, p: s / 19 };
@@ -495,16 +510,18 @@ export function Overview() {
     .slice(0, 3);
 
   // the readout under the pointer
-  let readout: { head: string; rows: [string, string, string][]; note: string } | null = null;
+  let readout: { x: number; head: string; rows: [string, string, string][]; note: string } | null = null;
   if (hover != null && t.up && list.length) {
-    const k = hover - LO, ch = hover < 3000 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].find((c) => Math.abs(fOfCh(c) - hover) <= 2) : CH5.find((c) => Math.abs(fOfCh(c) - hover) <= 10);
+    const k = hover - LO, ch = hover < 3000 ? CH24_ALL.find((c) => Math.abs(mhzOf(c) - hover) <= 2) : CH5.find((c) => Math.abs(mhzOf(c) - hover) <= 10);
     const fmt = (v: number) => (Number.isFinite(v) ? `${minus(Math.round(v))} dB` : '–');
-    const heard = heardBy(list, k, now), [a, b] = heard, g = list.find((s) => s.gapped && now - s.at[k] < HEARD_MS);
+    const heard = list.filter((s) => now - s.at[k] < HEARD_MS && Number.isFinite(s.val[k])), [a, b] = heard;
+    const g = list.find((s) => s.gapped && now - s.at[k] < HEARD_MS);
     readout = {
+      x: geo.off + ax.X(hover) * plotW,
       head: `${hover} MHz${ch ? ` · ch ${ch}` : ''}`,
       rows: [
-        ...list.map((s): [string, string, string] => [s.name, fmt(now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(list, s)]),
-        ['max', fmt(mergedPeak(list, k, now, HEARD_MS)), '#8d99a8'],
+        ...list.map((s): [string, string, string] => [s.name, fmt(now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(s)]),
+        ['max', fmt(t.peak[k]), '#8d99a8'],
       ],
       note: [
         a && b ? `${a.name} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${b.name} here.` : '',
@@ -512,10 +529,7 @@ export function Overview() {
       ].filter(Boolean).join(' '),
     };
   }
-  const plotX = (f: number) => (mainRef.current && spRef.current ? spRef.current.getBoundingClientRect().left - mainRef.current.getBoundingClientRect().left : 0) + ax.X(f) * plotW;
-  const sweepMarks = [...t.span.entries()]
-    .map(([stream, [a, b, at]]) => ({ s: t.stations.get(stream), a, b, at }))
-    .filter((m) => m.s?.sweeping && now - m.at < 1500 && list.includes(m.s));
+  const sweepMarks = list.filter((s) => s.sweeping && now - s.last < 1500 && s.spanHi > s.spanLo);
 
   const onMove = (e: MouseEvent) => {
     const c = spRef.current;
@@ -560,11 +574,10 @@ export function Overview() {
       <span /><span /><span />
     </div>
   );
-  const live = t.up && running;
-  const yTicks = ticks(t.scale.lo, t.scale.hi);
+  const lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40;
 
   return (
-    <div className={`ov${idle ? ' idle' : ''}`} ref={rootRef} onDoubleClick={(e) => !(e.target as Element).closest('button, .ov-split, .ov-tools') && fullscreen()}>
+    <div className={`ov${idle ? ' idle' : ''}`} onDoubleClick={(e) => !(e.target as Element).closest('button, .ov-split, .ov-tools') && fullscreen()}>
       <header className="ov-head">
         <span className="ov-app">wsdr-studio</span>
         <span role="status" className="ov-status"><span className={`ov-dot ${live ? 'on' : !t.up ? 'lost' : ''}`} aria-hidden="true" />{status}</span>
@@ -577,13 +590,13 @@ export function Overview() {
           <div className="ov-row ov-chans">
             <span />
             <div>
-              {chs.map((c) => <span key={c} style={{ left: `${ax.X(fOfCh(c)) * 100}%` }}>{c}</span>)}
-              {ch24.map((c) => <span key={`2-${c}`} style={{ left: `${ax.X(fOfCh(c)) * 100}%` }}>{c}</span>)}
+              {chs.map((c) => <span key={c} style={{ left: `${ax.X(mhzOf(c)) * 100}%` }}>{c}</span>)}
+              {ch24.map((c) => <span key={`2-${c}`} style={{ left: `${ax.X(mhzOf(c)) * 100}%` }}>{c}</span>)}
             </div>
             <span />
           </div>
           <section className="ov-row ov-area" aria-label="Spectrum" style={{ order: 2 + 2 * at('spec'), flex: `0 1 ${layout.spec}em`, minHeight: `${SIZE.spec[0]}em` }}>
-            <div className="ov-y">{yTicks.map((v) => <span key={v} style={{ top: `${(1 - (v - t.scale.lo) / (t.scale.hi - t.scale.lo)) * 100}%` }}>{minus(v)}</span>)}</div>
+            <div className="ov-y">{ticks(lo, hi).map((v) => <span key={v} style={{ top: `${(1 - (v - lo) / (hi - lo)) * 100}%` }}>{minus(v)}</span>)}</div>
             <div className="ov-cell">
               <canvas ref={spRef} role="img" aria-label="Spectrum: each adapter in its colour, the max in grey" />
               {tools('spec')}
@@ -605,7 +618,7 @@ export function Overview() {
             </div>
             <div className="ov-names">
               {rows.map((r, i) => (
-                <span key={r.kind === 'ad' ? r.s.stream : r.kind} title={laneName(r, i)} style={{ top: i * laneH, height: laneH, lineHeight: `${laneH}px`, color: r.kind === 'ad' ? colourOf(list, r.s) : undefined }}>{laneName(r, i)}</span>
+                <span key={r.kind === 'ad' ? r.s.stream : r.kind} title={laneName(r, i)} style={{ top: i * laneH, height: laneH, lineHeight: `${laneH}px`, color: r.kind === 'ad' ? colourOf(r.s) : undefined }}>{laneName(r, i)}</span>
               ))}
             </div>
           </section>
@@ -614,8 +627,8 @@ export function Overview() {
             <span />
             <div className="ov-cell">
               <canvas ref={wfRef} role="img" aria-label="Waterfall, newest on top, the last 5 min: the strongest heard in each row" />
-              {sweepMarks.map((m) => (
-                <span key={m.s!.stream} className="ov-sweep" style={{ left: `${ax.X(m.a) * 100}%`, width: `${(ax.X(m.b) - ax.X(m.a)) * 100}%` }} />
+              {sweepMarks.map((s) => (
+                <span key={s.stream} className="ov-sweep" style={{ left: `${ax.X(s.spanLo / 1e6) * 100}%`, width: `${(ax.X(s.spanHi / 1e6) - ax.X(s.spanLo / 1e6)) * 100}%` }} />
               ))}
               {tools('wf')}
             </div>
@@ -627,10 +640,10 @@ export function Overview() {
             <span className="ov-unit">MHz</span>
           </div>
         </div>
-        {readout && hover != null && (
+        {readout && (
           <>
-            <div className="ov-cursor" style={{ left: plotX(hover) }} aria-hidden="true" />
-            <div className="ov-readout" style={{ left: plotX(hover), transform: plotX(hover) + 21 * em > (mainRef.current?.clientWidth ?? 0) ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)' }}>
+            <div className="ov-cursor" style={{ left: readout.x }} aria-hidden="true" />
+            <div className="ov-readout" style={{ left: readout.x, transform: readout.x + 21 * em > geo.mainW ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)' }}>
               <div className="ov-readout-head">{readout.head}</div>
               {readout.rows.map(([l, v, c]) => <div key={l} className="ov-readout-row"><span style={{ color: c }}>{l}</span><span>{v}</span></div>)}
               {readout.note && <div className="ov-readout-note">{readout.note}</div>}
@@ -653,7 +666,8 @@ export function Overview() {
   );
 }
 
-// three level marks over the scale, on whole 10 dB
+// three level marks over the scale, on whole 10 dB (deliberately few: the page is read from across a
+// room; util.ts' dbStep packs labels by pixel height for the app's plots)
 function ticks(lo: number, hi: number) {
   const step = Math.max(10, Math.ceil((hi - lo) / 3 / 10) * 10), out: number[] = [];
   for (let v = Math.ceil((lo + 2) / step) * step; v <= hi - 2; v += step) out.push(v);

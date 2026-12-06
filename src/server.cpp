@@ -295,8 +295,9 @@ private:
       return text(http::status::bad_request, "bad path\n");
     std::error_code ec;
     const fs::path root = fs::weakly_canonical(_root, ec);
-    const std::string name = path == "/" ? "index.html" : path == "/overview" ? "overview.html" : path.substr(1);
-    fs::path file = fs::weakly_canonical(root / name, ec);
+    fs::path file = fs::weakly_canonical(root / (path == "/" ? std::string("index.html") : path.substr(1)), ec);
+    if (!ec && file.extension().empty() && fs::is_regular_file(file.string() + ".html", ec))
+      file += ".html"; // (a page by its name: /overview is overview.html)
     const std::string rs = root.string() + "/";
     if (ec || file.string().compare(0, rs.size(), rs) != 0 || !fs::is_regular_file(file))
       return text(http::status::not_found, "not found\n");

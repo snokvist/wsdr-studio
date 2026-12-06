@@ -7,8 +7,9 @@
 // in a URL the server hands out or on a command line: the desktop shell reads it from the backend's
 // stdout and gives it to its own page over IPC; scripts read it from the private instance file. The
 // WebSocket /ws/view needs no token, as GET /api: it only receives (rows and state, no taps' frames) and
-// may send only the fleet and rows commands (the overview page, /overview: a view of what runs). Static
-// files (the UI, no secrets) come from one directory, canonicalised. /api/... (on_api): GET for anyone on
+// may send only watch commands (main.cpp: the overview page, /overview: a view of what runs). Static
+// files (the UI, no secrets) come from one directory, canonicalised; a path with no extension is its
+// .html page. /api/... (on_api): GET for anyone on
 // this host (state, no secrets), POST only with the token or the pair token (?t=TOKEN): it changes something.
 //
 // Thread safety: broadcast_* and send_text may be called from any thread; they post to the I/O thread.
