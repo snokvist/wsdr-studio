@@ -1041,14 +1041,50 @@ export function BandView(p: {
 type NodeSeen = { up: boolean; since: number; devices: number };
 
 // The hub's {"type":"pairing"} event (lan.h)
-type Pairing = {
+export type Pairing = {
   open: boolean; until_ms?: number; // the window, and when it closes (wall clock)
+  addrs?: string[]; // while open: this PC's LAN addresses (a node on another network dials one)
   nodes: { id: string; name: string; up: boolean; host: string }[]; // paired (host: while up)
   request: { node: string; name: string; host: string; code: string; accepted: boolean } | null; // code: the hub's own
   result: { what: 'paired' | 'refused' | 'left' | 'timeout' | 'ended' | 'closed'; name: string; at_ms: number } | null; // the last outcome
   stranger: { name: string; host: string; at_ms: number } | null; // the last node that tried to join, not paired here
 };
-type Ask = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+export type Ask = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+
+// m:ss to t (wall clock ms)
+const timeLeft = (t?: number) => {
+  const s = t ? Math.max(0, Math.round((t - Date.now()) / 1000)) : 0;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+// A node asking to join, shown in every mode under the top bar: its code (this PC's own), Pair / Refuse.
+// Esc while the focus is in it refuses.
+export function PairBar(p: { pairing: Pairing; ask: Ask }) {
+  const [err, setErr] = useState('');
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((x) => x + 1), 1000); // (the time left)
+    return () => clearInterval(id);
+  }, []);
+  const r = p.pairing.request!;
+  const answer = (accept: boolean) => {
+    setErr('');
+    void p.ask('pair', { node: r.node, accept }).catch((e: Error) => setErr(e.message));
+  };
+  return (
+    <div className="pair-bar" role="region" aria-label="A node asks to join"
+      onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), answer(false))}>
+      <span aria-live="polite">
+        {r.name} ({r.host}) asks to join this PC&apos;s fleet · code <b className="pair-code">{r.code.slice(0, 3)} {r.code.slice(3)}</b> · Pair
+        if the node shows the same
+      </span>
+      {p.pairing.open && <span className="muted">{timeLeft(p.pairing.until_ms)}</span>}
+      <button className="on" onClick={() => answer(true)}>Pair</button>
+      <button onClick={() => answer(false)} title="Refuse (Esc)">Refuse</button>
+      {err && <span className="amber">{err}</span>}
+    </div>
+  );
+}
 
 // Forget a paired node, asking once (Yes / No)
 function ForgetButton(p: { id: string; name: string; label: string; ask: Ask }) {
@@ -1087,18 +1123,15 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
     void p.ask('pair', args).catch((e: Error) => setErr(e.message));
   };
   const offline = v?.nodes.filter((n) => !n.up) ?? [];
-  const left = v?.until_ms ? Math.max(0, Math.round((v.until_ms - Date.now()) / 1000)) : 0;
-  const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  const clock = timeLeft(v?.until_ms);
   const result = v?.result && Date.now() - v.result.at_ms < 10000 ? RESULT[v.result.what]?.(v.result.name) : '';
   // a node that tried to join, not paired here: for a minute, while pairing is not open (open, the row says what to run)
   const stranger = v?.stranger && !v.open && Date.now() - v.stranger.at_ms < 60000 ? v.stranger : null;
   return (
-    <div className="pair-row">
+    <div className="pair-row" onKeyDown={(e) => e.key === 'Escape' && v?.open && !r && (e.stopPropagation(), send({ open: false }))}>
       <span aria-live="polite">
         {r && !r.accepted ? (
-          <span className="amber">
-            {r.name} ({r.host}) asks to join · code <b className="pair-code">{r.code.slice(0, 3)} {r.code.slice(3)}</b> · Pair if the node shows the same
-          </span>
+          <span className="amber">{r.name} asks to join: answer in the bar above. </span>
         ) : r ? (
           <span className="muted">Pairing {r.name}…</span>
         ) : err ? (
@@ -1107,18 +1140,18 @@ function PairRow(p: { pairing: Pairing | null; ask: Ask }) {
           <span className="muted">{result} </span>
         ) : null}
       </span>
-      {r && !r.accepted ? (
-        <>
-          {v?.open && <span className="muted"> · {clock} </span>}
-          <button className="on" onClick={() => send({ node: r.node, accept: true })}>Pair</button>
-          <button onClick={() => send({ node: r.node, accept: false })}>Refuse</button>
-        </>
-      ) : r ? null : v?.open ? (
+      {r ? null : v?.open ? (
         <>
           <span className="muted">
             Pairing open · {clock} · on the node: <code>sudo wsdr-node pair</code>
+            {!!v.addrs?.length && (
+              <>
+                {' '}(on another network: <code>sudo wsdr-node pair {v.addrs[0]}</code>
+                {v.addrs.length > 1 && <> or {v.addrs.slice(1).join(' or ')}</>})
+              </>
+            )}{' '}
           </span>
-          <button onClick={() => send({ open: false })}>Cancel</button>
+          <button onClick={() => send({ open: false })} title="Stop pairing (Esc)">Cancel</button>
         </>
       ) : (
         <button onClick={() => send({ open: true })}

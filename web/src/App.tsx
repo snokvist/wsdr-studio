@@ -13,7 +13,7 @@ import { BandRuler } from './BandRuler';
 import { OTHER_COLOUR, WIFI_COLOUR } from './display';
 import { Panorama } from './Panorama';
 import { SpectralMap } from './SpectralMap';
-import { BandView, type FleetKeys } from './BandView';
+import { BandView, PairBar, type FleetKeys, type Pairing } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import {
@@ -118,6 +118,7 @@ export default function App() {
   const inBand = mode === 'band';
   const sel = inMap ? mapSlot : dual ? selSlot : 0;
   const now = useRef({ mode, locks, views });
+  const [pairing, setPairing] = useState<Pairing | null>(null); // a node asking to join: PairBar, in every mode
 
   useEffect(() => {
     hub.start();
@@ -125,6 +126,7 @@ export default function App() {
       slot: null,
       event: (e) => {
         if (e.type === 'devices') setDevices(e.devices);
+        else if (e.type === 'pairing') setPairing(e);
         else if (e.type === 'caps' && e.slot !== undefined)
           setOpenKey((k) => k.map((x, i) => (i === e.slot ? (e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : null) : x)));
         else if (e.type === 'recorded' && e.slot !== undefined && e.slot < SLOT_NAME.length && (!handles.current[e.slot] || leaving.current > 0))
@@ -664,6 +666,7 @@ export default function App() {
           </div>
         )}
       </header>
+      {pairing?.request && !pairing.request.accepted && <PairBar pairing={pairing} ask={(cmd, args) => hub.request(cmd, args)} />}
       {help && (
         <div className="modal-bg" onClick={() => setHelp(false)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>

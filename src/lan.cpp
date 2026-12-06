@@ -5,6 +5,9 @@
 #include "server.h"
 
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/ip/udp.hpp>
@@ -13,6 +16,7 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/websocket.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -62,6 +66,26 @@ json error_reply(const char *kind, const std::string &msg, const json &id) {
   if (!id.is_null())
     e["id"] = id;
   return e;
+}
+
+// This host's LAN addresses (IPv4, up, not loopback; container, VM bridge and VPN interfaces left out):
+// what a node on another network dials
+std::vector<std::string> lan_addresses() {
+  std::vector<std::string> out;
+  ifaddrs *list = nullptr;
+  if (::getifaddrs(&list) != 0)
+    return out;
+  static const char *skip[] = {"lo", "docker", "br-", "virbr", "veth", "vnet", "tun", "tap", "wg", "zt", "tailscale", "cni", "flannel"};
+  for (const ifaddrs *i = list; i && out.size() < 3; i = i->ifa_next) {
+    if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK) ||
+        std::any_of(std::begin(skip), std::end(skip), [&](const char *p) { return std::string(i->ifa_name).rfind(p, 0) == 0; }))
+      continue;
+    char b[INET_ADDRSTRLEN] = {};
+    if (::inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in *>(i->ifa_addr)->sin_addr, b, sizeof b))
+      out.push_back(b);
+  }
+  ::freeifaddrs(list);
+  return out;
 }
 
 std::string hostname() {
@@ -626,8 +650,10 @@ json Hub::Impl::pairing_json() const {
   }
   json r = {{"type", "pairing"}, {"open", pair_open}, {"nodes", nodes_}, {"request", nullptr}, {"result", pair_result},
             {"stranger", stranger}};
-  if (pair_open)
+  if (pair_open) {
     r["until_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(pair_until.time_since_epoch()).count();
+    r["addrs"] = lan_addresses(); // (a node on another network: sudo wsdr-node pair ADDR)
+  }
   if (req && req->stage != Stage::keyed)
     r["request"] = {{"node", req->node}, {"name", req->name}, {"host", req->host}, {"code", req->secret.code},
                     {"accepted", req->stage == Stage::accepted}};
