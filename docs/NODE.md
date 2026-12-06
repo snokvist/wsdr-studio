@@ -45,9 +45,11 @@ for a board's own display:
 
 - `GET /api/node` returns its state: `paired`, `hub` (`up`, `host`, `hub`), its open `adapters`, and
   `pairing` (`state`: idle, looking, code, paired, refused or failed, with `code`, `hub`, `msg`).
-- `POST /api/node/pair[?host=HOST]` starts pairing. It needs the node's token (`?t=TOKEN`, from
-  `/run/wsdr-node/wsdr-studio/instance`), so only root and the `wsdr-node` user can call it.
-  `sudo wsdr-node pair` does this, and follows the steps with `GET /api/node`.
+- `POST /api/node/pair[?host=HOST]` starts pairing. It needs a token (`?t=TOKEN`): the pair token in
+  `/run/wsdr-node/pair-token`, which members of `plugdev` can read (they can open the adapters anyway),
+  or the node's own token. `sudo wsdr-node pair` uses it and follows the steps with `GET /api/node`; a
+  board's own app (wsdr-pocket on the Cardputer Zero) does the same. The pair token is good for nothing
+  else.
 
 ## Settings
 
@@ -82,7 +84,8 @@ Do not turn the blacklist on if the host's own network runs over such a dongle.
 
 ## Build
 
-    scripts/build-node.sh x86_64|arm64   # build-node/wsdr-node_<version>_<arch>.deb
+    scripts/build-node.sh [--clean] x86_64|arm64   # build-node/wsdr-node_<version>_<arch>.deb
 
 This builds in `packaging/build.Dockerfile`: Ubuntu 22.04 with g++-12, cross-compiling for arm64, and runs
-the tests, under qemu-user for arm64. Docker caches the image.
+the tests, under qemu-user for arm64. Docker caches the image, and the build directory is kept in
+`build-node/cache/<arch>`, so a rebuild compiles only what changed. `--clean` wipes it first.

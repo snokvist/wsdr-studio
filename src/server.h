@@ -7,7 +7,7 @@
 // in a URL the server hands out or on a command line: the desktop shell reads it from the backend's
 // stdout and gives it to its own page over IPC; scripts read it from the private instance file. Static
 // files (the UI, no secrets) come from one directory, canonicalised. /api/... (on_api): GET for anyone on
-// this host (state, no secrets), POST only with the token (?t=TOKEN): it changes something.
+// this host (state, no secrets), POST only with the token or the pair token (?t=TOKEN): it changes something.
 //
 // Thread safety: broadcast_* and send_text may be called from any thread; they post to the I/O thread.
 // Each client has a bounded queue of binary frames: a slow client loses rows, nobody blocks.
@@ -35,6 +35,7 @@ using WsStream = boost::beast::websocket::stream<boost::beast::tcp_stream>;
 struct ServerOptions {
   uint16_t port = 8073;
   std::string token;
+  std::string pair_token; // also good for POST /api/... (never for /ws): a board's own app pairs its node with it
   std::string webroot;
   std::vector<std::string> extra_origins; // e.g. the Vite dev server
 };

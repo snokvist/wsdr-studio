@@ -12,7 +12,8 @@ User=wsdr-node
 SupplementaryGroups=plugdev
 Environment=XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_CACHE_HOME=/var/cache/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node
 EnvironmentFile=-/etc/default/wsdr-node
-ExecStart=/bin/sh -c 'exec /usr/lib/wsdr-node/wsdr-studiod --node $${WSDR_NODE_HUB:+--node-url $$WSDR_NODE_HUB} $$WSDR_NODE_ARGS'
+# (the pair token: plugdev members, such as a board's own app, may start pairing: docs/NODE.md)
+ExecStart=/bin/sh -c 'exec /usr/lib/wsdr-node/wsdr-studiod --node $${WSDR_NODE_HUB:+--node-url $$WSDR_NODE_HUB} --pair-token /run/wsdr-node/pair-token --pair-group plugdev $$WSDR_NODE_ARGS'
 StateDirectory=wsdr-node
 StateDirectoryMode=0700
 CacheDirectory=wsdr-node

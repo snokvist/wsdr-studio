@@ -14,12 +14,15 @@
 //            [--dev-origin http://localhost:5173]
 //            [--hub] (also serve nodes on the LAN, TCP/UDP 8090) [--node] (join the hub whose beacon is heard)
 //            [--node-url ws://HOST:8090] (join that hub; a node pairs first: --pair [HOST], lan_auth.h)
+//            [--pair-token FILE [--pair-group G]] (a node: a token, readable by G, good only for starting pairing
+//            through POST /api/node/pair: a board's own app pairs its node)
 //   wsdr-studiod --headless-seconds 20 --pid 0xb812 [--freq ..] [--rate ..] [--fft 8192]
 //       engine + DSP only (no server); prints status JSON each second and a summary.
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <grp.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -73,6 +76,7 @@ struct Args {
   int fft = 0;
   bool hub = false, node = false; // docs/MULTISTATION.md step 4 (lan.h)
   std::string node_url;
+  std::string pair_token, pair_group; // a node: the pair token's file (0640, for this group) for a board's own app
 };
 
 int rate_sel_for(double msps) {
@@ -187,6 +191,8 @@ bool parse(int argc, char **argv, Args &a) try {
     else if (k == "--hub") a.hub = true;
     else if (k == "--node") a.node = true;
     else if (k == "--node-url") a.node = true, a.node_url = v();
+    else if (k == "--pair-token") a.pair_token = v();
+    else if (k == "--pair-group") a.pair_group = v();
     else if (k == "-h" || k == "--help") return false;
     else {
       std::fprintf(stderr, "unknown option %s\n", k.c_str());
@@ -364,7 +370,7 @@ int main(int argc, char **argv) {
   Args a;
   if (!parse(argc, argv, a)) {
     std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
-                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--max-cont-msps X] [--hub | --node | --node-url ws://HOST:8090] "
+                         "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--max-cont-msps X] [--hub | --node | --node-url ws://HOST:8090 [--pair-token FILE [--pair-group G]]] "
                          "| --headless-seconds N --pid ... | --pair [HOST]\n");
     return 2;
   }
@@ -411,6 +417,17 @@ int main(int argc, char **argv) {
   net::io_context io;
   ServerOptions so;
   so.token = random_hex(16);
+  if (!a.pair_token.empty()) { // (written whole, then readable by the group: its members may start pairing)
+    so.pair_token = random_hex(16);
+    std::string err;
+    const struct group *g = a.pair_group.empty() ? nullptr : ::getgrnam(a.pair_group.c_str());
+    if ((!a.pair_group.empty() && !g) || !save_secret(a.pair_token, so.pair_token, err) ||
+        (g && ::chown(a.pair_token.c_str(), static_cast<uid_t>(-1), g->gr_gid) != 0) || ::chmod(a.pair_token.c_str(), 0640) != 0) {
+      std::fprintf(stderr, "wsdr-studiod: cannot write the pair token %s%s%s\n", a.pair_token.c_str(),
+                   a.pair_group.empty() ? "" : " for group ", a.pair_group.c_str());
+      so.pair_token.clear();
+    }
+  }
   so.webroot = a.web.empty() ? default_webroot() : a.web;
   so.extra_origins = a.dev_origins;
   std::unique_ptr<Server> srv;
@@ -1123,6 +1140,8 @@ int main(int argc, char **argv) {
   finished = true; // a late stdin EOF must not signal us during the shutdown below
 
   remove_instance_if_ours(so.token);
+  if (!so.pair_token.empty())
+    ::unlink(a.pair_token.c_str());
   for (auto &kv : engs)
     kv.second.reset(); // closes the adapters before the server goes away
   link.reset();

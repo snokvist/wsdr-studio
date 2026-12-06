@@ -270,7 +270,7 @@ private:
     if (path.rfind("/api/", 0) == 0 && path != "/api/hello" && _srv.handlers().on_api) {
       if (!post && _req.method() != http::verb::get)
         return text(http::status::method_not_allowed, "GET or POST\n");
-      if (post && !token_ok(o, _req.target()))
+      if (post && !token_ok(o, _req.target()) && !(o.pair_token.size() && same_secret(param(query(_req.target()), "t"), o.pair_token)))
         return text(http::status::forbidden, "forbidden\n");
       const std::string q = query(_req.target());
       auto [st, body] = _srv.handlers().on_api(post, path, [&q](const std::string &k) { return param(q, k); });
