@@ -245,6 +245,11 @@ struct Hub::Impl {
   bool pair_msg(NodeSession &s, const json &j); // a pairing message before any secret; false closes the link
   void pair_lost(const NodeSession *s);
   void arm_window(std::chrono::seconds d); // pairing open for d from now
+  // when the window closes once a code shows (it stays open kMinAsk at least then); sent to the node as
+  // seconds left (its clock may be off)
+  std::chrono::system_clock::time_point ask_until() const {
+    return std::max(pair_until, std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(kMinAsk));
+  }
   void not_paired(const std::string &node, const std::string &name, const std::string &host);
 
   // The hub stream now on (node, node stream); -1 for a node stream out of range or when all are taken.
@@ -745,7 +750,8 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
     req = Request{s.shared_from_this(), *n, nm && !nm->empty() ? nm->substr(0, 64) : *n, s.remote_host(), *c, pair_key(), {}, Stage::keyed};
     // its key at once (a node that sits on the slot without it is dropped like any unauthenticated link)
     s.hold_until(std::chrono::steady_clock::now() + kAuthTimeout);
-    s.send_text(dump_safe({{"type", "pair_key"}, {"hub", id}, {"name", hostname()}, {"key", req->key.pub}}));
+    const auto left = std::chrono::duration_cast<std::chrono::seconds>(ask_until() - std::chrono::system_clock::now());
+    s.send_text(dump_safe({{"type", "pair_key"}, {"hub", id}, {"name", hostname()}, {"key", req->key.pub}, {"left", left.count()}}));
     return true;
   }
   if (!req || req->s.get() != &s)
@@ -757,7 +763,7 @@ bool Hub::Impl::pair_msg(NodeSession &s, const json &j) {
       return false;
     req->stage = Stage::asking;
     s.hold_until(std::chrono::steady_clock::now() + std::chrono::seconds(150)); // (the window ends it sooner)
-    if (pair_until < std::chrono::system_clock::now() + kMinAsk) // (time to compare the codes)
+    if (ask_until() > pair_until) // (time to compare the codes)
       arm_window(kMinAsk);
     std::fprintf(stderr, "wsdr-studiod: hub: %s (%s) asks to pair, code %s\n", req->name.c_str(), req->host.c_str(),
                  req->secret.code.c_str());
@@ -937,7 +943,8 @@ bool valid_pair_host(const std::string &h) {
 }
 
 bool pair_with_hub(const std::string &host_in, const std::string &node_id, const std::function<void(const json &)> &report,
-                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep) {
+                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep,
+                   const std::atomic<bool> *cancel) {
   json st = {{"state", "looking"}};
   const auto fail = [&](const std::string &msg) {
     st["state"] = "failed";
@@ -950,6 +957,15 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
   net::io_context io;
   std::string host = host_in, port = std::to_string(kLanPort), hub_name;
   bool reached = false; // (a hub answered: a step that fails after this is not the firewall)
+  bool cancelled = false, committed = false; // committed: the hub's Pair checked out (a cancel no longer counts)
+  // io's work until it is done or end; a cancel calls stop (which closes what is open: its handlers end)
+  const auto run = [&](std::chrono::steady_clock::time_point end, const std::function<void()> &stop) {
+    for (io.restart(); !io.stopped() && std::chrono::steady_clock::now() < end;) {
+      io.run_for(std::chrono::milliseconds(100));
+      if (cancel && *cancel && !cancelled && !committed)
+        cancelled = true, stop();
+    }
+  };
   if (const auto c = host.rfind(':'); c != std::string::npos && host.find(':') == c) // (HOST:PORT, not IPv6)
     port = host.substr(c + 1), host = host.substr(0, c);
   try {
@@ -968,8 +984,9 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
         size_t n = 0;
         bool got = false;
         u.async_receive_from(net::buffer(b), from, [&](beast::error_code e, size_t k) { ec = e, n = k, got = true; });
-        io.restart();
-        io.run_until(end);
+        run(end, [&] { u.cancel(); });
+        if (cancelled)
+          throw std::runtime_error("cancelled");
         if (!got) { // (time is up)
           u.cancel();
           io.restart();
@@ -1003,13 +1020,16 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       beast::error_code ec;
       beast::get_lowest_layer(ws).expires_after(limit);
       start([&ec](beast::error_code e, auto &&...) { ec = e; });
-      io.restart();
-      io.run();
+      run(std::chrono::steady_clock::time_point::max(), [&] { beast::get_lowest_layer(ws).close(); });
+      if (cancelled) // (also when the step ended in the same slice)
+        throw std::runtime_error("cancelled");
       if (ec)
         throw boost::system::system_error(ec);
     };
     tcp::resolver r(io);
     const auto eps = r.resolve(host, port);
+    if (cancel && *cancel) // (the name took its time)
+      cancelled = true, throw std::runtime_error("cancelled");
     step(std::chrono::seconds(5), [&](auto h) { beast::get_lowest_layer(ws).async_connect(eps, h); });
     step(std::chrono::seconds(10), [&](auto h) { ws.async_handshake(host + ":" + port, "/node", h); });
     std::chrono::seconds wait{10}; // (for the next answer)
@@ -1059,11 +1079,14 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
       return fail(hub_name + " sent a key that is no key");
     st["state"] = "code";
     st["code"] = ps.code;
+    if (const auto l = pk.find("left"); l != pk.end() && l->is_number_unsigned())
+      st["left"] = std::min<long long>(l->get<long long>(), 600); // (the seconds the hub waits, from now)
     report(st);
     wait = std::chrono::seconds(150); // (the user answers there: the hub's window is 2 minutes)
     const json a = read();
     wait = std::chrono::seconds(10);
     st.erase("code");
+    st.erase("left");
     if (type(a) == "pair_refused") {
       st["state"] = "refused";
       report(st);
@@ -1072,6 +1095,7 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
     const std::string *proof = str(a, "proof");
     if (type(a) != "pair_ok" || !proof || !same_secret(*proof, pair_proof(ps, "hub")))
       return fail(hub_name + "'s answer did not check out");
+    committed = true; // (the hub keeps it once it has our pair_done: we finish too)
     write({{"type", "pair_done"}, {"proof", pair_proof(ps, "node")}});
     if (type(read()) != "pair_saved") // (the hub keeps it first: a node never holds a secret its hub lacks)
       return fail(hub_name + " did not keep the pairing");
@@ -1082,6 +1106,10 @@ bool pair_with_hub(const std::string &host_in, const std::string &node_id, const
     report(st);
     return true;
   } catch (const std::exception &e) {
+    if (cancelled) {
+      report({{"state", "cancelled"}});
+      return false;
+    }
     if (st.value("state", "") == "code")
       return fail(hub_name + " ended the pairing (time ran out, or it was cancelled)");
     const auto *se = dynamic_cast<const boost::system::system_error *>(&e); // (its words, not where it was thrown)

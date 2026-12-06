@@ -22,6 +22,7 @@
 // an Origin, at most kMaxUnauthed at a time, 4 KiB messages until the secret is proved.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -102,8 +103,11 @@ bool valid_hub_url(const std::string &url); // ws://HOST[:PORT] or HOST[:PORT]
 // each step: {"state":"looking"}, {"state":"code","code":"482913","hub":NAME,"host":H}, then
 // {"state":"paired"|"refused"|"failed",...,"msg":why}. Once the hub has kept the pairing, keep gets the
 // node's secret and its hub (false + err: failed); "paired" comes after it. Every step has a timeout.
+// cancel (may be null): set from another thread, it stops pairing ({"state":"cancelled"}; the hub sees it leave).
+// The code's step has "left": the seconds the hub waits for the user, from when it is reported.
 bool pair_with_hub(const std::string &host, const std::string &node_id, const std::function<void(const json &)> &report,
-                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep);
+                   const std::function<bool(const std::string &secret, const NodeHub &hub, std::string &err)> &keep,
+                   const std::atomic<bool> *cancel = nullptr);
 bool valid_pair_host(const std::string &host); // empty, or a name or address [:PORT]
 std::string load_or_create_node_id();      // persistent per user (config_dir()/node-id)
 
