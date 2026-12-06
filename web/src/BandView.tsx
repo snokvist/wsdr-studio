@@ -1024,7 +1024,7 @@ function PairRow(p: {
   const away = v?.nodes.filter((n) => !n.up) ?? [];
   const left = v ? Math.max(0, Math.round((v.until - Date.now()) / 1000)) : 0;
   return (
-    <span className="pair-row">
+    <div className="pair-row">
       {r && !r.accepted ? (
         <>
           <span className="amber" title={`It asks from ${r.host}. The node shows its own code: the same one means no one stands between the two`}>
@@ -1056,6 +1056,6 @@ function PairRow(p: {
           ))}
         </span>
       )}
-    </span>
+    </div>
   );
 }
