@@ -558,7 +558,8 @@ export function Overview() {
     (r.kind === 'all' ? 'all' : r.kind === 'diff' ? t.apart || 'difference' : r.s.name + pctOf(r.s)) + (i === 0 ? ` · ${lanesMode}` : '');
   const busiest = !list.length ? [] : [...CH24, ...CH5]
     .map((c) => ({ c, f: mhzOf(c) }))
-    .filter(({ f }) => ax.partOf(f))
+    // (a channel no adapter listens to any more keeps its last share: only those heard within HEARD_MS)
+    .filter(({ f }) => ax.partOf(f) && now - t.busyAt[f - LO] < HEARD_MS)
     .map(({ c, f }) => {
       let s = 0;
       for (let k = f - 9 - LO; k <= f + 9 - LO; k++) s += t.busy[k];
