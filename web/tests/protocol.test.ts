@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { decodeRow } from '../src/protocol';
+import { mock, test } from 'node:test';
+import { Client, decodeRow } from '../src/protocol';
 
 // The same frame tests/test_core.cpp encodes (test_row_golden): path B of view B, gapped and offset,
 // run 7, seq 258, 4 bins. The two decoders read one wire format.
@@ -46,4 +46,44 @@ test('the row decoder refuses a short, a wrong-magic and a wrong-length frame', 
   assert.equal(decodeRow(bytes(GOLDEN).slice(0, 63)), null);
   assert.equal(decodeRow(bytes('00' + GOLDEN.slice(2))), null);
   assert.equal(decodeRow(bytes(GOLDEN + '00')), null);
+});
+
+// A socket that never opens (nobody listening): each one made, closed when the test says so.
+class FakeSocket {
+  static made: FakeSocket[] = [];
+  static OPEN = 1;
+  readyState = 0;
+  binaryType = '';
+  onopen: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  onmessage: ((m: unknown) => void) | null = null;
+  url: string;
+  constructor(url: string) {
+    this.url = url;
+    FakeSocket.made.push(this);
+  }
+  close() {
+    this.onclose?.();
+  }
+}
+
+test('Client: closed while a retry waits, it stays closed', () => {
+  const real = globalThis.WebSocket;
+  globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    FakeSocket.made = [];
+    const c = new Client('ws://x/ws/view', { giveUp: false, retryMs: 3000 });
+    c.connect();
+    FakeSocket.made[0].onclose!(); // (nobody listening: a retry waits)
+    mock.timers.tick(3000);
+    assert.equal(FakeSocket.made.length, 2); // (it retries while open)
+    FakeSocket.made[1].onclose!();
+    c.close(); // (the page stops it while the next retry waits)
+    mock.timers.tick(60_000);
+    assert.equal(FakeSocket.made.length, 2); // no socket after close
+  } finally {
+    mock.timers.reset();
+    globalThis.WebSocket = real;
+  }
 });

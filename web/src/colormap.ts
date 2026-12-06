@@ -18,3 +18,22 @@ export const TURBO: Uint32Array = (() => {
   }
   return lut;
 })();
+
+// A dB value on a scale lo..hi as the views colour it: the floor a dark blue (index 30), not black, so
+// "quiet" stays visible and only what is well under the floor fades to black (display.ts' colour()).
+export const heatPx = (v: number, lo: number, hi: number) =>
+  TURBO[Math.max(0, Math.min(255, Math.round(30 + ((v - lo) * 225) / Math.max(1, hi - lo))))];
+
+// A lane's colour faded by its age (the Fleet view's and the overview's lanes): newest at full colour,
+// at the window's end a fifth.
+export function fadePx(p: number, age: number, win: number) {
+  const f = Math.max(0.2, 1 - (0.8 * age) / win);
+  return (0xff << 24) | (Math.round(((p >> 16) & 0xff) * f) << 16) | (Math.round(((p >> 8) & 0xff) * f) << 8) | Math.round((p & 0xff) * f);
+}
+
+// The difference lane's colour for A − B (dB): A above red, below blue, equal white; ±12 dB full colour.
+export function diffPx(d: number) {
+  const t = Math.max(-1, Math.min(1, d / 12));
+  const r = t > 0 ? 255 : Math.round(255 * (1 + t)), b = t < 0 ? 255 : Math.round(255 * (1 - t)), g = Math.round(255 * (1 - Math.abs(t)));
+  return (0xff << 24) | (b << 16) | (g << 8) | r;
+}

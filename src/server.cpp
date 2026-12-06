@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <set>
 #include <filesystem>
 
 namespace studio {
@@ -29,6 +30,14 @@ constexpr size_t kMaxQueuedBinary = 32;
 constexpr size_t kMaxQueuedTap = 4; // a tap's frames (video fields, ~260 KB each) wait in a queue of their own:
                                     // a slow page skips fields, never spectrum rows, for them
 constexpr size_t kMaxQueuedText = 1024; // a client this far behind is dropped
+
+// The text a view (/ws/view, no token) gets: the state the overview draws and the answers to its watch
+// commands. Never what the decoders found (wifi, tap, ...: devices' and networks' names and addresses).
+bool view_may_see(const std::string &text) {
+  static const std::set<std::string> kTypes = {"hello", "caps", "settings", "status", "plan", "ack", "error"};
+  const nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+  return j.is_object() && j.contains("type") && j["type"].is_string() && kTypes.count(j["type"].get<std::string>());
+}
 
 bool host_ok(const ServerOptions &o, beast::string_view host) {
   const std::string p = ":" + std::to_string(o.port);
@@ -87,7 +96,8 @@ const char *mime(const std::string &ext) {
 
 class WsClient : public std::enable_shared_from_this<WsClient> {
 public:
-  WsClient(tcp::socket &&s, Server &srv) : _ws(std::move(s)), _srv(srv) {}
+  // view: a /ws/view client (no token): rows and state only, no taps' frames
+  WsClient(tcp::socket &&s, Server &srv, bool view = false) : _ws(std::move(s)), _srv(srv), _rows_only(view), _view(view) {}
   // An adopted, already-open WebSocket (Server::adopt): rows only, and on_close when it ends.
   WsClient(WsStream &&ws, Server &srv, std::function<void()> on_close)
       : _ws(std::move(ws)), _srv(srv), _rows_only(true), _on_close(std::move(on_close)) {}
@@ -106,6 +116,7 @@ public:
     read();
   }
   void set_rows(bool on) { _rows = on; } // I/O thread
+  bool view() const { return _view; }
 
   void accept(http::request<http::string_body> req) {
     _ws.set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
@@ -129,7 +140,9 @@ public:
     if (_closed)
       return;
     if (bin && (!_rows || (_rows_only && !is_row(bin->data(), bin->size()))))
-      return; // (rows paused by the client; an adopted link carries no taps' frames)
+      return; // (rows paused by the client; an adopted link or a view carries no taps' frames)
+    if (text && _view && !view_may_see(*text))
+      return;
     if (text && _q.size() >= kMaxQueuedText) {
       close();
       beast::error_code ignored;
@@ -216,7 +229,7 @@ private:
   std::deque<Out> _q;
   size_t _queued_bin = 0, _queued_tap = 0; // spectrum rows / taps' frames waiting
   bool _writing = false, _closed = false;
-  bool _rows_only = false, _rows = true;
+  bool _rows_only = false, _rows = true, _view = false;
   std::function<void()> _on_close;
 };
 
@@ -267,9 +280,10 @@ private:
     const std::string target(_req.target());
     const std::string path = target.substr(0, target.find('?'));
     if (websocket::is_upgrade(_req)) {
-      if (path != "/ws" || !token_ok(o, _req.target()) || !origin_ok(o, _req[http::field::origin]))
+      const bool view = path == "/ws/view"; // (no token: it only watches, as GET /api reads)
+      if ((path != "/ws" && !view) || (!view && !token_ok(o, _req.target())) || !origin_ok(o, _req[http::field::origin]))
         return text(http::status::forbidden, "forbidden\n");
-      std::make_shared<WsClient>(_stream.release_socket(), _srv)->accept(std::move(_req));
+      std::make_shared<WsClient>(_stream.release_socket(), _srv, view)->accept(std::move(_req));
       return;
     }
     const bool post = _req.method() == http::verb::post;
@@ -293,6 +307,9 @@ private:
     std::error_code ec;
     const fs::path root = fs::weakly_canonical(_root, ec);
     fs::path file = fs::weakly_canonical(root / (path == "/" ? std::string("index.html") : path.substr(1)), ec);
+    std::error_code ec2; // (no such page: not an error for the file itself)
+    if (!ec && file.extension().empty() && fs::is_regular_file(file.string() + ".html", ec2))
+      file += ".html"; // (a page by its name: /overview is overview.html)
     const std::string rs = root.string() + "/";
     if (ec || file.string().compare(0, rs.size(), rs) != 0 || !fs::is_regular_file(file))
       return text(http::status::not_found, "not found\n");
@@ -359,6 +376,8 @@ void Server::accept_next() {
 }
 
 void Server::close(const ClientPtr &c) { c->hang_up(); }
+
+bool Server::is_view(const ClientPtr &c) { return c && c->view(); }
 
 Server::ClientPtr Server::adopt(WsStream &&ws, std::function<void()> on_close) {
   auto c = std::make_shared<WsClient>(std::move(ws), *this, std::move(on_close));

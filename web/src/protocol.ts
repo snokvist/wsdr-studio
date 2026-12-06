@@ -95,6 +95,7 @@ export function decodeRow(buf: ArrayBuffer): Row | null {
 }
 
 let sessionPromise: Promise<string> | null = null;
+const wsUrl = (path: string) => `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${path}`;
 
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void };
 
@@ -109,11 +110,22 @@ export class Client {
   onConnection: (up: boolean) => void = () => {};
   onGiveUp: (why: string) => void = () => {};
   private failures = 0; // connection attempts that never opened, in a row
+  private retry: ReturnType<typeof setTimeout> | undefined; // the next attempt, while one waits
 
   private url: string;
+  private giveUp: boolean; // after 3 failed tries (a stale token) it stops; else it tries every retryMs
+  private retryMs: number;
 
-  constructor(url: string) {
+  constructor(url: string, o: { giveUp?: boolean; retryMs?: number } = {}) {
     this.url = url;
+    this.giveUp = o.giveUp ?? true;
+    this.retryMs = o.retryMs ?? 1000;
+  }
+
+  // The overview's view-only socket (server.h: no token, it only watches): no token to go stale, so it
+  // waits for the app forever.
+  static viewer(): Promise<Client> {
+    return Promise.resolve(new Client(wsUrl('/ws/view'), { giveUp: false, retryMs: 3000 }));
   }
 
   // The session token comes from the desktop shell (preload bridge, over IPC): it is never in a URL.
@@ -126,8 +138,7 @@ export class Client {
     const bridge = (window as { wsdr?: { session(): Promise<{ token: string }> } }).wsdr;
     if (!bridge) throw new Error('This page runs inside the wsdr-studio app. Start wsdr-studio to use it.');
     const { token } = await bridge.session();
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${location.host}/ws?t=${encodeURIComponent(token)}`;
+    return wsUrl(`/ws?t=${encodeURIComponent(token)}`);
   }
 
   connect() {
@@ -145,12 +156,12 @@ export class Client {
       for (const p of this.pending.values()) p.reject(new Error('connection closed'));
       this.pending.clear();
       if (this.closed) return;
-      if (!opened && ++this.failures >= 3) {
+      if (!opened && ++this.failures >= 3 && this.giveUp) {
         // refused (stale session after a restart) or nobody listening (the app has exited)
         this.onGiveUp('Lost the connection to wsdr-studio (it was closed or restarted). Start wsdr-studio again.');
         return;
       }
-      setTimeout(() => this.connect(), 1000);
+      this.retry = setTimeout(() => this.connect(), opened ? 1000 : this.retryMs);
     };
     ws.onmessage = (m) => {
       if (m.data instanceof ArrayBuffer) {
@@ -177,6 +188,7 @@ export class Client {
 
   close() {
     this.closed = true;
+    clearTimeout(this.retry); // (a retry waiting would open a socket nobody owns)
     this.ws?.close();
   }
 

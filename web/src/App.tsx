@@ -653,6 +653,14 @@ export default function App() {
         />
         <span className="hint">{modeRow(mode)[2]}</span>
         <span className="spacer" />
+        {/* the overview (Overview.tsx): a view-only page for a second screen; the app opens it in the browser */}
+        <a className="icon" href="/overview" target="_blank" rel="noopener" aria-label="Overview: a view-only page, in your browser" title="Overview: a view-only page for a second screen (opens in your browser)">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <rect x="2" y="4" width="20" height="13" rx="2" />
+            <line x1="8" y1="21" x2="16" y2="21" />
+            <line x1="12" y1="17" x2="12" y2="21" />
+          </svg>
+        </a>
         <button className="icon" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts (?)" aria-expanded={help} onClick={() => setHelp((v) => !v)}>
           ?
         </button>

@@ -25,16 +25,16 @@
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); overflow: hidden; }
 
-select, input, button {
+select, input, button, a.icon {
   font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--field-line);
   border-radius: 6px; padding: 4px 8px;
 }
-select, button { min-height: 30px; }
+select, button, a.icon { min-height: 30px; }
 select:disabled, input:disabled, button:disabled { opacity: 0.4; cursor: not-allowed; }
 button { cursor: pointer; }
-button:hover:not(:disabled) { border-color: #3a4a5e; }
+button:hover:not(:disabled), a.icon:hover { border-color: #3a4a5e; }
 button.on { background: var(--on); border-color: var(--on-line); color: #fff; }
-button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--on-line); outline-offset: 1px; }
+button:focus-visible, select:focus-visible, input:focus-visible, a.icon:focus-visible { outline: 2px solid var(--on-line); outline-offset: 1px; }
 label { color: var(--muted); }
 code { background: #0004; padding: 1px 4px; border-radius: 3px; font-family: var(--mono); font-size: 12px; }
 .muted { color: var(--muted); }
@@ -61,7 +61,7 @@ input.num { width: 52px; text-align: center; }
 .topbar .brand { font-weight: 600; color: #e6ebf1; letter-spacing: 0.02em; }
 .topbar .seg button { padding: 0 14px; }
 .topbar .hint { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-button.icon { width: 34px; padding: 0; display: flex; align-items: center; justify-content: center; }
+button.icon, a.icon { width: 34px; padding: 0; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
 .confirm {
   position: absolute; top: 42px; left: 200px; z-index: 30; display: flex; align-items: center; gap: 8px;
   padding: 8px 12px; background: #1a2230; border: 1px solid var(--on-line); border-radius: 6px; box-shadow: 0 6px 20px #0009;
