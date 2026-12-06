@@ -14,18 +14,19 @@
 // Above, the merged spectrum (the max over adapters heard within the age window) and, as layers, each
 // adapter's own line. Below, one lane per adapter, the merged lane on top and, for two picked adapters
 // on the same channels, the difference A − B. The adapters sweep by the planner (Plan: the hub shares the
-// range between all of them, planner.h); otherwise each stares where it was opened or left.
+// picked channels between them, planner.h; PlanDrawer.tsx sets them); otherwise each stares where it was opened or left.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { RANGES, freqAt, pos, stretchesOf, sweepPlan, type Range } from './bands';
+import { RANGES, chanRuns, chansOf, fitRange, freqAt, pos, stretchesOfChans, sweepPlan, type Range } from './bands';
 import { TURBO } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
-import { devKey, devLabel, mhz, type Scale } from './util';
+import { bandOfChans, devKey, devLabel, mhz, type Prefs, type Scale } from './util';
 import { BandDetail } from './BandDetail';
+import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
 const AXIS_W = 46; // CSS px gutter on the left, as the other plots (the band ruler above lines up with it)
-const TOP = 22;
+const TOP = 32; // (room under the caption for the plan's share bars)
 const AXIS_H = 22;
 const LANE_H = 16;
 const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
@@ -33,10 +34,19 @@ const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb
 const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
 
 // An adapter that sweeps (or may): stream at this hub, who it is, and what it has heard.
-type Share = { stream: number; lo: number; hi: number; fs: number; centres: number[] };
-type PlanEvent = { on: boolean; version?: number; period_ms?: number; revisit_s?: number; stretches?: [number, number][]; assignments?: Share[] };
+type PlanEvent = {
+  on: boolean; version?: number; period_ms?: number; revisit_s?: number; stretches?: [number, number][]; chans?: number[];
+  adapters?: Record<string, 'out' | { stretches: [number, number][]; chans: number[] }>; assignments?: PlanShare[];
+};
+type PlanMode = 'split' | 'own' | 'out';
+const MODE_TITLE: Record<PlanMode, string> = {
+  split: 'It takes a share of the split\'s channels',
+  own: 'It sweeps channels of its own (set in Plan ▾)',
+  out: 'Left out of the plan',
+};
 type Station = {
   stream: number; label: string; detail: string; mac: string; open: boolean;
+  bands: string[]; // what its front end receives (caps; the 8812EU: 5 GHz only)
   key: string; // this PC's adapter: its bus-port ('' on a node)
   val: Float32Array; at: Float64Array; // per MHz of the range: newest dBFS (NaN: never) and when (ms since the epoch)
   last: number; sweeping: boolean; gain: number; // dB taken off (its fixed gain; 0 with AGC)
@@ -59,8 +69,13 @@ const PEAK_DB_S = 10, ROW_MAX_MS = 100;
 // off for this long (live rows refit it many times a second, which made the axis jump)
 const REFIT_MS = 3000;
 
+export type FleetKeys = { space: () => void; esc: () => boolean }; // esc: whether it closed something
+
 export function BandView(p: {
-  hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number; period: number;
+  hub: Hub; range: Range; setRange: (r: Range) => void; wfMode: 'max' | 'avg'; smooth: number;
+  period: number; setPeriod: (ms: number) => void; // the plan's step time
+  plan: Prefs['fleetPlan']; setPlan: (x: Partial<Prefs['fleetPlan']>) => void; // the plan's channels and who sits out
+  setKeys: (k: FleetKeys | null) => void; // what App's shortcuts call here
   scale: Scale | null; // the user's scale; null: Auto
   showAvg: boolean; showPeak: boolean; toggleTrace: (t: 'avg' | 'peak') => void; // the traces (shared with the other views)
   devices: Device[]; // this PC's adapters
@@ -79,6 +94,9 @@ export function BandView(p: {
   const [note, setNote] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ stream: number; freq: number } | null>(null); // the clicked frequency's adapter, at full resolution
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
+  const [drawer, setDrawer] = useState(false); // the plan's settings shown
+  const [preview, setPreview] = useState<PlanPreview | null>(null);
+  const [planRow, setPlanRow] = useState(''); // the drawer's picked row: '' the split, else an adapter's MAC
   const opts = useRef({ age, layers, diff, wfMode: p.wfMode, smooth: p.smooth });
   const planRef = useRef<PlanEvent>({ on: false });
   const drawRef = useRef<() => void>(() => {});
@@ -96,7 +114,7 @@ export function BandView(p: {
     const m = st.current.stations;
     let s = m.get(stream);
     if (!s) {
-      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
+      s = { stream, label: `stream ${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0, rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN), run: '', runAt: 0, fs: 0, gainSet: '' };
       m.set(stream, s);
     }
     return s;
@@ -201,6 +219,7 @@ export function BandView(p: {
             s.open = !!e.open;
             s.key = !e.node && e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : '';
             s.mac = e.mac ?? s.mac;
+            s.bands = e.bands ?? ['2.4', '5'];
             // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
             const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
             s.label = `${e.node_name ?? e.node ?? 'this PC'} · ${who}`;
@@ -403,24 +422,40 @@ export function BandView(p: {
       prev = [L + x + 0.5, y, colour];
     }
     // the plan's shares: a bar in each adapter's colour over the part it sweeps
+    // (the split's on one line, those on their own channels each on one above it: they may overlap)
     const pe = planRef.current;
+    let ownN = 0;
     if (pe.on)
       for (const a of pe.assignments ?? []) {
         const s = st.current.stations.get(a.stream);
-        if (!s) continue;
-        const x0 = L + w * pos(p.range, a.lo), x1 = L + w * pos(p.range, a.hi);
+        if (!s || a.hi < lo || a.lo > hi) continue; // (one on the other band: not here)
+        const x0 = L + w * pos(p.range, a.lo), x1 = L + w * pos(p.range, a.hi), up = a.own ? 1 + Math.min(2, ownN++) : 0;
         c.fillStyle = colourOf(s);
-        c.fillRect(Math.round(x0), Math.round(T - 5 * d), Math.max(1, Math.round(x1 - x0)), Math.round(3 * d));
+        c.fillRect(Math.round(x0), Math.round(T - (4 + 3 * up) * d), Math.max(1, Math.round(x1 - x0)), Math.round(2 * d));
       }
     // coverage: over the plan's stretches (a plan running) or the MHz any adapter has heard here, how long
     // ago the stalest was heard (the revisit time as it is) and how many were not heard within the window
     let stalest = 0, missed = 0, cells = 0;
-    const planned = pe.on && pe.stretches?.length ? pe.stretches : null;
+    // (what is swept: the split's stretches if some adapter shares them, and each own adapter's; merged)
+    const swept: [number, number][] = [];
+    let split = false;
+    for (const a of pe.on ? pe.assignments ?? [] : []) {
+      const w = a.own ? pe.adapters?.[st.current.stations.get(a.stream)?.mac ?? ''] : undefined;
+      if (w && w !== 'out') swept.push(...w.stretches);
+      else if (!a.own && !split) split = !!swept.push(...(pe.stretches ?? []));
+    }
+    swept.sort((x, y) => x[0] - y[0]);
+    const planned: [number, number][] = [];
+    for (const [a, b] of swept)
+      if (planned.length && a <= planned[planned.length - 1][1]) planned[planned.length - 1][1] = Math.max(planned[planned.length - 1][1], b);
+      else planned.push([a, b]);
+    let j = 0;
     for (let k = 0; k < n; k++) {
       const f = lo + (k + 0.5) * 1e6;
       let newest = 0;
       for (const s of list) newest = Math.max(newest, s.at[k]);
-      if (planned ? !planned.some(([a, b]) => f >= a && f < b) : newest === 0) continue;
+      while (j < planned.length && planned[j][1] <= f) j++;
+      if (pe.on && planned.length ? !(j < planned.length && f >= planned[j][0]) : newest === 0) continue;
       cells++;
       if (!newest || now - newest > win) missed++;
       else stalest = Math.max(stalest, now - newest);
@@ -570,15 +605,117 @@ export function BandView(p: {
     }
   }
 
-  async function planToggle() {
+  // The plan's settings (prefs: ▶ Plan starts with the last ones) and whether they differ from the running
+  // plan: the split's channels and, by MAC, each adapter left out or on channels of its own
+  const chans = p.plan.chans ?? chansOf('5');
+  const band = bandOfChans(chans); // (the split's)
+  const stretches = stretchesOfChans(chans);
+  const who = p.plan.who;
+  const ownChans = Object.entries(who).filter((e): e is [string, number[]] => e[1] !== 'out');
+  const stations = [...st.current.stations.values()];
+  // (an adapter moved to another stream keeps its MAC: the open one)
+  const byMac = (m: string) => stations.find((x) => x.mac === m && x.open) ?? stations.find((x) => x.mac === m);
+  const nameOf = (m: string) => byMac(m)?.label ?? m;
+  const planWhy = (() => {
+    if (!chans.length && !ownChans.length) return 'Pick the channels to plan';
+    if (stretches.length > 16) return `${stretches.length} separate stretches: the hub takes at most 16 (pick neighbouring channels)`;
+    for (const [m, c] of ownChans) {
+      if (!c.length) return `${nameOf(m)}: pick its channels, or put it back on split`;
+      const k = stretchesOfChans(c).length;
+      if (k > 16) return `${nameOf(m)}: ${k} separate stretches: the hub takes at most 16`;
+    }
+    return null;
+  })();
+  const adapters = Object.fromEntries(Object.entries(who).map(([m, w]) => [m, w === 'out' ? w : { stretches: stretchesOfChans(w), chans: w }]));
+  const planArgs = { stretches, period_ms: p.period, adapters, chans };
+  // the running plan's settings as the prefs hold them (the hub echoes them); compared in MAC order
+  const evWho = Object.fromEntries(Object.entries(planEv.adapters ?? {}).map(([m, a]) => [m, a === 'out' ? a : a.chans])) as Prefs['fleetPlan']['who'];
+  const sorted = (w: Prefs['fleetPlan']['who']) => Object.entries(w).sort(([x], [y]) => (x < y ? -1 : 1));
+  const changed = planEv.on && JSON.stringify([chans, p.period, sorted(who)]) !== JSON.stringify([planEv.chans, planEv.period_ms, sorted(evWho)]);
+  async function planCmd(args: Record<string, unknown>) {
     setNote(null);
     try {
-      if (planEv.on) await p.hub.request('plan', { stop: true });
-      else await p.hub.request('plan', { stretches: stretchesOf(p.range), period_ms: p.period });
+      await p.hub.request('plan', args);
     } catch (e) {
       setNote(`plan: ${(e as Error).message}`);
     }
   }
+  // (nothing to plan: the settings say why; chans: echoed by the hub, for Revert)
+  const planStart = () => (planWhy ? setDrawer(true) : void planCmd(planArgs));
+  const planToggle = () => (planEv.on ? void planCmd({ stop: true }) : planStart());
+  const planRevert = () => {
+    p.setPlan({ chans: planEv.chans ?? chans, who: evWho });
+    if (planEv.period_ms) p.setPeriod(planEv.period_ms);
+  };
+  const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
+  // an adapter's part in the plan, by its MAC
+  const modeOf = (mac: string): PlanMode => (who[mac] === 'out' ? 'out' : who[mac] ? 'own' : 'split');
+  const setMode = (mac: string, m: PlanMode) => {
+    const next = { ...who };
+    delete next[mac];
+    if (m === 'out') next[mac] = 'out';
+    if (m === 'own') { // (it starts from its share of the split, running or previewed, else the channels it had)
+      const s = byMac(mac), a = s && (shareOf(s) ?? preview?.assignments.find((x) => x.stream === s.stream)), had = evWho[mac];
+      next[mac] = a && !a.own ? chans.filter((c) => centre(c) >= a.lo && centre(c) <= a.hi) : Array.isArray(had) ? had : [];
+      setPlanRow(mac);
+      setDrawer(true);
+    }
+    p.setPlan({ who: Object.fromEntries(Object.entries(next).slice(-64)) }); // (the hub takes 64)
+  };
+  const fleet = stations.filter((x) => x.open);
+  // What the hub would do with these settings (a dry run of the same planner), while they are shown:
+  // asked 200 ms after the last change, and of the answers only the newest counts (the step time
+  // changes no share: the drawer works the revisit out itself)
+  const previewSeq = useRef(0);
+  const previewKey = JSON.stringify([stretches, adapters, fleet.map((x) => `${x.stream}:${x.mac}`)]);
+  useEffect(() => {
+    if (!drawer || planWhy) return; // (the last answer stays shown until the next comes: no flicker)
+    const seq = ++previewSeq.current;
+    const t = window.setTimeout(() => {
+      p.hub.request('plan', { ...planArgs, dry_run: true }).then(
+        (r: PlanPreview) => seq === previewSeq.current && setPreview({ able: r.able, assignments: r.assignments }),
+        (e: Error) => seq === previewSeq.current && setPreview({ able: 0, assignments: [], error: e.message }),
+      );
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [drawer, previewKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The drawer's rows: the split, then each adapter on its own channels with what it gives (the preview's)
+  const steps = (k: number) => (k === 1 ? 'stares' : `${k} steps · every ${((k * p.period) / 1e3).toFixed(1)} s`);
+  const onSplit = fleet.filter((x) => x.mac && modeOf(x.mac) === 'split').length;
+  const planRows: PlanRow[] = [
+    { key: '', label: 'Split', chans, sub: onSplit ? `shared by ${onSplit} adapter${onSplit > 1 ? 's' : ''}` : 'no adapter on split', warn: !onSplit && chans.length > 0 },
+    ...ownChans.map(([m, c]): PlanRow => {
+      const s = byMac(m), a = s && preview?.assignments.find((x) => x.own && x.stream === s.stream), b = bandOfChans(c);
+      const twin = a && preview?.assignments.find((x) => x !== a && x.own && x.centres.join() === a.centres.join());
+      const twinName = twin && stations.find((x) => x.stream === twin.stream)?.label.split(' · ').pop(); // (the short name: …8a:be)
+      const sub = !c.length ? 'pick its channels'
+        : !s?.open ? 'not in the fleet now'
+        : !preview ? 'planning…'
+        : !a ? (b && !s.bands.includes(b) ? `cannot hear these: it receives ${s.bands.join(' and ')} GHz only` : 'cannot take these channels')
+        : `${steps(a.centres.length)}${twinName ? ` · same steps as ${twinName}` : ''}`;
+      return { key: m, label: s?.label ?? m, colour: s && colourOf(s), chans: c, sub, warn: !c.length || !s?.open || (!!preview && !a) };
+    }),
+  ];
+  const under = (ch: number) => {
+    const a = preview?.assignments.find((x) => !x.own && centre(ch) >= x.lo && centre(ch) <= x.hi), s = a && stations.find((x) => x.stream === a.stream);
+    return s && colourOf(s);
+  };
+  const setChansOf = (key: string, c: number[]) => p.setPlan(key ? { who: { ...who, [key]: c } } : { chans: c });
+  // the view fits the plan when it starts or its channels change (the range buttons then only change what is shown)
+  const fitted = useRef('');
+  useEffect(() => {
+    const k = planEv.on ? JSON.stringify(planEv.stretches) : '';
+    if (k === fitted.current) return;
+    fitted.current = k;
+    const r = planEv.on ? fitRange(planEv.stretches ?? []) : undefined;
+    if (r && r !== p.range) p.setRange(r);
+  }, [planEv]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the keys App routes here (it knows when a focused control keeps them): Space starts or stops the
+  // plan, Esc closes its settings
+  useEffect(() => {
+    p.setKeys({ space: planToggle, esc: () => drawer && (setDrawer(false), true) });
+    return () => p.setKeys(null);
+  });
   // How the two compared adapters agree where both heard within the window: the median and spread of
   // A − B, apart for MHz where both hear a signal (6 dB over their own floor: what calibration is about)
   // and where both hear only noise (their noise floors: the receivers' own noise, not the input).
@@ -605,18 +742,8 @@ export function BandView(p: {
   const cmp = compare();
   const dB = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)} dB`;
 
-  // a running plan that reaches outside this view (one started elsewhere, or for another range): the
-  // smallest view that holds all of it (narrowest first), or none
-  const planSt = planEv.on ? planEv.stretches ?? [] : [];
-  const pLo = planSt[0]?.[0] ?? 0, pHi = planSt.at(-1)?.[1] ?? 0;
-  const planOut = planSt.length > 0 && (pLo < lo || pHi > hi);
-  const planFit = planOut
-    ? (Object.keys(RANGES) as Range[]).filter((r) => RANGES[r].edge[0] <= pLo && RANGES[r].edge[1] >= pHi)
-        .sort((x, y) => RANGES[x].edge[1] - RANGES[x].edge[0] - (RANGES[y].edge[1] - RANGES[y].edge[0]))[0]
-    : undefined;
-  const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
   // this PC's adapters not in the fleet (views A and B are closed while it shows)
-  const inFleet = new Set([...[...st.current.stations.values()].filter((x) => x.open).map((x) => x.key), ...opening.current.values()]);
+  const inFleet = new Set([...fleet.map((x) => x.key), ...opening.current.values()]);
   const free = p.devices.filter((d) => d.can_open && !inFleet.has(devKey(d)));
   const SETUP = 'Let other PCs join this fleet:\n1. Start this studio with --hub (it listens on TCP/UDP 8090 on the LAN).\n2. Copy ~/.config/wsdr-studio/lan-token from this PC to the same place on each other PC.\n3. On each other PC run: wsdr-studiod --node   (it finds this hub by its beacon; or --node-url ws://THIS-PC:8090)';
 
@@ -653,22 +780,30 @@ export function BandView(p: {
           Layers
         </button>
         <button className={planEv.on ? 'on' : ''} aria-pressed={planEv.on} onClick={planToggle}
-          title="Share this range between the fleet's adapters (this PC's added ones and the nodes'), sweeping on one grid; it plans again when an adapter comes or goes, and stops when you leave Fleet">
+          title="Share the plan's channels between the fleet's adapters (this PC's added ones and the nodes'), sweeping on one grid, with the last settings (Space); it plans again when an adapter comes or goes, and stops when you leave Fleet">
           {planEv.on ? '■ Stop plan' : '▶ Plan'}
         </button>
-        {planEv.on && (
-          <span className="muted" title={`Plan version ${planEv.version}: each adapter sweeps its share; the whole range is heard once every ${(planEv.revisit_s ?? 0).toFixed(1)} s`}>
-            v{planEv.version} · every {(planEv.revisit_s ?? 0).toFixed(1)} s
-          </span>
-        )}
-        {planOut && (planFit ? (
-          <button className="amber" onClick={() => p.setRange(planFit)} title={`The plan covers ${mhz(pLo, 0)}–${mhz(pHi, 0)} MHz; this view shows ${mhz(lo, 0)}–${mhz(hi, 0)} MHz`}>
-            plan reaches outside this view: show {RANGES[planFit].label}
+        <button className={drawer ? 'on' : ''} aria-expanded={drawer} onClick={() => setDrawer(!drawer)} title="The plan's channels, step time and what it gives">
+          Plan {drawer ? '▴' : '▾'}
+        </button>
+        {planEv.on && (changed && !drawer ? (
+          <button className="amber" onClick={() => setDrawer(true)} title="The plan's settings differ from the running plan: open them to apply or revert">
+            changed · apply…
           </button>
         ) : (
-          <span className="amber">plan covers {mhz(pLo, 0)}–{mhz(pHi, 0)} MHz, outside every view</span>
+          <span className="muted" title={`Plan version ${planEv.version}: each adapter sweeps its share; each MHz of it is revisited every ${(planEv.revisit_s ?? 0).toFixed(1)} s`}>
+            v{planEv.version} · {(planEv.revisit_s ?? 0).toFixed(1)} s
+          </span>
         ))}
       </header>
+      {drawer && (
+        <PlanDrawer rows={planRows} sel={Array.isArray(who[planRow]) ? planRow : ''} setSel={setPlanRow} setChans={setChansOf}
+          drop={(m) => setMode(m, 'split')} add={(m) => setMode(m, 'own')} splitN={onSplit}
+          adds={fleet.filter((x) => x.mac && modeOf(x.mac) === 'split').map((x) => ({ key: x.mac, label: x.label, colour: colourOf(x) }))}
+          under={under} period={p.period} setPeriod={p.setPeriod}
+          why={planWhy} preview={preview} fleet={fleet.length} running={planEv.on ? planEv : null} changed={changed}
+          start={planStart} stop={() => void planCmd({ stop: true })} revert={planRevert} close={() => setDrawer(false)} />
+      )}
       <div className="smap-plots band-plots">
         <canvas ref={spRef} className="spectrum" onMouseMove={(e) => onMove(e, false)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, false)} />
         <canvas ref={lnRef} className="lanes" onMouseMove={(e) => onMove(e, true)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, true)} />
@@ -727,6 +862,7 @@ export function BandView(p: {
             <tr>
               <th />
               <th>Adapter</th>
+              <th title="split: it takes a share of the split's channels · own: it sweeps channels of its own · out: left out (kept by its MAC)">In plan</th>
               <th>Plan share</th>
               <th>Last row</th>
               <th title="Difference lane: A minus B, where both heard within the window">A / B</th>
@@ -734,7 +870,9 @@ export function BandView(p: {
             </tr>
           </thead>
           <tbody>
-            {list.map((s) => (
+            {list.map((s) => {
+              const mode = s.mac ? modeOf(s.mac) : null;
+              return (
               <tr key={s.stream}>
                 <td>
                   <span className="swatch" style={{ background: colourOf(s) }} />
@@ -743,9 +881,28 @@ export function BandView(p: {
                   {s.label} <small className="muted">{s.detail}</small>
                 </td>
                 <td>
+                  {s.mac ? (
+                    <div className="seg" role="group" aria-label={`${s.label} in the plan`}>
+                      {(['split', 'own', 'out'] as const).map((m) => (
+                        <button key={m} className={mode === m ? 'on' : ''} aria-pressed={mode === m}
+                          onClick={() => (m === 'own' && mode === 'own' ? (setPlanRow(s.mac), setDrawer(true)) : mode !== m && setMode(s.mac, m))}
+                          title={`${MODE_TITLE[m]}${planEv.on ? ' (takes effect when you apply)' : ''}`}>
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td>
                   {(() => {
                     const a = shareOf(s);
-                    return a ? `${mhz(a.lo, 0)}–${mhz(a.hi, 0)} MHz · ${a.centres.length} step${a.centres.length > 1 ? 's' : ''} of ${a.fs / 1e6} MHz` : '—';
+                    if (!a)
+                      return mode === 'split' && band && !s.bands.includes(band)
+                        ? <span className="muted" title={`Its front end receives ${s.bands.join(' and ')} GHz only: give it channels of its own`}>no {band} GHz</span> : '—';
+                    const what = a.own ? `own · ch ${chanRuns(Array.isArray(evWho[s.mac]) ? (evWho[s.mac] as number[]) : [])}` : `${mhz(a.lo, 0)}–${mhz(a.hi, 0)} MHz`;
+                    return `${what} · ${a.centres.length} step${a.centres.length > 1 ? 's' : ''} of ${a.fs / 1e6} MHz`;
                   })()}
                 </td>
                 <td>{s.last ? `${Math.round((Date.now() - s.last) / 1000)} s ago` : '—'}</td>
@@ -765,17 +922,18 @@ export function BandView(p: {
                   )}
                 </td>
               </tr>
-            ))}
+            );
+            })}
             {!list.length && (
               <tr>
-                <td colSpan={6} className="muted">
+                <td colSpan={7} className="muted">
                   No adapters in the fleet yet: add one of this PC's below, or let other PCs join as nodes.
                 </td>
               </tr>
             )}
             <tr className="fleet-add">
               <td />
-              <td colSpan={5}>
+              <td colSpan={6}>
                 {free.length ? (
                   <>
                     <span className="muted">Add this PC's: </span>

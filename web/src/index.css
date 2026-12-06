@@ -309,10 +309,26 @@ button.rtab.s1 { background: var(--view-b); }
 .band-detail-plots canvas.spectrum { flex: 0 0 50%; min-height: 120px; }
 .band-detail-plots canvas.waterfall { flex: 1; min-height: 100px; }
 .band-compare .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+/* Fleet's plan settings: the channels as the ruler lays them out, one band at a time */
+.plan-drawer { flex: none; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
+.plan-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.plan-what { color: var(--muted2); }
+.plan-grid { display: grid; align-items: center; row-gap: 3px; overflow-x: auto; padding-bottom: 2px; } /* (a row per assignment, all on the same channel columns) */
+.plan-band-name { padding-right: 8px; }
+.plan-ghead { font-size: 11px; padding: 1px 4px; color: var(--muted2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-ghead.some { text-decoration: underline dotted; } /* (some of its channels picked) */
+.plan-ghead.out, .plan-cell.out:not(.on) { font-style: italic; color: var(--muted); }
+.plan-rowname { display: flex; flex-direction: column; align-items: flex-start; gap: 0; margin-right: 8px; padding: 2px 8px; max-width: 200px; text-align: left; background: transparent; border-color: transparent; }
+.plan-rowname.on { border-color: var(--on-line); background: var(--on); }
+.plan-drawer .swatch { margin-right: 6px; vertical-align: -1px; }
+.plan-rowname small { font-size: 11px; }
+.plan-cell { width: calc(100% + 1px); margin-left: -1px; height: 24px; padding: 0; border-radius: 0; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted2); }
+.plan-cell.on { color: #fff; position: relative; z-index: 1; }
+.plan-elsewhere { font-size: 11px; padding-left: 4px; }
 .band-stations { margin: 8px 12px; border-collapse: collapse; font-size: 12px; }
 .band-stations th { text-align: left; font-weight: 500; color: var(--muted, #8d99a8); padding: 2px 8px; }
 .band-stations td { padding: 3px 8px; border-top: 1px solid var(--line, #1b222c); white-space: nowrap; }
-.band-stations .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.band-stations .swatch, .plan-drawer .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .band-stations td button { margin-right: 4px; }
 .band-stations td button.on { outline: 1px solid #e6ebf1; }
 .smap { flex: 1; min-height: 0; display: flex; flex-direction: column; }

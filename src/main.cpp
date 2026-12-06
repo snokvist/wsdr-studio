@@ -352,33 +352,55 @@ int main(int argc, char **argv) {
         a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims);
     engs[i]->set_usb3_default(a.usb3); // also for Start pressed in the app
   };
-  // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P}
-  // shares a range between the fleet's adapters (this host's streams kSlots.. and the hub's nodes'; never
-  // views A and B), sweeping on one grid, and plans again (a new version) whenever that set of adapters
-  // changes; {"cmd":"plan","stop":true} ends it.
+  // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,
+  // "adapters":{mac:"out"|{"stretches":[...],"chans":[...]}}} shares a range between the fleet's adapters
+  // (this host's streams kSlots.. and the hub's nodes'; never views A and B), sweeping on one grid, and
+  // plans again (a new version) whenever that set of adapters changes. By MAC in "adapters", an adapter is
+  // left out, or sweeps stretches of its own instead (on the same grid; they may overlap the shared range
+  // or another's); the rest share the range. {"cmd":"plan","stop":true} ends it. With "dry_run":true it
+  // only answers what it would do (the same build: what the UI previews is what runs).
+  using Stretches = std::vector<std::pair<double, double>>;
   struct ActivePlan {
     bool on = false;
-    std::vector<std::pair<double, double>> stretches;
+    Stretches stretches;
+    std::set<std::string> out;            // MACs left out
+    std::map<std::string, Stretches> own; // MAC -> the stretches that adapter sweeps on its own
     double period_ms = 300;
+    double t0 = 0; // the grid's start (UTC s): kept while the period is, so a re-plan moves only what changed
+    json chans = json::array(); // the UI's picks the stretches came from (echoed for its Revert; the hub does not read them)
+    json adapters = json::object();       // "adapters" as accepted (echoed for the UI's Revert)
     int version = 0;
-    std::string sig; // the adapters it was made for
-    json event;      // the last "plan" event, for a new client
+    std::string sig;                   // the adapters it was made for
+    std::map<int, std::string> shares; // each adapter that could take a share: what it was sent ("" none)
+    std::set<int> resend;              // ones with a share that went away: sent it again when they are back
+    std::chrono::steady_clock::time_point left{}; // since when an adapter is gone (re-planned after kLeftWait)
+    json event;                        // the last "plan" event, for a new client
   } pl;
+  constexpr auto kLeftWait = std::chrono::seconds(3); // (a flapping link does not retune the fleet twice a flap)
   pl.event = {{"type", "plan"}, {"on", false}};
-  // The adapters a plan may use now: open, with their widest continuous span (at most 40 MHz), and
-  // their part of the signature that notices a change.
-  const auto plan_adapters = [&] {
-    std::vector<std::pair<PlanAdapter, std::string>> v;
+  // The adapters a plan may use now: open, not left out, with their widest continuous span (at most
+  // 40 MHz), and their part of the signature that notices a change.
+  struct FleetAdapter {
+    PlanAdapter a;
+    std::string mac, part;
+  };
+  const auto plan_adapters = [&](const std::set<std::string> &out) {
+    std::vector<FleetAdapter> v;
     const auto add = [&](int s, const json &c) {
       try {
+        const std::string mac = c.value("mac", "");
+        if (!mac.empty() && out.count(mac))
+          return;
         double fs = 0;
         for (const auto &r : c.value("rates", json::array()))
           if (r.is_object() && !r.value("gapped", false))
             fs = std::max(fs, r.value("fs", 0.0));
         if (fs < 1e6)
           return;
-        const bool eu = c.value("pid", 0) == 0xa81a; // (the 8812EU receives 5 GHz only)
-        v.push_back({PlanAdapter{s, std::min(fs, 40e6), !eu, true}, std::to_string(s) + ":" + std::to_string(fs) + ":" + c.value("mac", "")});
+        // its bands (caps "bands"; a node of before that: the 8812EU, pid a81a, receives 5 GHz only)
+        const json bands = c.value("bands", c.value("pid", 0) == 0xa81a ? json::array({"5"}) : json::array({"2.4", "5"}));
+        const auto has = [&](const char *b) { return std::find(bands.begin(), bands.end(), b) != bands.end(); };
+        v.push_back({PlanAdapter{s, std::min(fs, 40e6), has("2.4"), has("5")}, mac, std::to_string(s) + ":" + std::to_string(fs) + ":" + mac});
       } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
       }
     };
@@ -419,53 +441,95 @@ int main(int argc, char **argv) {
     else
       send_to(stream, {{"cmd", "sweep"}, {"stream", stream}, {"centres", json::array()}});
   };
-  const auto apply_plan = [&] {
-    // adapters of the plan before this one, and every adapter that could take a share (one sweeping on
-    // its own too): those that get no share now stop
-    std::set<int> before;
-    for (const auto &a : pl.event.value("assignments", json::array()))
-      before.insert(a.value("stream", -1));
-    const bool g24 = !pl.stretches.empty() && pl.stretches.front().first < 3.7e9;
-    std::vector<PlanAdapter> ad;
-    std::string sig;
-    for (const auto &[a, part] : plan_adapters()) {
-      ad.push_back(a), sig += part + ";";
-      if (g24 ? a.has24 : a.has5)
-        before.insert(a.stream);
-    }
-    pl.sig = sig;
-    const auto as = plan(pl.stretches, ad);
-    pl.version++;
-    const double t0 = std::floor(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count()) + 2;
+  // What a plan gives the fleet now: the assignments, the most steps any adapter takes (every MHz of the plan
+  // is heard at least that many periods apart), the adapters' signature, each adapter that hears the shared
+  // band or has its own stretches with its share ("" none), and how many could share the range.
+  struct Built {
     json list = json::array();
-    size_t most = 0;
-    for (const auto &x : as) {
-      before.erase(x.stream);
-      stop_owed.erase(x.stream);
+    size_t most = 0, able = 0;
+    std::string sig;
+    std::map<int, std::string> shares;
+  };
+  const auto build = [&](const Stretches &stretches, const std::set<std::string> &out, const std::map<std::string, Stretches> &own) {
+    Built b;
+    const auto add = [&](const Assignment &x, bool alone) {
       json c = json::array();
       for (double f : x.centres)
         c.push_back(f);
-      most = std::max(most, x.centres.size());
-      list.push_back({{"stream", x.stream}, {"lo", x.lo}, {"hi", x.hi}, {"fs", x.fs}, {"rate_sel", x.rate_sel}, {"centres", c}});
-      send_to(x.stream, {{"cmd", "set"}, {"stream", x.stream}, {"freq", x.centres.front()}, {"rate_sel", x.rate_sel}, {"wide", true},
-                         {"assignment", pl.version}});
-      // more than one step: it sweeps on the plan's grid (all adapters change step together); one: it stares
-      send_to(x.stream, x.centres.size() > 1
-                            ? json{{"cmd", "sweep"}, {"stream", x.stream}, {"centres", c}, {"period_ms", pl.period_ms}, {"t0", t0},
-                                   {"assignment", pl.version}}
-                            : json{{"cmd", "sweep"}, {"stream", x.stream}, {"centres", json::array()}, {"assignment", pl.version}});
+      b.most = std::max(b.most, x.centres.size());
+      json a = {{"stream", x.stream}, {"lo", x.lo}, {"hi", x.hi}, {"fs", x.fs}, {"rate_sel", x.rate_sel}, {"centres", c}, {"own", alone}};
+      b.shares[x.stream] = a.dump();
+      b.list.push_back(std::move(a));
+    };
+    const bool g24 = !stretches.empty() && stretches.front().first < 3.7e9;
+    std::vector<PlanAdapter> ad;
+    for (const auto &[a, mac, part] : plan_adapters(out)) {
+      b.sig += part + ";";
+      if (const auto o = own.find(mac); !mac.empty() && o != own.end()) {
+        b.shares[a.stream] = "";
+        if (const auto x = own_share(o->second, a))
+          add(*x, true);
+      } else {
+        ad.push_back(a);
+        if (can_take(a, g24))
+          b.shares[a.stream] = "", b.able++;
+      }
     }
-    for (int s : before)
-      stop_sweep(s);
-    pl.event = {{"type", "plan"}, {"on", true}, {"version", pl.version}, {"period_ms", pl.period_ms},
-                {"revisit_s", static_cast<double>(most) * pl.period_ms / 1e3}, {"stretches", pl.stretches}, {"assignments", list}};
+    for (const auto &x : plan(stretches, ad))
+      add(x, false);
+    return b;
+  };
+  // Plans again and sends each adapter its share: all of them when the plan starts or its period changes
+  // (a new grid), else only those whose share changed or that came back. Those left without one stop.
+  const auto apply_plan = [&](bool all) {
+    Built b = build(pl.stretches, pl.out, pl.own);
+    pl.version++;
+    if (all) // (the second after next: every adapter has the command by then)
+      pl.t0 = wsdr::SweepGrid::default_t0();
+    const auto send = [&](int s) {
+      const auto was = pl.shares.find(s);
+      return all || pl.resend.count(s) || was == pl.shares.end() || was->second != b.shares[s];
+    };
+    for (const auto &a : b.list) {
+      const int s = a["stream"];
+      if (!send(s))
+        continue;
+      stop_owed.erase(s);
+      const json &c = a["centres"];
+      send_to(s, {{"cmd", "set"}, {"stream", s}, {"freq", c.front()}, {"rate_sel", a["rate_sel"]}, {"wide", true}, {"assignment", pl.version}});
+      // more than one step: it sweeps on the plan's grid (all adapters change step together); one: it stares
+      send_to(s, c.size() > 1 ? json{{"cmd", "sweep"}, {"stream", s}, {"centres", c}, {"period_ms", pl.period_ms}, {"t0", pl.t0},
+                                     {"assignment", pl.version}}
+                              : json{{"cmd", "sweep"}, {"stream", s}, {"centres", json::array()}, {"assignment", pl.version}});
+    }
+    for (const auto &[s, share] : b.shares) // (one sweeping on its own too, when the plan starts)
+      if (share.empty() && send(s))
+        stop_sweep(s);
+    for (const auto &[s, share] : pl.shares) // gone or excluded: it stops (now, or once its node is back)
+      if (!share.empty() && !b.shares.count(s))
+        stop_sweep(s);
+    pl.sig = std::move(b.sig);
+    pl.shares = std::move(b.shares);
+    pl.resend.clear();
+    pl.left = {};
+    pl.event = {{"type", "plan"},
+                {"on", true},
+                {"version", pl.version},
+                {"period_ms", pl.period_ms},
+                {"revisit_s", static_cast<double>(b.most) * pl.period_ms / 1e3},
+                {"stretches", pl.stretches},
+                {"chans", pl.chans},
+                {"adapters", pl.adapters},
+                {"assignments", b.list}};
     srv->broadcast_text(dump_safe(pl.event));
   };
   const auto stop_plan = [&] {
-    if (pl.on)
-      for (const auto &a : pl.event.value("assignments", json::array()))
-        stop_sweep(a.value("stream", -1));
+    for (const auto &[s, share] : pl.shares)
+      if (!share.empty())
+        stop_sweep(s);
     pl.on = false;
+    pl.shares.clear();
+    pl.resend.clear();
     pl.event = {{"type", "plan"}, {"on", false}, {"version", pl.version}};
     srv->broadcast_text(dump_safe(pl.event));
   };
@@ -536,39 +600,75 @@ int main(int argc, char **argv) {
           return reply(r);
         }
         // stretches: whole Hz, each within 2.3-2.6 GHz or 5.0-6.2 GHz (all in the same one), at least 1 MHz;
-        // sorted, and ones that overlap merged
-        std::vector<std::pair<double, double>> st;
-        bool ok = cmd.contains("stretches") && cmd["stretches"].is_array() && !cmd["stretches"].empty() && cmd["stretches"].size() <= 16;
-        for (const auto &x : ok ? cmd["stretches"] : json::array()) {
-          if (!x.is_array() || x.size() != 2 || !x[0].is_number() || !x[1].is_number()) {
-            ok = false;
-            break;
+        // sorted, and ones that overlap merged. The shared ones may be none when some adapter has its own.
+        const auto parse = [](const json &x, Stretches &out) {
+          Stretches st;
+          if (!x.is_array() || x.size() > 16)
+            return false;
+          for (const auto &y : x) {
+            if (!y.is_array() || y.size() != 2 || !y[0].is_number() || !y[1].is_number())
+              return false;
+            const double lo = std::round(y[0].get<double>()), hi = std::round(y[1].get<double>());
+            const bool g24 = lo >= 2.3e9 && hi <= 2.6e9, g5 = lo >= 5.0e9 && hi <= 6.2e9;
+            if (!(g24 || g5) || hi - lo < 1e6 || (!st.empty() && (st.front().first < 3.7e9) != g24))
+              return false;
+            st.emplace_back(lo, hi);
           }
-          const double lo = std::round(x[0].get<double>()), hi = std::round(x[1].get<double>());
-          const bool g24 = lo >= 2.3e9 && hi <= 2.6e9, g5 = lo >= 5.0e9 && hi <= 6.2e9;
-          if (!(g24 || g5) || hi - lo < 1e6 || (!st.empty() && (st.front().first < 3.7e9) != g24)) {
-            ok = false;
-            break;
-          }
-          st.emplace_back(lo, hi);
-        }
-        if (!ok)
-          return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6 or 5.0-6.2 GHz");
-        std::sort(st.begin(), st.end());
-        std::vector<std::pair<double, double>> merged;
-        for (const auto &x : st)
-          if (!merged.empty() && x.first <= merged.back().second)
-            merged.back().second = std::max(merged.back().second, x.second);
+          std::sort(st.begin(), st.end());
+          for (const auto &y : st)
+            if (!out.empty() && y.first <= out.back().second)
+              out.back().second = std::max(out.back().second, y.second);
+            else
+              out.push_back(y);
+          return true;
+        };
+        const auto chans_ok = [](const json &c) { // (opaque: echoed in the event, at most 64 numbers)
+          return c.is_array() && c.size() <= 64 && std::all_of(c.begin(), c.end(), [](const json &x) { return x.is_number_integer(); });
+        };
+        // adapters: by MAC, "out" or its own {stretches, chans}
+        std::set<std::string> out;
+        std::map<std::string, Stretches> own;
+        json adapters = cmd.value("adapters", json::object());
+        bool good = adapters.is_object() && adapters.size() <= 64;
+        if (!good)
+          adapters = json::object();
+        for (auto &[mac, v] : adapters.items()) {
+          Stretches os;
+          if (!good || mac.empty() || mac.size() > 32)
+            good = false;
+          else if (v == "out")
+            out.insert(mac);
+          else if (v.is_object() && v.contains("stretches") && parse(v["stretches"], os) && !os.empty() && chans_ok(v.value("chans", json::array())))
+            v = {{"stretches", os}, {"chans", v.value("chans", json::array())}}, own[mac] = std::move(os);
           else
-            merged.push_back(x);
-        st = std::move(merged);
+            good = false;
+        }
+        if (!good)
+          return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs, chans}");
+        Stretches st;
+        if (!cmd.contains("stretches") || !parse(cmd["stretches"], st) || (st.empty() && own.empty()))
+          return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6 or 5.0-6.2 GHz");
         const double period = cmd.contains("period_ms") && cmd["period_ms"].is_number() ? cmd["period_ms"].get<double>() : 300;
         if (period < 100 || period > 60000)
           return refuse("bad_request", "period_ms must be 100..60000");
+        const json chans = cmd.value("chans", json::array());
+        if (!chans_ok(chans))
+          return refuse("bad_request", "chans must be at most 64 channel numbers");
+        if (cmd.value("dry_run", false)) { // (touches nothing): the assignments, and how many adapters could
+          const Built b = build(st, out, own); // share the range
+          r["able"] = b.able;
+          r["assignments"] = b.list;
+          return reply(r);
+        }
+        const bool all = !pl.on || period != pl.period_ms;
         pl.stretches = std::move(st);
+        pl.out = std::move(out);
+        pl.chans = chans;
+        pl.own = std::move(own);
+        pl.adapters = std::move(adapters);
         pl.period_ms = period;
         pl.on = true;
-        apply_plan();
+        apply_plan(all);
         r["version"] = pl.version;
         r["assignments"] = pl.event["assignments"];
         return reply(r);
@@ -683,10 +783,28 @@ int main(int argc, char **argv) {
       try {
         if (pl.on) { // an adapter came or went (plugged, unplugged, a node joined or left): plan again
           std::string sig;
-          for (const auto &[a, part] : plan_adapters())
-            sig += part + ";";
-          if (sig != pl.sig)
-            apply_plan();
+          std::set<int> here;
+          for (const auto &[a, mac, part] : plan_adapters(pl.out))
+            sig += part + ";", here.insert(a.stream);
+          bool left = false;
+          for (const auto &[s, share] : pl.shares)
+            if (!here.count(s)) {
+              left = true;
+              if (!share.empty())
+                pl.resend.insert(s); // (its node may have restarted: what it had is sent again)
+            }
+          const auto now = std::chrono::steady_clock::now();
+          if (sig == pl.sig) { // all back (or a flap): only those that were away hear from the plan
+            pl.left = {};
+            if (!pl.resend.empty())
+              apply_plan(false);
+          } else if (!left) { // only joined: at once
+            apply_plan(false);
+          } else if (pl.left == std::chrono::steady_clock::time_point{}) {
+            pl.left = now;
+          } else if (now - pl.left >= kLeftWait) {
+            apply_plan(false);
+          }
         }
         for (auto it = stop_owed.begin(); it != stop_owed.end();) // (its node is back: stop it now)
           if (hub && hub->reachable(*it)) {

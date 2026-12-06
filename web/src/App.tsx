@@ -13,7 +13,7 @@ import { BandRuler } from './BandRuler';
 import { OTHER_COLOUR, WIFI_COLOUR } from './display';
 import { Panorama } from './Panorama';
 import { SpectralMap } from './SpectralMap';
-import { BandView } from './BandView';
+import { BandView, type FleetKeys } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import {
@@ -32,6 +32,8 @@ const KEYS: [string, string, Mode[]][] = [
   ['Enter', 'go to the frequency field', VIEWS],
   ['Space', 'Start / Stop', VIEWS],
   ['Space', 'start / stop the sweep', ['map']],
+  ['Space', 'start / stop the plan', ['band']],
+  ['Esc', 'close the plan settings', ['band']],
   ['Ctrl+R', 'Record / end the recording', VIEWS],
   ['L', 'link the frequencies of A and B', TWO],
   ['X', 'switch Extend ↔ Compare', TWO],
@@ -62,9 +64,9 @@ type RestoreItem = {
 
 export default function App() {
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
-  const updatePrefs = (p: Partial<Prefs>) =>
+  const updatePrefs = (p: Partial<Prefs> | ((old: Prefs) => Partial<Prefs>)) =>
     setPrefs((old) => {
-      const n = { ...old, ...p };
+      const n = { ...old, ...(typeof p === 'function' ? p(old) : p) }; // (an updater: from the newest, when two land together)
       savePrefs(n);
       return n;
     });
@@ -102,6 +104,7 @@ export default function App() {
   const [drawer, setDrawer] = useState(false);
   const [sbEl, setSbEl] = useState<HTMLDivElement | null>(null);
   const handles = useRef<(StationHandle | null)[]>([null, null]);
+  const fleetKeys = useRef<FleetKeys | null>(null); // Fleet's Space and Esc
   const leaving = useRef(0); // "Stop B" sent (and a few seconds after): B's recording note goes to A
   const [surveyMap] = useState<Survey>(() => new Map()); // grows in place; the ruler redraws it itself
   // networks heard this session (beacons decoded from the samples): BSSID -> name and channel; the
@@ -533,8 +536,10 @@ export default function App() {
       if (typing) return; // typing there
       const onButton = !!t.closest('button') && !focusByPointer.current;
       if (inBand) {
-        // the fleet: no view runs, nothing for the keys to tune
-        if (k === '?') setHelp((v) => !v);
+        // the fleet: no view runs, nothing for the keys to tune; Space is the plan's
+        if (k === ' ' && !onButton) fleetKeys.current?.space();
+        else if (k === 'Escape' && fleetKeys.current?.esc()) return e.preventDefault();
+        else if (k === '?') setHelp((v) => !v);
         else return;
         e.preventDefault();
         return;
@@ -894,17 +899,13 @@ export default function App() {
                 />
               ))}
             {inBand && (
-              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} period={prefs.bandPeriod} scale={prefs.scale}
+              <BandView hub={hub} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
+                setKeys={(k) => void (fleetKeys.current = k)} period={prefs.bandPeriod} setPeriod={(ms) => updatePrefs({ bandPeriod: ms })}
+                plan={prefs.fleetPlan} setPlan={(x) => updatePrefs((old) => ({ fleetPlan: { ...old.fleetPlan, ...x } }))}
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}
                 toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })}
                 devices={devices} fleetLocal={prefs.fleetLocal}
-                updateFleetLocal={(f) =>
-                  setPrefs((old) => {
-                    const n = { ...old, fleetLocal: f(old.fleetLocal) }; // (from the newest: two Adds may land together)
-                    savePrefs(n);
-                    return n;
-                  })
-                } />
+                updateFleetLocal={(f) => updatePrefs((old) => ({ fleetLocal: f(old.fleetLocal) }))} />
             )}
             {inMap && (
               <SpectralMap

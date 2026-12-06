@@ -132,7 +132,9 @@ The window needs at least 1280 × 720.
   ends: one spectrum and waterfall across both; views far apart get a broken axis) or **Compare** (B
   on A's frequency and gain, the two stacked, each with the other's trace overlaid; X switches);
   **Sweep** (one dongle sweeps a range of channels; each sweep is a row of a heatmap); **Fleet** (this
-  PC's dongles added to it and the nodes' share a range by a plan, docs/MULTISTATION.md). Switching
+  PC's dongles added to it and the nodes' share the channels you pick by a plan: Plan ▾ sets the channels,
+  the step time and which dongles take part, with a preview of what it gives; a dongle can also sweep or
+  sit on channels of its own; docs/MULTISTATION.md). Switching
   mode closes the old one (what the new mode does not show stops; only a recording that would end is
   asked about). Two views need two dongles. Beside the modes: what the colours show (the waterfall,
   the heatmap or Fleet's lanes): max or mean.

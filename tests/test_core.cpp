@@ -2457,6 +2457,16 @@ static void test_planner() {
     }
     CHECK(at == rng[0].second);
   }
+  // an adapter on its own channels: all of them, as a share of the same stretches steps (ch 36-80 alone:
+  // the 40 MHz adapter's 7 steps above), one centre on a single channel (it stares), nothing on a band it
+  // does not receive; two of the same span on the same channels take the same steps (A - B compares)
+  const auto own1 = own_share(u12, {3, 40e6, true, true});
+  CHECK(own1 && own1->stream == 3 && own1->centres == one[0].centres && own1->lo == 5170e6 && own1->hi == 5410e6);
+  const auto ch149 = own_share({{5735e6, 5755e6}}, {4, 40e6, false, true});
+  CHECK(ch149 && ch149->centres.size() == 1 && ch149->rate_sel == 1);
+  CHECK(!own_share(g24, {5, 40e6, false, true}) && !own_share({}, {5, 40e6, true, true}));
+  const auto ownGap = own_share(gap, {6, 40e6, true, true});
+  CHECK(ownGap && ownGap->centres.size() == 12 && own_share(gap, {7, 40e6, true, true})->centres == ownGap->centres);
   // only 40 MHz adapters there: as well as the radio tunes, not nothing
   CHECK(!plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}}).empty());
   // under 5 MHz: not planned (its steps would be wider than its span)
