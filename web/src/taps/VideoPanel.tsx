@@ -58,6 +58,8 @@ export function VideoPanel(p: TapPanelProps) {
   const state = s?.on ? s.state ?? 'searching' : null;
   const locked = state === 'locked';
   const lock = typeof s?.lock === 'number' ? Math.round(s.lock * 100) : 0;
+  // A weak signal held by the decoder: few lines find their own sync pulse, so the share says little
+  const held = s?.held === true;
   const fields = typeof s?.fields === 'number' ? s.fields : 0;
   return (
     <aside className={`inspector video${big ? ' big' : ''}`} aria-label="Analog video">
@@ -74,7 +76,7 @@ export function VideoPanel(p: TapPanelProps) {
       <canvas ref={ref} className={locked ? 'pic' : 'pic idle'} style={{ aspectRatio: '4 / 3' }} />
       {locked ? (
         <p className="note">
-          {String(s?.std || '')} · {s?.colour ? 'colour' : 'black and white'} · {lock} % of lines locked · {fields.toFixed(0)} fields/s
+          {String(s?.std || '')} · {s?.colour ? 'colour' : 'black and white'} · {held ? 'weak signal, held' : `${lock} % of lines locked`} · {fields.toFixed(0)} fields/s
           {s?.dropped ? ` · ${s.dropped} banks skipped (the decoder fell behind)` : ''}
         </p>
       ) : s?.state === 'error' ? (

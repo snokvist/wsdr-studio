@@ -96,6 +96,8 @@ public:
               {"std", s.acquiring ? "" : s.std_name},
               {"colour", !s.acquiring && s.colour},
               {"lock", s.acquiring ? 0.0 : s.lock_recent},
+              {"held", !s.acquiring && s.holding},
+              {"coasted", s.fields_coasted},
               {"fields", now > _t0 ? (_fields - _fields_at) / (now - _t0) : 0.0}};
     _fields_at = _fields;
     _t0 = now;
@@ -104,6 +106,10 @@ public:
 
 private:
   void field(const kp::Frame &f) {
+    // Whole fields only: with kepyur's low-latency strips (PictureOpts::strips, not asked for here) a field
+    // would come in parts, the lines below the newest part still the field before's.
+    if (!f.finished())
+      return;
     const kp::DecoderStats s = _fe.stats();
     _fields++;
     _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));

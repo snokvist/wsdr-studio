@@ -263,3 +263,19 @@ spans the panel says so, and when the transmitter is not inside the span it says
    the front end's response above 5885 MHz; the mark's frequency against the VTX's set channel.
 3. **Cross-check** with SDRangel's ATV demodulator.
 4. **Sound,** through a second tap kind or the video tap's params.
+5. **The new decoder's cost in the app.** Measure the video tap's CPU on an 8812BU at 20 and 40 MS/s with
+   kepyur v0.0.2's decoder (the figures above are the decoder before), on a clean signal and on a weak one
+   (its channel filter is in while the sync is noisy: about 82 ms per second of signal more on a phone).
+6. **The comb filter as a tap param.** kepyur's whole-line comb filter (`PictureOpts::comb`) keeps the fine
+   detail and takes the rainbow fringes off it and off OSD text, for about an eighth more of the decoder's
+   time; off by default in kepyur too. It is chosen when the decoder is made, so a change builds a new one.
+7. **Low latency.** kepyur can send each field in strips of 32 lines as they are drawn
+   (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
+   the parts); strips would need a binary frame that carries a band of lines and a page that draws them into
+   the field before.
+8. **A dropout on the screen.** Through a dropout the decoder coasts for as long as the lock had lasted (up to
+   5 s), giving fields of snow while the status stays "locked". The status has `coasted` (fields begun
+   without their vertical sync); the panel could say "coasting" when it climbs, or the tap could pass
+   `DecoderOpts::coast_s` as a param.
+9. **HDZero** as a second tap kind: kepyur's `native/dsp/hdz/` (about 2 400 lines, C++20 and the standard
+   library only; 40 MS/s in, 960 × 720 RGBX and its OSD out, about 2 × real time on one desktop core).
