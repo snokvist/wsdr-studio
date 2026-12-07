@@ -237,13 +237,15 @@ spans the panel says so, and when the transmitter is not inside the span it says
 
 - **The decoder** is [kepyur](https://github.com/gilankpam/kepyur)'s (Gilang's Android analog FPV
   receiver on the same adapters), vendored unchanged in `third_party/kepyur/` (its README there): a DC
-  block and mixer to the carrier, a halfband to 20 MS/s, the FM discriminator, line and field sync, and
-  the colour decoder. kepyur measured it on a real R4 NTSC transmitter: 96.5 % of lines locked, the
-  picture holding to about 5 dB CNR.
+  block and mixer to the carrier, a halfband to 20 MS/s, a channel filter while the sync is noisy, the FM
+  discriminator, line and field sync that hold through a weak signal and coast through a dropout, and the
+  colour decoder. Since kepyur v0.0.2 (2026-12-05) it is fpvDROID's decoder with kepyur's speedups: on
+  kepyur's real R4 NTSC recording with noise added to 4 dB CNR, 176 of 175 frames where the decoder before
+  gave 50.
 - **In the app** it is the first *tap* (`src/tap.h`): a decoder that follows one signal in a view's
-  samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 240 at
+  samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 242 at
   60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields).
-- **Measured** (2026-11-18): `fpv_sim.py` recordings, NTSC and PAL at 40 MS/s: 96.6 / 97.6 % of lines
+- **Measured** (2026-11-18, with kepyur's decoder before v0.0.2): `fpv_sim.py` recordings, NTSC and PAL at 40 MS/s: 96.6 / 97.6 % of lines
   locked, colour, no lock losses; `test_core` checks NTSC at 40 MS/s and PAL at 20 MS/s synthesised in
   C++. Live on an 8812BU (no transmitter: the decoder searching): about 0.6 of a core at 40 MS/s and 0.3
   at 20 MS/s on top of the rest, with the Wi-Fi finder still dropping nothing on a busy channel 36.

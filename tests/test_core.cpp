@@ -1888,7 +1888,7 @@ static void test_tap() {
 }
 
 // The video tap: analog video (FmVideo) to pictures. NTSC at 40 MS/s and PAL at 20 MS/s: locked, its
-// standard told, fields at their rate in order, each a field (720 x 240 / 288) with the picture's bright
+// standard told, fields at their rate in order, each a field (720 x 242 / 288) with the picture's bright
 // sky above its darker ground; encode_video's chroma: a red picture has U below and V above 128.
 static void test_video_tap() {
   struct Case {
@@ -1919,7 +1919,7 @@ static void test_video_tap() {
       continue;
     DecodedVideo v;
     CHECK(decode_video(got.back().data(), got.back().size(), v));
-    CHECK(v.slot == 0 && v.watch == 0 && v.width == 720 && v.height == (c.ntsc ? 240 : 288) && v.pal == !c.ntsc && v.lock > 0.9);
+    CHECK(v.slot == 0 && v.watch == 0 && v.width == 720 && v.height == (c.ntsc ? 242 : 288) && v.pal == !c.ntsc && v.lock > 0.9);
     DecodedVideo v0;
     CHECK(decode_video(got.front().data(), got.front().size(), v0) && v.seq == v0.seq + got.size() - 1 && v.t >= v0.t);
     double top = 0, bottom = 0;
