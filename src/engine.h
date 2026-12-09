@@ -216,6 +216,7 @@ private:
   std::atomic<uint64_t> _rec_id{0};               // counts recordings: stale stop requests are ignored
   std::atomic<uint64_t> _seen_restarts{0};        // poll(): stream faults logged so far (this receiver)
   std::atomic<uint64_t> _seen_reopens{0};         // poll(): in-place re-opens logged so far (this receiver)
+  std::atomic<uint64_t> _seen_drops{0}, _seen_stale{0}; // poll(): dropped / stale banks logged so far (this receiver)
   std::atomic<bool> _rec_stop_requested{false}, _lost_requested{false};
 
   mutable std::mutex _sm; // status strings

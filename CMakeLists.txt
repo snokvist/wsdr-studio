@@ -24,10 +24,11 @@ find_package(Threads REQUIRED)
 
 # kepyur's analog video decoder: its native/dsp/ vendored unchanged, with its own source list
 # (third_party/kepyur/README.md). Not on the include path: its video.h would shadow src/video.h;
-# src/video.cpp includes it by path. Built as kepyur builds it (-O3 -ffast-math).
+# src/video.cpp includes it by path. Built as kepyur builds it (-ffast-math; -O3 but in Debug, so it can be
+# stepped through there).
 include(third_party/kepyur/sources.cmake)
 add_library(kepyur STATIC ${KEPYUR_DSP_SOURCES})
-target_compile_options(kepyur PRIVATE -O3 -ffast-math)
+target_compile_options(kepyur PRIVATE -ffast-math $<$<NOT:$<CONFIG:Debug>>:-O3>)
 # Monocypher, vendored unchanged (third_party/monocypher/README): X25519 for node pairing (src/lan_auth.cpp)
 add_library(monocypher STATIC third_party/monocypher/monocypher.c)
 
