@@ -165,6 +165,18 @@ void Engine::poll() {
                  static_cast<unsigned long long>(st.reopens));
     _seen_reopens = st.reopens;
   }
+  // (banks a run dropped instead of restarting: the host collected them too late; stale: sent before the
+  // ADC had rewritten all of the bank)
+  if (st.drops > _seen_drops) {
+    std::fprintf(stderr, "wsdr-studiod: stream %d: %llu banks dropped, collected too late (%llu since open)\n", _slot,
+                 static_cast<unsigned long long>(st.drops - _seen_drops), static_cast<unsigned long long>(st.drops));
+    _seen_drops = st.drops;
+  }
+  if (st.stale > _seen_stale) {
+    std::fprintf(stderr, "wsdr-studiod: stream %d: %llu stale banks (%llu since open)\n", _slot,
+                 static_cast<unsigned long long>(st.stale - _seen_stale), static_cast<unsigned long long>(st.stale));
+    _seen_stale = st.stale;
+  }
   if (!st.running && (st.state == wsdr::RxState::Lost || st.state == wsdr::RxState::Error) &&
       !_lost_requested.exchange(true))
     submit({{"cmd", "_lost"}}, nullptr);
@@ -695,6 +707,8 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
     _rx = std::move(r);
     _seen_restarts = 0; // (the counts are per receiver)
     _seen_reopens = 0;
+    _seen_drops = 0;
+    _seen_stale = 0;
   }
   _cb.event(caps());
   _cb.event(settings());
@@ -897,7 +911,8 @@ json Engine::status() const {
     const wsdr::RxStatus st = r->status();
     j["rx"] = {{"state", wsdr::rx_state_name(st.state)}, {"banks", st.banks}, {"restarts", st.restarts}, {"settling", st.settling},
                {"channel", st.channel}, {"width", st.width}, {"centre", st.centre_hz}, {"fs", st.fs},
-               {"gapped", st.gapped}, {"error", st.error}, {"reopens", st.reopens}};
+               {"gapped", st.gapped}, {"error", st.error}, {"reopens", st.reopens},
+               {"drops", st.drops}, {"stale", st.stale}};
     if (st.step >= 0)
       j["rx"]["sweep"] = {{"step", st.step}, {"pass", st.pass}};
     wsdr::RxSettings v;
