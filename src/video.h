@@ -9,8 +9,10 @@
 //   server monotonic)   24 f32 lock (locked fraction of the recent lines)   28 u32 seq
 //   off 32 u8 Y[width * height], then U and V, each u8[(width / 2) * (height / 2)] (BT.601, full range,
 //   chroma 128 = none)
-// Status fields: "state" ("searching" / "locked"), "std" ("NTSC" / "PAL" once locked), "colour", "lock",
-// "fields" (a second).
+// Status fields: "state" ("searching" / "locked"), "std" ("NTSC" / "PAL" once locked), "colour", "lock"
+// (the fraction of recent lines that found their own sync pulse), "held" (the signal is too weak for that:
+// the decoder holds the line grid by the fold of many lines, and "lock" says little), "coasted" (fields begun
+// without their vertical sync, since the decoder was made), "fields" (a second).
 #pragma once
 
 #include <cstdint>

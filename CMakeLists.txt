@@ -22,9 +22,12 @@ find_package(nlohmann_json 3 REQUIRED)
 find_package(Boost 1.74 REQUIRED CONFIG COMPONENTS headers)
 find_package(Threads REQUIRED)
 
-# kepyur's analog video decoder, vendored unchanged (third_party/kepyur/README.md)
-# (not on the include path: its video.h would shadow src/video.h; src/video.cpp includes it by path)
-add_library(kepyur STATIC third_party/kepyur/video.cpp third_party/kepyur/log.cpp)
+# kepyur's analog video decoder: its native/dsp/ vendored unchanged, with its own source list
+# (third_party/kepyur/README.md). Not on the include path: its video.h would shadow src/video.h;
+# src/video.cpp includes it by path. Built as kepyur builds it (-O3 -ffast-math).
+include(third_party/kepyur/sources.cmake)
+add_library(kepyur STATIC ${KEPYUR_DSP_SOURCES})
+target_compile_options(kepyur PRIVATE -O3 -ffast-math)
 # Monocypher, vendored unchanged (third_party/monocypher/README): X25519 for node pairing (src/lan_auth.cpp)
 add_library(monocypher STATIC third_party/monocypher/monocypher.c)
 

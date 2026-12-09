@@ -1888,8 +1888,9 @@ static void test_tap() {
 }
 
 // The video tap: analog video (FmVideo) to pictures. NTSC at 40 MS/s and PAL at 20 MS/s: locked, its
-// standard told, fields at their rate in order, each a field (720 x 240 / 288) with the picture's bright
-// sky above its darker ground; encode_video's chroma: a red picture has U below and V above 128.
+// standard told, fields at their rate in order, each a field (720 x 242 / 288) with the picture's bright
+// sky above its darker ground, not held; a weak signal held; encode_video's chroma: a red picture has U
+// below and V above 128.
 static void test_video_tap() {
   struct Case {
     bool ntsc;
@@ -1909,7 +1910,8 @@ static void test_video_tap() {
       dec->feed(x.data(), x.size());
     }
     const nlohmann::json s = dec->stats();
-    const bool ok = s["state"] == "locked" && s["std"] == (c.ntsc ? "NTSC" : "PAL") && s["lock"].get<double>() > 0.9;
+    const bool ok = s["state"] == "locked" && s["std"] == (c.ntsc ? "NTSC" : "PAL") && s["lock"].get<double>() > 0.9 &&
+                    s["held"] == false && s["coasted"].is_number();
     CHECK(ok);
     // ~0.3 s of fields, less the acquisition
     CHECK(got.size() >= (c.ntsc ? 9u : 7u) && got.size() <= (c.ntsc ? 19u : 16u));
@@ -1919,7 +1921,7 @@ static void test_video_tap() {
       continue;
     DecodedVideo v;
     CHECK(decode_video(got.back().data(), got.back().size(), v));
-    CHECK(v.slot == 0 && v.watch == 0 && v.width == 720 && v.height == (c.ntsc ? 240 : 288) && v.pal == !c.ntsc && v.lock > 0.9);
+    CHECK(v.slot == 0 && v.watch == 0 && v.width == 720 && v.height == (c.ntsc ? 242 : 288) && v.pal == !c.ntsc && v.lock > 0.9);
     DecodedVideo v0;
     CHECK(decode_video(got.front().data(), got.front().size(), v0) && v.seq == v0.seq + got.size() - 1 && v.t >= v0.t);
     double top = 0, bottom = 0;
@@ -1934,6 +1936,24 @@ static void test_video_tap() {
     CHECK(top > bottom + 40);
     if (std::getenv("TEST_VERBOSE"))
       std::printf("  (video tap: top Y %.0f, bottom Y %.0f)\n", top, bottom);
+  }
+  // A weak signal (NTSC at 3 dB CNR): the decoder holds the line grid by the fold of the lines, still locked
+  // and giving fields at their rate, and the status says it is held.
+  {
+    FmVideo gen(true, 40e6, 4e6, 8e6, 1, 3);
+    size_t n = 0;
+    auto dec = video_tap().make(40e6, 4e6, nlohmann::json::object(), [&](std::vector<uint8_t> &&) { n++; });
+    std::vector<std::complex<float>> x(8192);
+    for (uint64_t done = 0; done < static_cast<uint64_t>(1.5 * 40e6); done += x.size()) {
+      gen.fill(x.data(), x.size());
+      for (auto &v : x)
+        v *= 1000.f;
+      dec->feed(x.data(), x.size());
+    }
+    const nlohmann::json s = dec->stats();
+    CHECK(s["state"] == "locked" && s["held"] == true && n >= 70);
+    if (s["held"] != true || std::getenv("TEST_VERBOSE"))
+      std::printf("  (video tap, weak: %s, %zu fields)\n", s.dump().c_str(), n);
   }
   std::vector<uint8_t> red(720 * 480 * 4);
   for (size_t i = 0; i < red.size(); i += 4)

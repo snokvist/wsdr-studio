@@ -237,13 +237,15 @@ spans the panel says so, and when the transmitter is not inside the span it says
 
 - **The decoder** is [kepyur](https://github.com/gilankpam/kepyur)'s (Gilang's Android analog FPV
   receiver on the same adapters), vendored unchanged in `third_party/kepyur/` (its README there): a DC
-  block and mixer to the carrier, a halfband to 20 MS/s, the FM discriminator, line and field sync, and
-  the colour decoder. kepyur measured it on a real R4 NTSC transmitter: 96.5 % of lines locked, the
-  picture holding to about 5 dB CNR.
+  block and mixer to the carrier, a halfband to 20 MS/s, a channel filter while the sync is noisy, the FM
+  discriminator, line and field sync that hold through a weak signal and coast through a dropout, and the
+  colour decoder. Since kepyur v0.0.2 (2026-12-05) it is fpvDROID's decoder with kepyur's speedups: on
+  kepyur's real R4 NTSC recording with noise added to 4 dB CNR, 176 of 175 frames where the decoder before
+  gave 50.
 - **In the app** it is the first *tap* (`src/tap.h`): a decoder that follows one signal in a view's
-  samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 240 at
+  samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 242 at
   60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields).
-- **Measured** (2026-11-18): `fpv_sim.py` recordings, NTSC and PAL at 40 MS/s: 96.6 / 97.6 % of lines
+- **Measured** (2026-11-18, with kepyur's decoder before v0.0.2): `fpv_sim.py` recordings, NTSC and PAL at 40 MS/s: 96.6 / 97.6 % of lines
   locked, colour, no lock losses; `test_core` checks NTSC at 40 MS/s and PAL at 20 MS/s synthesised in
   C++. Live on an 8812BU (no transmitter: the decoder searching): about 0.6 of a core at 40 MS/s and 0.3
   at 20 MS/s on top of the rest, with the Wi-Fi finder still dropping nothing on a busy channel 36.
@@ -261,3 +263,19 @@ spans the panel says so, and when the transmitter is not inside the span it says
    the front end's response above 5885 MHz; the mark's frequency against the VTX's set channel.
 3. **Cross-check** with SDRangel's ATV demodulator.
 4. **Sound,** through a second tap kind or the video tap's params.
+5. **The new decoder's cost in the app.** Measure the video tap's CPU on an 8812BU at 20 and 40 MS/s with
+   kepyur v0.0.2's decoder (the figures above are the decoder before), on a clean signal and on a weak one
+   (its channel filter is in while the sync is noisy: about 82 ms per second of signal more on a phone).
+6. **The comb filter as a tap param.** kepyur's whole-line comb filter (`PictureOpts::comb`) keeps the fine
+   detail and takes the rainbow fringes off it and off OSD text, for about an eighth more of the decoder's
+   time; off by default in kepyur too. It is chosen when the decoder is made, so a change builds a new one.
+7. **Low latency.** kepyur can send each field in strips of 32 lines as they are drawn
+   (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
+   the parts); strips would need a binary frame that carries a band of lines and a page that draws them into
+   the field before.
+8. **A dropout on the screen.** Through a dropout the decoder coasts for as long as the lock had lasted (up to
+   5 s), giving fields of snow while the status stays "locked". The status has `coasted` (fields begun
+   without their vertical sync); the panel could say "coasting" when it climbs, or the tap could pass
+   `DecoderOpts::coast_s` as a param.
+9. **HDZero** as a second tap kind: kepyur's `native/dsp/hdz/` (about 2 400 lines, C++20 and the standard
+   library only; 40 MS/s in, 960 × 720 RGBX and its OSD out, about 2 × real time on one desktop core).
