@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 
+#include "../third_party/kepyur/biquad.h"
 #include "../third_party/kepyur/video.h"
 #include "protocol.h"
 
@@ -78,16 +79,37 @@ bool decode_video(const uint8_t *p, size_t n, DecodedVideo &o) {
   return true;
 }
 
+bool ntsc_notch(kp::Biquad &b, double fs) {
+  if (kNotchHz * (1 + 0.5 / kNotchQ) >= fs / 2) // (5 MHz and half its width again, 5.6, must be below fs / 2)
+    return false;
+  b.notch(kNotchHz, fs, kNotchQ);
+  return true;
+}
+
 namespace {
 // kepyur's FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
-// sync and colour decoder; each field goes to the page as it is finished.
+// [NTSC: the 5 MHz notch, ntsc_notch()], sync and colour decoder; each field goes to the page as it is
+// finished.
 class VideoDecoder : public TapDecoder {
 public:
   VideoDecoder(double fs, double shift_hz, const BinarySink &out)
       : _out(out), _t0(now_s()),
-        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}) {}
+        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}) {
+    _notch_ok = ntsc_notch(_notch, _fe.fs_demod());
+  }
 
-  void feed(const std::complex<float> *x, size_t n) override { _fe.feed(x, n); }
+  // FrontEnd::feed is demod() then decode(): the notch goes between them, on the discriminator output. On
+  // while the decoder's last field was NTSC (a field late after a lock: the notch is no help to the sync).
+  void feed(const std::complex<float> *x, size_t n) override {
+    _fe.demod(x, n, _d);
+    if (_notch_ok && _ntsc) {
+      kp::Biquad b = _notch; // (a copy: its state in registers, not reloaded after each sample's store)
+      for (float &v : _d)
+        v = b.run(v);
+      _notch = b;
+    }
+    _fe.decode(_d);
+  }
 
   json stats() const override {
     const kp::DecoderStats s = _fe.stats();
@@ -106,6 +128,7 @@ public:
 
 private:
   void field(const kp::Frame &f) {
+    _ntsc = f.std == &kp::kNtsc;
     // Whole fields only: with kepyur's low-latency strips (PictureOpts::strips, not asked for here) a field
     // would come in parts, the lines below the newest part still the field before's.
     if (!f.finished())
@@ -120,6 +143,9 @@ private:
   uint64_t _fields = 0;
   mutable uint64_t _fields_at = 0;
   mutable double _t0;
+  std::vector<float> _d; // discriminator output, MHz
+  kp::Biquad _notch;
+  bool _notch_ok = false, _ntsc = false;
   kp::FrontEnd _fe; // (last: its sink uses the members above)
 };
 } // namespace

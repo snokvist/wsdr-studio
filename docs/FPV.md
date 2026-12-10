@@ -245,6 +245,12 @@ spans the panel says so, and when the transmitter is not inside the span it says
 - **In the app** it is the first *tap* (`src/tap.h`): a decoder that follows one signal in a view's
   samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 242 at
   60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields).
+- **NTSC's 5 MHz notch** (`src/video.h`): one biquad (Q 4) on the discriminator output while the
+  picture is NTSC. It is for wifi-sdr's experimental FM video transmitter (an 8812BU, `tx_research/fmvideo`),
+  whose 5 MS/s steps put a 5 MHz ripple on every level. On two captures of it the burst's phase error
+  drops by a quarter (0.14-0.15 to 0.11-0.12 rad) and the texture on white by 15-22 %; lock and hue are
+  unchanged. A real transmitter has nothing at 5 MHz: the notch costs NTSC's colour 0.3 dB at the
+  subcarrier, and the luma is low-passed to 3 MHz anyway. PAL's colour (4.43 MHz) is left alone.
 - **Measured** (2026-11-18, with kepyur's decoder before v0.0.2): `fpv_sim.py` recordings, NTSC and PAL at 40 MS/s: 96.6 / 97.6 % of lines
   locked, colour, no lock losses; `test_core` checks NTSC at 40 MS/s and PAL at 20 MS/s synthesised in
   C++. Live on an 8812BU (no transmitter: the decoder searching): about 0.6 of a core at 40 MS/s and 0.3

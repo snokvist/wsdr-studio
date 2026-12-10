@@ -13,6 +13,14 @@
 // (the fraction of recent lines that found their own sync pulse), "held" (the signal is too weak for that:
 // the decoder holds the line grid by the fold of many lines, and "lock" says little), "coasted" (fields begun
 // without their vertical sync, since the decoder was made), "fields" (a second).
+//
+// NTSC goes through a 5 MHz notch on the discriminator output (ntsc_notch). wifi-sdr's experimental FM video
+// transmitter (an 8812BU's TX LO leak, tx_research/fmvideo) steps its carrier at 5 MS/s and holds each step,
+// so every level carries a 5 MHz ripple of about twice its distance from the carrier. With the sync tip on
+// the carrier, as analog goggles want it, white is far from it and the ripple is large: the colour mixer
+// turns it into 1.42 MHz, which unsettles the burst and puts a texture on bright parts. A real transmitter has
+// nothing there: the notch costs NTSC's colour 0.3 dB at 3.58 MHz and 0.9 dB at 4.2, and the luma is
+// low-passed to 3 MHz anyway. Not PAL: its colour, at 4.43 MHz, would lose 1.7 dB.
 #pragma once
 
 #include <cstdint>
@@ -22,6 +30,7 @@
 
 namespace kp {
 struct Frame;
+struct Biquad;
 }
 
 namespace studio {
@@ -43,5 +52,10 @@ struct DecodedVideo {
   const uint8_t *y = nullptr, *u = nullptr, *v = nullptr;
 };
 bool decode_video(const uint8_t *p, size_t n, DecodedVideo &out); // tests
+
+// The notch: one biquad, kNotchHz at Q kNotchQ (-3 dB from 4.6 to 5.4 MHz). b made for the discriminator's
+// rate fs (20 MS/s: FrontEnd halves 40); false, b untouched, when the notch would not fit below fs / 2.
+constexpr double kNotchHz = 5e6, kNotchQ = 4;
+bool ntsc_notch(kp::Biquad &b, double fs);
 
 } // namespace studio
