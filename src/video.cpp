@@ -79,31 +79,24 @@ bool decode_video(const uint8_t *p, size_t n, DecodedVideo &o) {
   return true;
 }
 
-bool ntsc_notch(kp::Biquad &b, double fs) {
-  if (kNotchHz * (1 + 0.5 / kNotchQ) >= fs / 2) // (5 MHz and half its width again, 5.6, must be below fs / 2)
-    return false;
-  b.notch(kNotchHz, fs, kNotchQ);
-  return true;
-}
-
 namespace {
 // kepyur's FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
-// [NTSC: the 5 MHz notch, ntsc_notch()], sync and colour decoder; each field goes to the page as it is
-// finished.
+// [NTSC: a 5 MHz notch], sync and colour decoder; each field goes to the page as it is finished.
+// The notch is for wifi-sdr's FM video transmitter (tx_research/fmvideo), whose 5 MS/s steps leave a 5 MHz
+// ripple; it costs NTSC's colour 0.3 dB, and PAL is left alone (-1.7 dB at 4.43 MHz): docs/FPV.md.
 class VideoDecoder : public TapDecoder {
 public:
   VideoDecoder(double fs, double shift_hz, const BinarySink &out)
       : _out(out), _t0(now_s()),
         _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}) {
-    _notch_ok = ntsc_notch(_notch, _fe.fs_demod());
+    _notch.notch(5e6, _fe.fs_demod(), 4); // (fs_demod: 20 MS/s, from 20 or 40)
   }
 
-  // FrontEnd::feed is demod() then decode(): the notch goes between them, on the discriminator output. On
-  // while the decoder's last field was NTSC (a field late after a lock: the notch is no help to the sync).
+  // The notch between demod() and decode() (FrontEnd::feed is the two); on while the last field was NTSC.
   void feed(const std::complex<float> *x, size_t n) override {
     _fe.demod(x, n, _d);
-    if (_notch_ok && _ntsc) {
-      kp::Biquad b = _notch; // (a copy: its state in registers, not reloaded after each sample's store)
+    if (_ntsc) {
+      kp::Biquad b = _notch; // (in registers)
       for (float &v : _d)
         v = b.run(v);
       _notch = b;
@@ -145,7 +138,7 @@ private:
   mutable double _t0;
   std::vector<float> _d; // discriminator output, MHz
   kp::Biquad _notch;
-  bool _notch_ok = false, _ntsc = false;
+  bool _ntsc = false;
   kp::FrontEnd _fe; // (last: its sink uses the members above)
 };
 } // namespace

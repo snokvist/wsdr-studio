@@ -33,7 +33,6 @@
 #include "video.h"
 #include "vendor_frames.h"
 #include "wifi.h"
-#include "../third_party/kepyur/biquad.h"
 #include "../third_party/kepyur/video.h"
 #include <atomic>
 #include <mutex>
@@ -1329,7 +1328,7 @@ static void test_signals() {
 // `pre_lo` below `pre_fc`, `pre_hi` well above). FM as a transmitter sends it: `dev_pp` Hz from sync tip
 // to white, sync at the low end (sgn 1) or the high end (-1), the long-term mean frequency at `off_hz`
 // from the centre, amplitude `amp`; complex noise at `cnr_db` in 20 MHz (relative to amplitude 1).
-// `ripple`: wifi-sdr's FM video transmitter (video.h): a 5 MHz ripple on each level of `ripple` times its
+// `ripple`: wifi-sdr's FM video transmitter (video.cpp): a 5 MHz ripple on each level of `ripple` times its
 // height above the sync tip.
 struct FmVideo {
   bool ntsc;
@@ -1896,8 +1895,8 @@ static void test_tap() {
 // The video tap: analog video (FmVideo) to pictures. NTSC at 40 MS/s and PAL at 20 MS/s: locked, its
 // standard told, fields at their rate in order, each a field (720 x 242 / 288) with the picture's bright
 // sky above its darker ground, not held; NTSC with the 5 MHz ripple of wifi-sdr's FM video transmitter no
-// more coloured than without it (the notch); a weak signal held; the notch's response; encode_video's
-// chroma: a red picture has U below and V above 128.
+// more coloured than without it (the notch); a weak signal held; encode_video's chroma: a red picture has U
+// below and V above 128.
 static void test_video_tap() {
   struct Case {
     bool ntsc;
@@ -1943,7 +1942,7 @@ static void test_video_tap() {
     top /= (v.height / 4) * 520.0;
     bottom /= (v.height - v.height / 2 - 1) * 520.0;
     CHECK(top > bottom + 40);
-    // The colour in the picture's flat sky (U, V off 128): with the 5 MHz ripple (video.h) as without it,
+    // The colour in the picture's flat sky (U, V off 128): with the 5 MHz ripple (video.cpp) as without it,
     // the notch taking it out (without the notch: 47 against 10).
     double chroma = 0;
     for (int r = 0; r < v.height / 8; r++)
@@ -1975,28 +1974,6 @@ static void test_video_tap() {
     CHECK(s["state"] == "locked" && s["held"] == true && n >= 70);
     if (s["held"] != true || std::getenv("TEST_VERBOSE"))
       std::printf("  (video tap, weak: %s, %zu fields)\n", s.dump().c_str(), n);
-  }
-  // The notch itself (ntsc_notch) at the decoder's 20 MS/s: a 5 MHz tone gone, NTSC's colour subcarrier
-  // kept (-0.3 dB); none at 10 MS/s, where 5 MHz is Nyquist.
-  {
-    kp::Biquad b;
-    CHECK(ntsc_notch(b, 20e6) && !ntsc_notch(b, 10e6));
-    const auto gain = [](double f) {
-      kp::Biquad q;
-      ntsc_notch(q, 20e6);
-      double in = 0, out = 0;
-      for (int i = 0; i < 20000; i++) {
-        const auto x = static_cast<float>(std::sin(2 * M_PI * f / 20e6 * i));
-        const float y = q.run(x);
-        if (i >= 10000)
-          in += x * x, out += y * y;
-      }
-      return std::sqrt(out / in);
-    };
-    const double g5 = gain(5e6), gsc = gain(315e6 / 88), g1 = gain(1e6);
-    CHECK(g5 < 0.01 && gsc > 0.96 && gsc < 0.98 && g1 > 0.99);
-    if (std::getenv("TEST_VERBOSE"))
-      std::printf("  (ntsc notch: 5 MHz x%.4f, 3.58 MHz x%.3f, 1 MHz x%.3f)\n", g5, gsc, g1);
   }
   std::vector<uint8_t> red(720 * 480 * 4);
   for (size_t i = 0; i < red.size(); i += 4)
