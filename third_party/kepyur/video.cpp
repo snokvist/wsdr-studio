@@ -44,8 +44,8 @@ public:
       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
         drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour),
         comb(picture.load(std::memory_order_relaxed).comb), burst(o.hold), filt(fs, o.colour),
-        hold(fs, o.coast ? o.coast_s : 0) {
-    acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
+        flip(fs), hold(fs, o.coast ? o.coast_s : 0) {
+    acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();
   }
@@ -116,6 +116,9 @@ public:
       }
       med_b = lp[pn], med_a = lp[pn + 1];
       if (o.hold) sync_ring.put(n, mb, pn);
+      // (forced upside down, there is no other way up to acquire it)
+      if (!o.force_invert)
+        if (const std::optional<UpsideDown::Scores> s = flip.feed(mb, pn, poor(), levels.sign)) upside_down(*s);
       for (size_t k = 0; k < pn;) {
         k += quiet_run(mb + k, pn - k);
         if (k < pn) track(mb[k++]);
@@ -171,9 +174,10 @@ private:
   std::optional<FieldStart> pending_start;  // a field start found, which waits for the lines after it (close_line)
   FieldRhythm rhythm;  // fpvDROID: the vertical flywheel (DecoderOpts::flywheel): where a field is due to begin
   uint64_t fields_coasted = 0, starts_put_right = 0;
-  std::vector<float> acq;
+  std::vector<float> acq;  // acquisition's stretch of the sync path (kAcqS)
   size_t acq_n = 0;
   bool acquiring = true;
+  UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
   std::vector<uint8_t> fieldA, fieldB, frame;
   Deinterlacer deint;
   bool haveA = false, haveB = false;
@@ -365,31 +369,44 @@ private:
 
   // fpvDROID: lost when fewer than 40 % of the last ~2 fields' lines found their hsync (a healthy picture
   // locks ~90 %: only the vertical interval freewheels). The spike used the ratio since acquisition. With the
-  // hold, which takes such a signal over long before: when the fold has not shown the hsync for half a second,
-  // or coasting for as long as the lock had lasted (LineHold::lost).
+  // hold, which takes such a signal over long before: when nothing has shown the grid to be right for half a
+  // second, neither the lines' own hsyncs nor the fold, or coasting for as long as the lock had lasted
+  // (LineHold::lost), whether the fold holds the grid or not, and however often it was re-phased meanwhile.
   void check_lost() {
-    if (hold.holding()) {  // the fold has the say
+    if (o.hold) {
       if (hold.lost(T, lines)) {
-        losses++;
-        KP_LOGI("video: lost lock (no hsync in the fold for %.1f s), re-acquiring", hold.silent_s(T));
+        KP_LOGI("video: lost lock (nothing has shown the line grid right for %.1f s, %s), re-acquiring",
+                hold.unsure_s(T), hold.holding() ? "held by the fold" : "not held");
         restart_acquisition();
       }
       return;
     }
-    // (with the hold, a signal whose lines do not find their hsync is one for the fold before it gets here)
-    if (o.hold && lines >= 64) return;
     const int window = std::min(kRecent, 2 * std_->field_lines);
     if (recent_n < window) return;
     if (recent_locked * 10 < recent_n * 4) {
-      losses++;
       KP_LOGI("video: lost lock (%d/%d recent lines), re-acquiring", recent_locked, recent_n);
       restart_acquisition();
     }
   }
 
+  // The lock is poor: fewer than half of the lines lately found their hsync (256 lines at least since the
+  // acquisition). Not while acquiring.
+  bool poor() const { return recent_n >= 256 && 2 * recent_locked < recent_n; }
+
+  // The signal is plainly the other way up from how it was acquired (UpsideDown): it is acquired again.
+  void upside_down(const UpsideDown::Scores &s) {
+    KP_LOGI("video: lost lock (upside down: the signal scores %.2f the other way up, %.2f the way it was acquired), "
+            "re-acquiring",
+            s.other, s.own);
+    restart_acquisition();
+  }
+
+  // The lock is lost: the signal is acquired again.
   void restart_acquisition() {
+    losses++;
     acquiring = true;
     acq_n = 0;
+    flip.restart();
     lines = lines_locked = 0;
     cur_field = -1;
     field_strips = false;
@@ -411,19 +428,18 @@ private:
 
   // acquisition: pick polarity + levels + line period from a 60 ms buffer
   void acquire() {
-    float best = 0, bt = 0, bb = 0, bs = 0;
+    float best = 0, bs = 0;
+    LevelPair bl{};
     for (float sgn : {+1.f, -1.f}) {
       if (o.force_invert && sgn > 0) continue;
-      float t, b;
-      if (!levels.survey(acq, acq_n, sgn, t, b)) continue;
-      const std::optional<PulseScore> ps = score_pulses(acq, acq_n, fs, sgn, 0.5f * (t + b));
+      const std::optional<PulseScore> ps = score_pulses(acq, acq_n, fs, sgn);
       if (!ps) continue;
-      KP_LOGD("video acq: sign %+.0f tip %.2f blank %.2f, %zu pulses, score %.2f", sgn, t, b, ps->pulses, ps->score);
+      KP_LOGD("video acq: sign %+.0f tip %.2f blank %.2f, %zu pulses, score %.2f", sgn, ps->levels.tip,
+              ps->levels.blank, ps->pulses, ps->score);
       if (ps->score > best) {  // (so some pulses came a line apart: there is a period)
         best = ps->score;
         bs = sgn;
-        bt = t;
-        bb = b;
+        bl = ps->levels;
         const double Tus = ps->T_us;
         if (!o.std_force) {
           const VideoStd &s = std::fabs(Tus - kNtsc.T_us) < std::fabs(Tus - kPal.T_us) ? kNtsc : kPal;
@@ -433,7 +449,7 @@ private:
       }
     }
     if (best > 0.3f) {
-      levels.acquired(bs, bt, bb);
+      levels.acquired(bs, bl.tip, bl.blank);
       acquiring = false;
       line_start = -1;
       acquisitions++;
@@ -442,7 +458,7 @@ private:
       if (known && std::fabs(T - *known) < 0.25) T = *known;
       else hold.forget_period();
       KP_LOGI("video: acquired, sync %s end, tip %.2f blank %.2f MHz, line %.3f us -> %s, score %.2f",
-              bs > 0 ? "low" : "high", bt, bb, T / fs * 1e6, std_->name, best);
+              bs > 0 ? "low" : "high", bl.tip, bl.blank, T / fs * 1e6, std_->name, best);
     }
     // fpvDROID: a signal too weak for the above is acquired by the fold of its lines (acquire.h)
     if (acquiring && o.hold)

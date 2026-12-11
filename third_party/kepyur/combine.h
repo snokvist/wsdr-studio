@@ -10,6 +10,12 @@
 // same turned by any common angle: each new pair is turned to lie nearest the one in use, so an antenna without
 // a carrier (whose phase against the other is noise) cannot turn the output.
 //
+// On a weak signal both estimates can read no carrier at all for long stretches although one antenna has the
+// picture (m2m4.h has why). There the stream is one antenna alone: the one whose weak reading (WeakReading) is the
+// higher, changed over when the other's is kSwitch times that of the one in use. While a carrier is read, the
+// antenna in use is the one weighted the more, so that a fall-back starts from there. (fpvDROID f565441; A alone,
+// as it was, lost a picture that only B had.)
+//
 // select: the cleaner antenna alone instead of the weighted sum, for less work: the sums are taken over
 // each block's first kStat samples only, and the output is one antenna, its DC out, turned by one fixed angle.
 // It changes over when the other is kSwitch times cleaner, at a block's end, and the angle then turns by the
@@ -22,6 +28,8 @@
 #include <cstddef>
 #include <vector>
 
+#include "m2m4.h"
+
 namespace kp {
 
 class Combiner {
@@ -32,7 +40,8 @@ class Combiner {
   // made the combined picture worse than either antenna's. kp_replay --b prints what a recording shows.
   static constexpr double kLeadNs = 0;
   static int skew_for(double fs) { return static_cast<int>(std::lround(kLeadNs * 1e-9 * fs)); }
-  explicit Combiner(int skew, bool select = false);
+  // fs: the sample rate (what the weak reading's slow decay is timed by)
+  explicit Combiner(int skew, bool select = false, double fs = 40e6);
   int selected() const { return _sel; }           // select: the antenna in use (0 = A, 1 = B)
   unsigned long switches() const { return _switches; }
   // a, b: the same n instants of each antenna; the combined stream replaces a. State carries across calls:
@@ -55,6 +64,9 @@ class Combiner {
                                            // the other antenna's memory is read, not all of it)
   void block_done();
 
+  double _fs;
+  WeakReading _weak[2];  // combining where neither estimate reads a carrier: each antenna's weak reading ...
+  int _alone = 0;        // ... and the antenna used alone (while a carrier is read: the one weighted the more)
   int _skew;
   std::vector<cf> _bw;  // antenna B: _skew samples of history, then the chunk in hand
   const bool _select;

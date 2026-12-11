@@ -15,5 +15,8 @@ inline f4 load4(const float *p) {
 }
 inline float sum4(f4 v) { return (v[0] + v[1]) + (v[2] + v[3]); }
 inline void store4(float *p, f4 v) { __builtin_memcpy(p, &v, sizeof v); }
+// fpvDROID's names, for its code taken as it is (dc_restore.cpp)
+typedef f4 v4f;
+inline f4 all4(float x) { return f4{x, x, x, x}; }
 
 }  // namespace kp
