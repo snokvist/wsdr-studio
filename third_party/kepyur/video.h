@@ -36,7 +36,7 @@ struct LineTimes {
 struct Frame {
   const uint8_t *data;  // the whole picture, line 0 first
   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
-  const VideoStd *std;  // the analog standard (nullptr: an HDZero picture, 960 x 720)
+  const VideoStd *std;  // the analog standard (nullptr: an HDZero picture, its mode's size: 960 x 720, 720 x 536, 1440 x 1080)
   int y0 = 0, y1 = height;  // the lines that are new with this frame (unless said: all of them) ...
   LineTimes times{};    // ... and when they were taken
   bool finished() const { return y1 >= height; }

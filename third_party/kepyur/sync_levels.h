@@ -58,8 +58,9 @@ public:
   // (Not a NaN return: this is built with -ffast-math, under which a test for NaN may be compiled away.)
   bool mean(const SampleRings &R, double from, double to, float &out) const;
 
-  // Acquisition: the levels in buf[0..cnt) read with the polarity sgn; false when it shows none.
-  bool survey(const std::vector<float> &buf, size_t cnt, float sgn, float &tip_o, float &blank_o);
+  // Acquisition: the levels in buf[0..cnt) read with the polarity sgn (acquire.h: score_pulses); none when it shows
+  // none. Of the buffer alone: it uses nothing of a decoder's levels.
+  static std::optional<LevelPair> survey(const std::vector<float> &buf, size_t cnt, float sgn);
   // ... and what acquisition settled on.
   void acquired(float sgn, float tip_a, float blank_a);
   // The levels as measured another way (in the fold of many lines, with which the decoder holds a weak signal:
@@ -103,13 +104,15 @@ private:
   static constexpr int kDriftLines = 8, kScatterLines = 32;
   static constexpr float kSlideSigmas = 3;
 
-  bool from_hist(uint32_t total, float &tip_o, float &blank_o);
+  // The histograms of survey and track: kBins bins over [kLo, kHi) MHz, by the polarity.
+  static constexpr int kBins = 800;
+  static constexpr double kLo = -8, kHi = 8;
+  static std::optional<LevelPair> from_hist(const std::vector<uint32_t> &hist, uint32_t total);
   bool sliding() const;
 
   double _fs;
   bool _follow;
-  std::vector<uint32_t> _hist;  // of the samples, by the polarity, over [_hlo, _hhi) MHz
-  double _hlo = -8, _hhi = 8;
+  std::vector<uint32_t> _hist;  // track's, of every eighth sample
   int _hdec = 0;
   uint64_t _hist_count = 0;
   uint64_t _gated = 0;                // lines measured sync-gated since acquisition

@@ -2,8 +2,8 @@
 
 Every file here except this README is copied unchanged from `native/dsp/` of
 [kepyur](https://github.com/gilankpam/kepyur) by Gilang (gilankpam), the Android analog FPV receiver
-built on wifi-sdr, at commit `d805ed78b1d76bdc62dd8baff91afa691baf9f3b` (v0.0.2, 2026-12-05), without its
-`hdz/` (the HDZero decoder). kepyur is GPL-2.0 (its LICENSE), as wsdr-studio is. Since kepyur's PR #7 the
+built on wifi-sdr, at commit `43406cd0b550ceedfdcd2fff69f796376791c98a` (main after v0.0.2,
+2026-12-11), without its `hdz/` (the HDZero decoder). kepyur is GPL-2.0 (its LICENSE), as wsdr-studio is. Since kepyur's PR #7 the
 decoder is fpvDROID's (github.com/Auburn/fpvDROID, GPL-2.0, a fork of kepyur) with kepyur's speedups.
 
 It turns IQ from an analog FPV video transmitter (FM composite video) into pictures: a DC block and mixer

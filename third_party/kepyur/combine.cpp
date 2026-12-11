@@ -5,7 +5,8 @@
 
 namespace kp {
 
-Combiner::Combiner(int skew, bool select) : _skew(std::max(skew, 0)), _bw(_skew + BLOCK), _select(select) {}
+Combiner::Combiner(int skew, bool select, double fs)
+    : _fs(fs), _skew(std::max(skew, 0)), _bw(_skew + BLOCK), _select(select) {}
 
 void Combiner::process(cf *a, const cf *b, size_t n) {
   while (n > 0) {
@@ -74,7 +75,9 @@ void Combiner::block_done() {
     _dc_blocks = 0;
   }
   float g[2];
+  double b2[2], b4[2];  // this block's own moments
   for (int t = 0; t < 2; t++) {
+    b2[t] = _s2[t] / per, b4[t] = _s4[t] / per;
     _m2[t] += k * (_s2[t] / per - _m2[t]);
     _m4[t] += k * (_s4[t] / per - _m4[t]);
     // constant envelope + noise: M2 = s + n, M4 = s^2 + 4 s n + 2 n^2
@@ -102,8 +105,9 @@ void Combiner::block_done() {
     }
     return;
   }
-  // the weights this block ended on, and where the next one goes: no carrier seen on either antenna -> A alone
-  // (as with one antenna)
+  // the weights this block ended on, and where the next one goes: no carrier read on either antenna -> one alone,
+  // by the weak readings (combine.h), which are kept up on every block
+  for (int t = 0; t < 2; t++) _weak[t].block(b2[t], b4[t], _m2[t], _m4[t], BLOCK, _fs);
   _wa += float(BLOCK) * _wa_step;
   _wb += float(BLOCK) * _wb_step;
   cf wa{1, 0}, wb{};
@@ -112,6 +116,10 @@ void Combiner::block_done() {
   if (gm > 0 && c > 0) {
     wa = g[0] / gm;
     wb = (g[1] / gm) * cf(static_cast<float>(_c.real() / c), static_cast<float>(_c.imag() / c));
+    _alone = g[1] > g[0];
+  } else {
+    if (_weak[!_alone].snr() > kSwitch * _weak[_alone].snr()) _alone = !_alone;
+    if (_alone) wa = 0, wb = cf(1, 0);
   }
   // the same pair, turned to lie nearest the one in use (combine.h)
   const cf in = std::conj(_wa) * wa + std::conj(_wb) * wb;

@@ -6,7 +6,7 @@
 
 namespace kp {
 
-SyncLevels::SyncLevels(double fs, bool follow) : _fs(fs), _follow(follow), _hist(800, 0) {}
+SyncLevels::SyncLevels(double fs, bool follow) : _fs(fs), _follow(follow), _hist(kBins, 0) {}
 
 bool SyncLevels::mean(const SampleRings &R, double from, double to, float &out) const {
   const int64_t i0 = static_cast<int64_t>(from), i1 = static_cast<int64_t>(to);
@@ -17,20 +17,17 @@ bool SyncLevels::mean(const SampleRings &R, double from, double to, float &out) 
   return true;
 }
 
-bool SyncLevels::survey(const std::vector<float> &buf, size_t cnt, float sgn, float &tip_o, float &blank_o) {
-  std::fill(_hist.begin(), _hist.end(), 0);
-  const int nb = static_cast<int>(_hist.size());
+std::optional<LevelPair> SyncLevels::survey(const std::vector<float> &buf, size_t cnt, float sgn) {
+  std::vector<uint32_t> hist(kBins, 0);
   uint32_t total = 0;
   for (size_t i = 0; i < cnt; i += 4) {
     const float v = sgn * buf[i];
-    const int b = static_cast<int>((v - _hlo) / (_hhi - _hlo) * nb);
-    if (b < 0 || b >= nb) continue;
-    _hist[b]++;
+    const int b = static_cast<int>((v - kLo) / (kHi - kLo) * kBins);
+    if (b < 0 || b >= kBins) continue;
+    hist[b]++;
     total++;
   }
-  const bool ok = from_hist(total, tip_o, blank_o);
-  std::fill(_hist.begin(), _hist.end(), 0);
-  return ok;
+  return from_hist(hist, total);
 }
 
 void SyncLevels::acquired(float sgn, float tip_a, float blank_a) {
@@ -51,23 +48,22 @@ void SyncLevels::restart() {
   _gated = 0;
   _run = _gap = _fast = 0;
   _drift = _scatter = 0;
+  std::fill(_hist.begin(), _hist.end(), 0);  // (track's histogram starts empty after the next acquisition)
 }
 
 void SyncLevels::track(float m) {
   // level tracking histogram (every 8th sample), refreshed every ~40 ms
   if ((++_hdec & 7) != 0) return;
   const float v = sign * m;
-  const int nb = static_cast<int>(_hist.size());
-  const int b = static_cast<int>((v - _hlo) / (_hhi - _hlo) * nb);
-  if (b >= 0 && b < nb) {
+  const int b = static_cast<int>((v - kLo) / (kHi - kLo) * kBins);
+  if (b >= 0 && b < kBins) {
     _hist[b]++;
     _hist_count++;
   }
   if (_hist_count >= static_cast<uint64_t>(_fs * 0.04 / 8)) {
-    float t, bl;
-    if (from_hist(static_cast<uint32_t>(_hist_count), t, bl)) {
-      tip = 0.8f * tip + 0.2f * t;
-      blank = 0.8f * blank + 0.2f * bl;
+    if (const std::optional<LevelPair> lv = from_hist(_hist, static_cast<uint32_t>(_hist_count))) {
+      tip = 0.8f * tip + 0.2f * lv->tip;
+      blank = 0.8f * blank + 0.2f * lv->blank;
       thr = 0.5f * (tip + blank);
     }
     std::fill(_hist.begin(), _hist.end(), 0);
@@ -76,27 +72,27 @@ void SyncLevels::track(float m) {
 }
 
 // The two levels in the histogram: its lowest peak, and the next one far enough above it.
-bool SyncLevels::from_hist(uint32_t total, float &tip_o, float &blank_o) {
-  const int nb = static_cast<int>(_hist.size());
-  if (total < 1000) return false;
+std::optional<LevelPair> SyncLevels::from_hist(const std::vector<uint32_t> &hist, uint32_t total) {
+  const int nb = kBins;
+  if (total < 1000) return std::nullopt;
   uint32_t c = 0;
   int p0 = 0, p1 = nb - 1;
   for (int i = 0; i < nb; i++) {
-    c += _hist[i];
+    c += hist[i];
     if (c >= total * 0.005) { p0 = i; break; }
   }
   c = 0;
   for (int i = nb - 1; i >= 0; i--) {
-    c += _hist[i];
+    c += hist[i];
     if (c >= total * 0.005) { p1 = i; break; }
   }
-  if (p1 - p0 < 20) return false;
+  if (p1 - p0 < 20) return std::nullopt;
   std::vector<float> sm(nb, 0);
   for (int i = 0; i < nb; i++) {
     float s = 0;
     for (int k = -4; k <= 4; k++) {
       const int j = i + k;
-      if (j >= 0 && j < nb) s += _hist[j];
+      if (j >= 0 && j < nb) s += hist[j];
     }
     sm[i] = s / 9;
   }
@@ -113,19 +109,15 @@ bool SyncLevels::from_hist(uint32_t total, float &tip_o, float &blank_o) {
     }
     if (ok && (peaks.empty() || i - peaks.back() > dist)) peaks.push_back(i);
   }
-  if (peaks.size() < 2) return false;
-  const float bw = static_cast<float>((_hhi - _hlo) / nb);
-  const float tipv = static_cast<float>(_hlo) + (peaks[0] + 0.5f) * bw;
+  if (peaks.size() < 2) return std::nullopt;
+  const float bw = static_cast<float>((kHi - kLo) / nb);
+  const float tipv = static_cast<float>(kLo) + (peaks[0] + 0.5f) * bw;
   const float span = (p1 - p0) * bw;
   for (size_t k = 1; k < peaks.size(); k++) {
-    const float v = static_cast<float>(_hlo) + (peaks[k] + 0.5f) * bw;
-    if (v - tipv > 0.12f * span) {
-      tip_o = tipv;
-      blank_o = v;
-      return true;
-    }
+    const float v = static_cast<float>(kLo) + (peaks[k] + 0.5f) * bw;
+    if (v - tipv > 0.12f * span) return LevelPair{tipv, v};
   }
-  return false;
+  return std::nullopt;
 }
 
 // The lines lately were off the kept levels one way: by more than kSlideSigmas times what their scatter makes of

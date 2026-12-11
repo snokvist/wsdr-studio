@@ -9,7 +9,10 @@
 
 namespace kp {
 
-std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn, float thr) {
+std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn) {
+  const std::optional<LevelPair> lv = SyncLevels::survey(buf, cnt, sgn);
+  if (!lv) return std::nullopt;
+  const float thr = 0.5f * (lv->tip + lv->blank);
   std::vector<double> edges;
   bool lo = false;
   size_t ls = 0;
@@ -30,7 +33,7 @@ std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt
     const double iv = (edges[k] - edges[k - 1]) / fs * 1e6;
     if (iv > 62.5 && iv < 65.0) good.push_back(iv);
   }
-  PulseScore s{edges.size(), static_cast<float>(good.size()) / (edges.size() - 1), 0};
+  PulseScore s{*lv, edges.size(), static_cast<float>(good.size()) / (edges.size() - 1), 0};
   if (!good.empty()) {
     std::sort(good.begin(), good.end());
     s.T_us = good[good.size() / 2];
@@ -104,6 +107,32 @@ std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cn
                    tip_m / static_cast<float>(in), blank_m / static_cast<float>(in)};
   }
   return got;
+}
+
+UpsideDown::UpsideDown(double fs) : _fs(fs / kStep), _buf(static_cast<size_t>(kAcqS * fs / kStep), 0.f) {}
+
+std::optional<UpsideDown::Scores> UpsideDown::feed(const float *m, size_t cnt, bool poor, float sign) {
+  const size_t waited = static_cast<size_t>(std::min<uint64_t>(_wait, cnt));
+  _wait -= waited;
+  if (!poor) {
+    _n = 0;
+    return std::nullopt;
+  }
+  size_t i = waited + (_n > 0 ? _skip : 0);  // (a stretch begun goes on a kStep from its last sample)
+  for (; i < cnt && _n < _buf.size(); i += kStep) _buf[_n++] = m[i];
+  _skip = i - std::min(i, cnt);
+  if (_n < _buf.size()) return std::nullopt;
+  _n = 0;
+  _wait = static_cast<uint64_t>(kEveryS * _fs * kStep);
+  // as acquisition scores it (video.cpp: acquire)
+  auto score = [&](float sgn) {
+    const std::optional<PulseScore> ps = score_pulses(_buf, _buf.size(), _fs, sgn);
+    return ps ? ps->score : 0.f;
+  };
+  const Scores s{score(sign), score(-sign)};
+  KP_LOGD("video: the lock is poor: it scores %.2f the way up it was acquired, %.2f the other", s.own, s.other);
+  if (s.other >= kPlain && s.other > s.own) return s;
+  return std::nullopt;
 }
 
 }  // namespace kp
