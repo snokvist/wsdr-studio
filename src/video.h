@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The "video" tap (tap.h): analog video, FM composite (an FPV camera's transmitter, a video sender),
-// decoded by kepyur's decoder (third_party/kepyur) to pictures, NTSC or PAL, in colour when it can.
+// decoded by fpvDROID's decoder (third_party/fpvdroid) to pictures, NTSC or PAL, in colour when it can.
 // The 8812BU's continuous 20 and 40 MS/s spans only. Params: none.
 //
 // Binary video frame (little-endian), one field (the decoder line-doubles each field: every other line):
@@ -32,7 +32,7 @@ constexpr size_t kVideoHeader = 32;
 TapKind video_tap();
 
 // One field of a decoder's picture (line-doubled, RGBX), as a binary video frame (slot and watch left 0).
-std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, float lock, bool colour);
+std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, float lock, bool colour, bool pal);
 
 struct DecodedVideo {
   int slot = 0, width = 0, height = 0;

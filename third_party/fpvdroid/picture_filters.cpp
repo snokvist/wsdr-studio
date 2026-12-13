@@ -11,7 +11,7 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
   for (Biquad *b : {&_cl_r2, &_cl_i2}) b->design(1.2e6, fs, 1.31);
   _lp_luma.design(3.0e6, fs, 0.54);
   _lp_luma2.design(3.0e6, fs, 1.31);
-  _lp_sync.design(1.0e6, fs);
+  _sync.lp.design(1.0e6, fs);
 }
 
 void PictureFilters::set_std(const VideoStd &s) {
@@ -45,7 +45,8 @@ std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) cons
 // feeds any of its lanes, and a sample costs as much as with the sections one after the other.) Each lane's
 // arithmetic is Biquad::run's, on the same numbers in the same order as when the sections ran one after the other.
 // At the two ends of a run a stage has no sample: its lanes are stepped on nothing and put back as they were. The
-// loop is compiled with colour and without, and takes several steps to a pass.
+// loop is compiled with colour and without, and takes several steps to a pass. The second vector's fourth lane is
+// the sync path's low-pass (kepyur's), on the sample itself, a step behind as the second sections are.
 namespace {
 
 struct NotchState {
@@ -58,7 +59,7 @@ struct NotchIn {  // a run of samples
   const float *x;
   float *lr;                // where they go: brightness ...
   std::complex<float> *cr;  // ... and colour
-  float *sync;              // ... and the sync path
+  float *lp;                // ... and the sync path's low-pass
   size_t n;
   size_t renorm;            // the sample at which the oscillator is brought back to length 1 (none: >= n)
   std::complex<float> step;
@@ -104,7 +105,7 @@ template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
       xb[3] = r.x[t - 1];  // (the sync path's low-pass takes the sample itself)
       const v4f yb = b.run(xb);
       if (kCol) r.cr[t - 1] = cf(yb[1], yb[2]);
-      r.sync[t - 1] = yb[3];
+      r.lp[t - 1] = yb[3];
       yb_was = yb;
     }
     ya_was = ya;
@@ -127,16 +128,36 @@ template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
   st.osc = osc;
 }
 
+// The middle one of three by value: max(min(a, b), min(max(a, b), s)), each choice the one std::min / max makes,
+// down to which of two equal values. (Through std::min and max on an array the compilers made branches of it, taken
+// by the noise, which cost more than the filters; kepyur's.)
+inline float median3(float a, float b, float s) {
+  const float lo = b < a ? b : a, hi = a < b ? b : a, t = s < hi ? s : hi;
+  return lo < t ? t : lo;
+}
+
 }  // namespace
 
-void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw) {
+// The sync path's low-pass into lp, behind the two before (through the notch chain, or without it in a loop of its
+// own), then the median of each three of those, a loop of straight arrays that the compilers make vectors of. (On a
+// phone's cores that is quicker than the median in the low-pass's loop.)
+void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool rings) {
+  float lp[kPiece + 2];
+  lp[0] = _sync.b, lp[1] = _sync.a;
   if (raw) {
-    Biquad ls = _lp_sync;
-    for (size_t k = 0; k < cnt; k++) sync[k] = ls.run(d[k]);
-    _lp_sync = ls;
-    R.put_raw(d, cnt);
-    return;
+    Biquad ls = _sync.lp;
+    for (size_t k = 0; k < cnt; k++) lp[k + 2] = ls.run(d[k]);
+    _sync.lp = ls;
+    if (rings) R.put_raw(d, cnt);
+    else R.w += cnt;
+  } else {
+    notch(R, d, cnt, lp + 2);
   }
+  for (size_t k = 0; k < cnt; k++) sync[k] = median3(lp[k + 1], lp[k], lp[k + 2]);
+  _sync.b = lp[cnt], _sync.a = lp[cnt + 1];
+}
+
+void PictureFilters::notch(SampleRings &R, const float *d, size_t cnt, float *lp) {
   NotchState st{{}, {}, _lo};
   st.a.load(0, _lp_luma);
   st.a.load(1, _cl_r1);
@@ -145,30 +166,30 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
   st.b.load(0, _lp_luma2);
   st.b.load(1, _cl_r2);
   st.b.load(2, _cl_i2);
-  st.b.load(3, _lp_sync);
+  st.b.load(3, _sync.lp);
   const bool col = _colour;
   const size_t mask = R.mask;
   NotchIn in{};
   in.step = _lo_step;
   uint64_t idx = R.w;
-  while (cnt > 0) {
+  while (cnt > 0) {  // (the stretches of the rings they lie in)
     const size_t at = idx & mask;
     const size_t n = std::min(cnt, mask + 1 - at);
     in.x = d;
     in.lr = R.luma.data() + at;
     in.cr = R.chroma.data() + at;
-    in.sync = sync;
+    in.lp = lp;
     in.n = n;
     in.renorm = static_cast<size_t>((4096 - (idx & 4095)) & 4095);
     if (col) notch_run<true>(st, in);
     else notch_run<false>(st, in);
     d += n;
-    sync += n;
+    lp += n;
     idx += n;
     cnt -= n;
   }
   R.w = idx;
-  st.b.store(3, _lp_sync);
+  st.b.store(3, _sync.lp);
   st.a.store(0, _lp_luma);
   st.b.store(0, _lp_luma2);
   st.a.store(3, _luma_notch);

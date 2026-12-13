@@ -33,18 +33,18 @@ namespace kp {
 // which is its own; for the rest it runs the modules: acquisition (acquire.h); the levels the pulses are found by
 // (sync_levels.h); for a weak signal the fold of the lines that holds the grid (line_hold.h), its vertical sync
 // (vert_sync.h) and how noisy its sync is (sync_noise.h); where a field begins when its vertical sync is not found
-// (field_rhythm.h); the luma and colour paths behind the pulse tracking into the sample rings (picture_filters.h,
-// rings.h), and as each line ends, its burst (burst_lock.h), the line into a row (line_draw.h; with the comb
-// filter: the whole-line separator in place of those paths, line_separator.h) and, as each field ends, the frame
-// (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the rows come in.
+// (field_rhythm.h); the sync path, and the luma and colour paths a piece ahead of the pulse tracking into the sample
+// rings (picture_filters.h, rings.h), and as each line ends, its burst (burst_lock.h), the line into a row
+// (line_draw.h; with the comb filter: the whole-line separator in place of those paths, line_separator.h) and, as
+// each field ends, the frame (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the
+// rows come in.
 class Decoder {
 public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
-        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour),
-        comb(picture.load(std::memory_order_relaxed).comb), burst(o.hold), filt(fs, o.colour),
-        flip(fs), hold(fs, o.coast ? o.coast_s : 0) {
+        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
+        snap(filt), flip(fs), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();
@@ -65,6 +65,7 @@ public:
     s.line_us = T / fs * 1e6;
     s.lock_recent = recent_n ? static_cast<float>(recent_locked) / recent_n : 0.f;
     s.std_name = std_->name;
+    s.std_field_hz = std_->field_hz();
     s.rephases = rephases;
     s.level_jumps = levels.jumps;
     s.fields_coasted = fields_coasted;
@@ -92,38 +93,38 @@ public:
   void filtered_by(ChannelFilter::Shape f) { filter_colour.set_filter(o.filter_colour ? f : ChannelFilter::Shape{}); }
 
   // A block of discriminator output, MHz.
-  // Each piece of up to kPiece samples goes through in two passes. First the filters over the whole piece
-  // (picture_filters.h): the luma and colour paths into the sample rings, and the sync path (a 1 MHz low-pass, then
-  // a 3-point median here). Then the pulse tracking, a sample at a time (track), which reads the rings only as far
-  // as it has got itself (filter_to). So the filters run in one tight loop with the state in registers.
-  // (fpvDROID ran the luma and colour paths behind the tracking instead, in runs between its events, and the sync
-  // path's filter in a loop of its own; kepyur: one pass ahead of it, as its decoder had before.)
+  // Each piece of up to kPiece samples goes through in two passes. First the filters, over the whole piece
+  // (picture_filters.h): the luma and colour paths into the sample rings, and the sync path (a 1 MHz low-pass and a
+  // 3-point median). Then the pulse tracking, a sample at a time (track), which reads the rings only as far as it has
+  // got itself (R.n). So the filters run in one tight loop with the state in registers (a sample at a time
+  // through everything, each filter's state goes through memory for every sample: a third of the decode thread on a
+  // Pixel 8 Pro). A change to them (the standard, the comb filter) takes effect at the sample in hand all the same
+  // (filters_change), so every sample gets the same arithmetic, in the same order, with the switches as they were
+  // when it came.
+  // (fpvDROID had the luma and colour paths follow behind the tracking, in runs between its events, and the sync
+  // path in a loop of its own; one pass ahead of it, the sync path's low-pass in a spare lane, is kepyur's,
+  // gilankpam/kepyur 3c9f51d.)
   // t_end: when the block's last sample was taken (steady clock, s; 0: not known), for the frames' LineTimes.
   void push_block(const float *d, size_t cnt, double t_end) {
     blk_end = n + cnt;
     blk_t = t_end;
-    float mb[kPiece], lp[kPiece + 2];  // the sync path after its median and before it, the last two in front
+    float mb[kPiece];  // the sync path
     while (cnt > 0) {
       const size_t pn = std::min(cnt, kPiece);
-      lp[0] = med_b, lp[1] = med_a;
-      filt.run(R, d, pn, lp + 2, comb);
-      // (the middle one of three, by value: through std::min and max on the array itself the compilers made
-      // branches of it, taken by the noise, and it cost more than the filters)
-      for (size_t k = 0; k < pn; k++) {
-        const float p = lp[k + 1], pp = lp[k], s = lp[k + 2];
-        const float lo = p < pp ? p : pp, hi = p < pp ? pp : p, t = hi < s ? hi : s;
-        mb[k] = lo > t ? lo : t;
-      }
-      med_b = lp[pn], med_a = lp[pn + 1];
-      if (o.hold) sync_ring.put(n, mb, pn);
+      piece_d = d;
+      piece_n0 = n;
+      snap = filt;
+      snap_at = n;
+      piece_rings = rings_due(pn);
+      filt.run(R, d, pn, mb, comb, piece_rings);
+      if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
       // (forced upside down, there is no other way up to acquire it)
       if (!o.force_invert)
         if (const std::optional<UpsideDown::Scores> s = flip.feed(mb, pn, poor(), levels.sign)) upside_down(*s);
       for (size_t k = 0; k < pn;) {
-        k += quiet_run(mb + k, pn - k);
+        k += acquiring ? stretch_run(mb + k, pn - k) : quiet_run(mb + k, pn - k);
         if (k < pn) track(mb[k++]);
       }
-      filter_to(n);
       d += pn;
       cnt -= pn;
     }
@@ -138,15 +139,23 @@ private:
   const VideoStd *std_ = &kNtsc;
   SyncLevels levels;  // the polarity, the sync tip and blanking levels, the threshold the pulses are found by
   uint64_t n = 0;     // samples taken (the pulse tracking's count)
-  static constexpr size_t kPiece = 512;  // push_block
-  // the block in hand: n after its last sample, and when that one was taken (0: not known)
+  // push_block: the piece in hand (piece_n0: n at its first sample), as many samples as the filters take at a time.
+  // The filters write the rings a piece ahead of what is read.
+  static constexpr size_t kPiece = PictureFilters::kPiece;
+  static_assert(SampleRings::kSize >= SampleRings::kLook + 1 + kPiece);
+  const float *piece_d = nullptr;
+  uint64_t piece_n0 = 0;
+  bool piece_rings = true;  // its samples go into the rings (rings_due)
+  // ... and the block: n after its last sample, and when that one was taken (0: not known)
   uint64_t blk_end = 0;
   double blk_t = 0;
   // overdue_at: the line_start and T it was worked out for
   bool od_valid = false;
   double od_ls = 0, od_T = 0;
   uint64_t od_at = UINT64_MAX;
-  SampleRings R;  // what the filters below have made of the samples (read as far as the tracking has got: filter_to)
+  // What the filters below have made of the samples. They are read as far as the pulse tracking has got: track()
+  // sets R.n to n before anything that reads them.
+  SampleRings R;
   // What the front end's channel filter took of the colour at each brightness, as the samples in hand went through
   // it (filtered_by; filter_colour.h): both drawers give it back
   FilterColour filter_colour;
@@ -155,11 +164,12 @@ private:
   // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
   // with are in: one line late (NTSC, with the lines above and below it) or two (PAL, with the lines two away).
   LineSeparator sep;
-  const bool comb;            // the lines go through it (PictureOpts::comb as the decoder was made)
+  bool comb = false;          // the lines go through it (refresh_switches)
   uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
   BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
-  float med_a = 0, med_b = 0;  // the sync path: a 1 MHz low-pass (filt), then a 3-point median: its last two inputs
-  PictureFilters filt;  // the sync path's low-pass and the notch chain (the luma and colour paths), a piece ahead
+  PictureFilters filt;  // the sync path and the notch chain (the luma and colour paths), a piece ahead
+  PictureFilters snap;  // ... as they were at sample snap_at of the piece in hand (filters_change)
+  uint64_t snap_at = 0;
   bool low = false, longrun = false;
   uint64_t low_start = 0;
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
@@ -223,17 +233,13 @@ private:
     return hold.holding() ? FieldRhythm::Signal::held : faint() ? FieldRhythm::Signal::faint : FieldRhythm::Signal::steady;
   }
 
-  // The pulse tracking for the next sample (m: its sync-path value). The luma and colour paths are behind it
-  // (see push_block): filter_to(n) brings them up to and including this sample before anything that uses them.
+  // The pulse tracking for the next sample (m: its sync-path value). The rings are read as far as it has got (see
+  // push_block): R.n = n gives them up to and including this sample before anything that uses them.
   inline void track(float m) {
     const uint64_t now = n++;
-    if (acquiring) {
-      if (acq_n < acq.size()) {
-        acq[acq_n++] = m;
-      } else {
-        filter_to(n);
-        acquire();
-      }
+    if (acquiring) {  // (the sample after acquisition's stretch is full: the ones before went into it, stretch_run)
+      R.n = n;
+      acquire();
       return;
     }
     if (!levels.settled()) levels.track(m);  // until the sync-gated measurement has settled
@@ -254,7 +260,7 @@ private:
         low = false;
         const double wid = (now - low_start) / fs * 1e6;
         if (wid > kHsMinUs && wid < kHsMaxUs) {
-          filter_to(n);
+          R.n = n;
           on_hsync(static_cast<double>(low_start), static_cast<double>(now - low_start));
         }
       }
@@ -266,7 +272,7 @@ private:
     // 5.1 us either side: the line freewheeled, the pulse came out as a stray one line off, and so did every
     // hsync after it, until the run of strays re-phased the grid six lines on.
     if (now > overdue_at() && !(low && (now - low_start) / fs * 1e6 < kHsMaxUs)) {
-      filter_to(n);
+      R.n = n;
       miss_run++;
       end_line(line_start + T, false);
     }
@@ -316,6 +322,26 @@ private:
     return j;
   }
 
+  // Do the next pn samples go into the rings (the sample rings, and the sync path's)? Not while acquiring: no line
+  // reads them then, and a line of the signal once acquired reads no further back than the rings keep, kLook + 1
+  // samples (the sync path's ring: as many). acquire() runs at a sample known ahead, the one after its stretch is
+  // full, so only the last kLook + 1 samples before that one have to be there.
+  static_assert(SyncRing::kMask == SampleRings::kLook);
+  bool rings_due(size_t pn) const { return !acquiring || acq.size() - acq_n < pn + SampleRings::kLook + 1; }
+
+  // While acquiring: as many of the next samples (sync-path values m[0..cnt)) as acquisition's stretch still has
+  // room for go into it in one piece, n moved on past them. The sample after the stretch is full is left to track(),
+  // which acquires. (Each through track() on its own, with the stretch's fill kept in memory from one to the next,
+  // was 150 ms of an LG G7's big core for a second of an empty channel: more than a third of the decode thread
+  // there.)
+  size_t stretch_run(const float *m, size_t cnt) {
+    const size_t j = std::min(cnt, acq.size() - acq_n);
+    std::copy_n(m, j, acq.data() + acq_n);
+    acq_n += j;
+    n += j;
+    return j;
+  }
+
   // The first sample past which the line is overdue (line_start + 8 % of T; none while there is no line), as
   // an integer, worked out again only when line_start or T has changed: for a whole number now, now > x exactly
   // when now > floor(x). Per sample in doubles it cost ~10 % of the decode thread on a phone.
@@ -330,9 +356,30 @@ private:
     return od_at;
   }
 
-  // The rings are read up to sample `to`, not included: as far as the pulse tracking has got (see push_block; the
-  // filters have filled them further).
-  void filter_to(uint64_t to) { R.n = to; }
+  // A change to the filters (change(): the standard, the comb filter) takes effect at the sample in hand, n, as when
+  // they followed behind the pulse tracking. They have run on to the piece's end (push_block), so they are taken
+  // back to n first: from their snapshot, through the same samples again (the same values into the rings, and the
+  // state they leave at n). Then they are changed and run on to the piece's end again. The sync path, whose samples
+  // the tracking has in hand already and which no change touches, is left as it was.
+  template <typename F> void filters_change(F change) {
+    const uint64_t end = R.w;  // the piece's end (or n, between pieces)
+    const PictureFilters::SyncPath sync = filt.sync_path();
+    if (end > n) {
+      filt = snap;
+      refilter(snap_at, n);
+    }
+    change();
+    snap = filt;
+    snap_at = n;
+    if (end > n) refilter(n, end);
+    filt.set_sync_path(sync);
+  }
+  // ... the filters over the piece's samples [from, to) again, for the rings alone
+  void refilter(uint64_t from, uint64_t to) {
+    float unused[kPiece];
+    R.w = from;
+    filt.run(R, piece_d + (from - piece_n0), static_cast<size_t>(to - from), unused, comb, piece_rings);
+  }
 
   void set_std(const VideoStd &s) {
     std_ = &s;
@@ -344,7 +391,7 @@ private:
     frame.assign(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
     row_t.assign(s.window.lines, 0);
     part_y = 0;
-    filt.set_std(s);
+    filters_change([&] { filt.set_std(s); });
     sep.set_std(s);
     stream_epoch++;
     drawer.set_std(s);
@@ -352,9 +399,17 @@ private:
     filter_colour.set_std(s);
   }
 
-  // The picture switches as they now stand, for the line that begins. (But the comb filter: the rings hold another
-  // kind of sample with it, and are filled ahead of the lines.)
-  void refresh_switches() { pic = picture.load(std::memory_order_relaxed); }
+  // The picture switches as they now stand, for the line that begins.
+  void refresh_switches() {
+    pic = picture.load(std::memory_order_relaxed);
+    if (comb == pic.comb) return;
+    // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
+    // (filters_change), which no line across the change may be drawn from; and the lines the separator was holding
+    // back (it draws each a line or two late) are not drawn: their rows keep what the frame before had.
+    filters_change([&] { comb = pic.comb; });
+    stream_epoch++;
+    sep.forget();
+  }
 
   void count_line(bool locked) {
     lines++;
@@ -595,7 +650,7 @@ private:
   void emit_frame(int y0, int y1, const LineTimes &t) {
     const int H = std_->window.frame_lines();
     if (y1 >= H) frames_out++;
-    if (sink) sink(Frame{frame.data(), o.width, H, std_, y0, y1, t});
+    if (sink) sink(Frame{frame.data(), o.width, H, y0, y1, t});
   }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the
@@ -803,9 +858,12 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
     const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / kHb);
     _h[i] = k == 0 ? 0.5f : static_cast<float>(std::sin(M_PI * k / 2) / (M_PI * k) * w);
   }
-  _wr.assign(kHb + kTab, 0.f);
-  _wi.assign(kHb + kTab, 0.f);
-  for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
+  if (_decimate) {  // (a chunk's outputs, the halfband's reach or the channel filter's room, a pass's overrun)
+    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 4 * kHbGroups, 0.f);
+  } else {
+    _wr.assign(kHb + kTab, 0.f);
+    _wi.assign(kHb + kTab, 0.f);
+  }
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);

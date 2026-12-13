@@ -3,6 +3,8 @@
 #pragma once
 #include <cmath>
 
+#include "vec.h"
+
 namespace kp {
 
 struct Biquad {
@@ -50,8 +52,6 @@ struct Biquad {
 // Biquads side by side, one per lane of a vector of 4 (or 2) floats (NEON on a phone, SSE on a PC): each lane
 // goes through exactly Biquad::run's arithmetic, all of them in one step. For filters that run on every sample:
 // a step of each on its own is most of their cost.
-typedef float v4f __attribute__((vector_size(16)));
-typedef float v2f __attribute__((vector_size(8)));
 template <typename V> struct BiquadN {
   V b0{}, b1{}, b2{}, a1{}, a2{}, z1{}, z2{};
   void load(int i, const Biquad &q) {

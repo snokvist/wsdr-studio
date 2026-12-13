@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "biquad.h"  // v4f
+#include "vec.h"
 
 namespace kp {
 

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "sums.h"
 #include "vec.h"
 
 namespace kp {
@@ -103,16 +104,33 @@ void ChannelFilter::fir(const float *s_in, int n, std::vector<float> &out_v) con
   out_v.resize(static_cast<size_t>(n));
   const float *__restrict s = s_in;
   float *__restrict out = out_v.data();
-  const float *h = _h;
-  // (the taps are the same from either end; four outputs at a time by hand, vec.h: kepyur's compilers did not make
-  // vectors of the plain loop, and the filter in cost more than the rest of the front end)
+  // (the taps as locals: read from _h in the loop they are loaded again after every store to out, which for all
+  // the compiler knows may have changed them: twelve loads more for every four outputs on arm64)
+  float h[D + 1];
+  for (int t = 0; t <= D; t++) h[t] = _h[t];
+  // kGroups groups of four outputs a pass (vec.h), each output through the same arithmetic as one alone. A group's
+  // windows are those of the group before it four places on, so most of what it reads another group of the pass
+  // reads too and is loaded once: 31 loads for 12 outputs where group by group it is 69. A phone's core does
+  // about one 128-bit load or operation a cycle (LG G7), so group by group half of this loop is loads: 36 cycles
+  // for four outputs, 29 this way. (With four groups the compiler runs out of registers, and it is no faster.)
+  // The middle tap's products come first, in a pass of their own, and the groups start from them as stored. A sum
+  // that starts with two products leaves the compiler to pick which of them goes into the add whole (a fused
+  // multiply-add on arm64), and with the middle tap's product made in the groups' loop it picked the other one
+  // than it does for one output alone: other last bits, once in a few million samples.
+  constexpr int kGroups = 3;
+  const int whole = n - n % (4 * kGroups);  // what the groups take
+  for (int i = 0; i < whole; i++) out[i] = h[D] * s[i + D];
   int j = 0;
-  for (; j + 4 <= n; j += 4) {
-    f4 acc = h[D] * load4(s + j + D);
-    for (int t = 0; t < D; t++) acc += h[t] * (load4(s + j + t) + load4(s + j + Hc - t));
-    store4(out + j, acc);
+  for (; j < whole; j += 4 * kGroups) {
+    KP_SUMS_AS_WRITTEN
+    v4f a[kGroups];
+    for (int g = 0; g < kGroups; g++) a[g] = load4(out + j + 4 * g);
+    for (int t = 0; t < D; t++)
+      for (int g = 0; g < kGroups; g++)
+        a[g] += h[t] * (load4(s + j + 4 * g + t) + load4(s + j + 4 * g + Hc - t));
+    for (int g = 0; g < kGroups; g++) store4(out + j + 4 * g, a[g]);
   }
-  for (; j < n; j++) {
+  for (; j < n; j++) {  // (what is left; the taps are the same from either end)
     float acc = h[D] * s[j + D];
     for (int t = 0; t < D; t++) acc += h[t] * (s[j + t] + s[j + Hc - t]);
     out[j] = acc;

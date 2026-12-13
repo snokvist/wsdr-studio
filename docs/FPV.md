@@ -5,9 +5,9 @@ This note records what the adapters can do with such a signal, what the app does
 "analog video" mark, and the picture: click the mark), and how that was tested without a drone.
 Receive only: nothing here transmits.
 
-Status (2026-11): the mark, the picture and the simulator exist. The picture comes from kepyur's decoder
-(below), which was measured on a real NTSC transmitter in kepyur; **in this app, nothing has met a real
-video transmitter yet**: that is the first open item (below).
+Status (2026-12): the mark, the picture and the simulator exist. The picture comes from fpvDROID's decoder
+(below). The only real transmitter it has met here is our own 8812BU one (`wsdr_vtx`, wifi-sdr); **no
+drone's video transmitter yet**: that is the first open item (below).
 
 ## Can the adapters receive it?
 
@@ -235,13 +235,20 @@ with the standard, how many lines hold their sync and the field rate. ⤢ makes 
 × closes it and stops the decoder. Continuous 20 and 40 MS/s spans only (an 8812BU on USB 3); on other
 spans the panel says so, and when the transmitter is not inside the span it says to tune closer.
 
-- **The decoder** is [kepyur](https://github.com/gilankpam/kepyur)'s (Gilang's Android analog FPV
-  receiver on the same adapters), vendored unchanged in `third_party/kepyur/` (its README there): a DC
+- **The decoder** is [fpvDROID](https://github.com/Auburn/fpvDROID)'s (Auburn's Android analog FPV
+  receiver on the same adapters, a fork of Gilang's [kepyur](https://github.com/gilankpam/kepyur)),
+  vendored unchanged in `third_party/fpvdroid/` (its README there): a DC
   block and mixer to the carrier, a halfband to 20 MS/s, a channel filter while the sync is noisy, the FM
   discriminator, line and field sync that hold through a weak signal and coast through a dropout, and the
-  colour decoder. Since kepyur v0.0.2 (2026-12-05) it is fpvDROID's decoder with kepyur's speedups: on
+  colour decoder. It came through kepyur until 2026-12-13 (kepyur v0.0.2 took fpvDROID's decoder: on
   kepyur's real R4 NTSC recording with noise added to 4 dB CNR, 176 of 175 frames where the decoder before
-  gave 50.
+  gave 50); kepyur is no longer developed, so it is now vendored from fpvDROID directly.
+- **fpvDROID's against kepyur's** (2026-12-13, fpvDROID 0ea3d68 against kepyur 43406cd, `test_core --video`
+  on one core): the same fields, lock, colour and coasting on `fpv_sim.py` recordings (NTSC and PAL at
+  40 MS/s, 20 and 6 dB CNR; NTSC at 20 MS/s) and on a recording of `wsdr_vtx`'s black and white test card
+  (8812BU to 8812BU, channel 161, 40 MS/s: 297 fields in 5 s, 96.5 % of lines locked). The last fields
+  agree to the pixel, but for a level or two at 40 MS/s. 5-8 % faster at 40 MS/s (4.2x real time, about a
+  quarter of a core), the same at 20 MS/s.
 - **In the app** it is the first *tap* (`src/tap.h`): a decoder that follows one signal in a view's
   samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 242 at
   60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields).
@@ -264,12 +271,12 @@ spans the panel says so, and when the transmitter is not inside the span it says
 3. **Cross-check** with SDRangel's ATV demodulator.
 4. **Sound,** through a second tap kind or the video tap's params.
 5. **The new decoder's cost in the app.** Measure the video tap's CPU on an 8812BU at 20 and 40 MS/s with
-   kepyur v0.0.2's decoder (the figures above are the decoder before), on a clean signal and on a weak one
+   the current decoder (the figures above are the decoder before kepyur v0.0.2), on a clean signal and on a weak one
    (its channel filter is in while the sync is noisy: about 82 ms per second of signal more on a phone).
-6. **The comb filter as a tap param.** kepyur's whole-line comb filter (`PictureOpts::comb`) keeps the fine
+6. **The comb filter as a tap param.** The decoder's whole-line comb filter (`PictureOpts::comb`) keeps the fine
    detail and takes the rainbow fringes off it and off OSD text, for about an eighth more of the decoder's
-   time; off by default in kepyur too. It is chosen when the decoder is made, so a change builds a new one.
-7. **Low latency.** kepyur can send each field in strips of 32 lines as they are drawn
+   time; off by default in fpvDROID too. It is chosen when the decoder is made, so a change builds a new one.
+7. **Low latency.** The decoder can send each field in strips of 32 lines as they are drawn
    (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
    the parts); strips would need a binary frame that carries a band of lines and a page that draws them into
    the field before.
@@ -277,5 +284,5 @@ spans the panel says so, and when the transmitter is not inside the span it says
    5 s), giving fields of snow while the status stays "locked". The status has `coasted` (fields begun
    without their vertical sync); the panel could say "coasting" when it climbs, or the tap could pass
    `DecoderOpts::coast_s` as a param.
-9. **HDZero** as a second tap kind: kepyur's `native/dsp/hdz/` (about 2 400 lines, C++20 and the standard
+9. **HDZero** as a second tap kind: fpvDROID's `native/dsp/hdz/` (about 2 400 lines, C++20 and the standard
    library only; 40 MS/s in, 960 × 720 RGBX and its OSD out, about 2 × real time on one desktop core).
