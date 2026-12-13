@@ -1465,7 +1465,8 @@ static VideoRun video_run(double fs, double centre, double secs, const std::func
 // frames in it. PAL and NTSC, either sync polarity, at 40 and 20 MS/s; with a white bar in the picture
 // (a chain of pulses at the other end: the deviation shows the right end was taken); over the adapter's
 // DC; beside busy Wi-Fi as strong and 6 dB stronger on the next channel (at 5.8 GHz they share UNII-3);
-// two transmitters 20 MHz apart; pre-emphasised (found; its deviation reads the low frequencies').
+// two transmitters 20 MHz apart; pre-emphasised (found; its deviation reads the low frequencies'); its
+// power drooped through sync (an AC-coupled transmitter).
 // Not video: a carrier keyed on and off at 15.625 kHz with sync's duty over a weaker steady one (its
 // demodulated frequency looks like sync on a black picture: its power does not), nor noise.
 static void test_video() {
@@ -1551,6 +1552,18 @@ static void test_video() {
               x[j] += t[j];
           }),
           {{5810, PAL, 8}, {5790, NTSC, 8}}, 2);
+  }
+  { // sync at 0.42 of the power (amplitude 0.65), as a transmitter whose TX baseband is AC-coupled
+    // shows it with its sync tip on the carrier (wifi-sdr's wsdr_vtx, measured: 0.34-0.49)
+    FmVideo gen(true, 40e6, 1e6, 2e6, 1, 25);
+    uint64_t i = 0;
+    check("NTSC 40, sync drooped", video_run(40e6, 5800e6, 0.25, [&](std::complex<float> *x, size_t n) {
+            gen.fill(x, n);
+            for (size_t j = 0; j < n; j++, i++)
+              if (gen.level(static_cast<double>(i) / 40e6) < -0.2)
+                x[j] *= 0.65f;
+          }),
+          {{5801, NTSC, 2}}, 2);
   }
   // not video: a carrier keyed at 15.625 kHz, on 4.7 us of each 64 (sync's duty), over a weaker steady
   // one; then noise alone
