@@ -597,8 +597,11 @@ void Finder::video(std::vector<Burst> &out) {
 // the high end, depending on the transmitter) once a line. Pulses of 2.5-7.5 us beyond a fifth of the
 // way from that end (2% quantile) to the median, in a chain of whole line periods (misses and the
 // vertical interval's half-line pulses skipped), on 60% of the lines or more, fitted to within 0.4 us,
-// at 15.0-16.5 kHz (15.625 kHz: 625 lines, PAL/SECAM; 15.734: 525, NTSC); at the same power during the
-// pulses as between them (FM: a carrier keyed on and off is no video signal); the level after them (the
+// at 15.0-16.5 kHz (15.625 kHz: 625 lines, PAL/SECAM; 15.734: 525, NTSC); at about the same power during
+// the pulses as between them, a quarter to twice (FM: a carrier keyed on and off is no video signal; an
+// AC-coupled transmitter, as wifi-sdr's wsdr_vtx with its sync tip on the carrier, droops to ~0.4
+// through each pulse; a signal beside the adapter's DC can read 2.5 in the next sub-band); the level
+// after them (the
 // back porch, blanking) the same on every line. A bright detail in the picture (a pole, an edge) makes
 // a chain at the other end: the end whose sync is on more of the lines, with the steadier blanking,
 // nearer 30% of the way from its tip to the far end (blanking's place in either standard) is taken; that
@@ -728,7 +731,7 @@ bool Finder::video_in(const std::vector<cf> &y, double fs, float prefer, VideoHi
       continue;
     const float t = median(tips), bl = median(porch), pr = median(ratio);
     // (sync is 30% of the way from its tip to white in either standard: a shallower one is none)
-    if (pr < 0.5f || pr > 2.f || bl - t < 0.1f * (hi - lo) || !(far > t))
+    if (pr < 0.25f || pr > 2.f || bl - t < 0.1f * (hi - lo) || !(far > t))
       continue;
     // blanking is one level on every line; what follows a bright detail in the picture (a pole, an
     // edge: they line up from line to line too) is whatever the picture holds there
