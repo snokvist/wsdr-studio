@@ -14,7 +14,8 @@ using json = nlohmann::json;
 
 // One field of the line-doubled RGBX picture (its even lines) as Y and 4:2:0 U, V: BT.601 full range, in
 // 8-bit fixed point (Y's weights sum to 256: no clamp needed).
-std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, float lock, bool colour, bool pal) {
+std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, float lock, bool colour) {
+  const bool pal = f.height == kp::kPal.window.frame_lines(); // (576 lines; NTSC 484)
   const int w = f.width & ~1, h = (f.height / 2) & ~1;
   const size_t ny = static_cast<size_t>(w) * h, nc = ny / 4;
   std::vector<uint8_t> b(kVideoHeader + ny + 2 * nc);
@@ -112,8 +113,7 @@ private:
       return;
     const kp::DecoderStats s = _fe.stats();
     _fields++;
-    // PAL by its field rate: the frame no longer says its standard, and kPal.field_hz() is 50 exactly
-    _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour, s.std_field_hz == 50));
+    _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));
   }
 
   BinarySink _out;

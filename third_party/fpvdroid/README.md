@@ -14,6 +14,6 @@ through a dropout, and the colour decoder (NTSC and PAL; black and white when th
 Pictures are 720 x 484 (NTSC) or 720 x 576 (PAL).
 
 wsdr-studio uses it through `src/video.cpp` (`kp::FrontEnd`); CMakeLists.txt builds every `.cpp` here
-(fpvDROID lists the same files as its `fpvdroid_dsp` library). To update, replace these files with a newer
-fpvDROID's `native/dsp/*.cpp` and `*.h` (not `hdz/`) and change the commit above; keep them unchanged here
-so that is all an update takes.
+(fpvDROID lists the same files as its `fpvdroid_dsp` library). To update, empty this folder but for this
+README, copy in a newer fpvDROID's `native/dsp/*.cpp` and `*.h` (not `hdz/`) and change the commit above;
+keep them unchanged here so that is all an update takes.
