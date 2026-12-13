@@ -1,6 +1,5 @@
-// kepyur: analog FPV video decoder (FM composite -> RGBX frames). Shared by the app and the desktop
-// tools. Grown from vtx-spike/viewer/vtxview.cpp; the weak-signal work (hold, flywheel, coast, channel filter, level
-// following) and the split into modules are fpvDROID's (github.com/Auburn/fpvDROID, GPL-2.0), a fork of kepyur.
+// fpvDROID: analog FPV video decoder (FM composite -> 8-bit grey frames). Shared by the app and the desktop
+// tools. Grown from vtx-spike/viewer/vtxview.cpp.
 //
 //   FrontEnd fe(fs_in, shift_hz, on_frame);   // fs_in 40e6 (halfband to 20 MS/s) or 20e6
 //   for (each IQ sample) fe.feed(x);
@@ -36,8 +35,7 @@ struct LineTimes {
 struct Frame {
   const uint8_t *data;  // the whole picture, line 0 first
   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
-  const VideoStd *std;  // the analog standard (nullptr: an HDZero picture, its mode's size: 960 x 720, 720 x 536, 1440 x 1080)
-  int y0 = 0, y1 = height;  // the lines that are new with this frame (unless said: all of them) ...
+  int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
   bool finished() const { return y1 >= height; }
 };
@@ -60,6 +58,7 @@ struct DecoderStats {
   bool colour = false;                    // colour is being decoded (burst present and steady)
   float burst_err = 0;                    // mean burst phase error (rad)
   const char *std_name = "?";
+  double std_field_hz = 0;                // that standard's fields a second (VideoStd::field_hz(); 0: none)
   // Where the line grid is, for the bench (kp_replay --grid): the start of the line in hand and of the field in
   // hand, in samples of discriminator output since the decoder was made (-1: none), and which field that is.
   double grid = -1, field0 = -1;
@@ -106,8 +105,8 @@ struct DecoderOpts {
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
-// takes effect within a line of video, without rebuilding the decoder (but the comb filter: as the FrontEnd was
-// made), and none of the switches holds the picture back (no added delay). All off by default. Smooth lines is from Play RX (github.com/scerstt/PlayRX,
+// takes effect within a line of video, without rebuilding the decoder, and none of the switches holds the
+// picture back (no added delay). All off by default. Smooth lines is from Play RX (github.com/scerstt/PlayRX,
 // GPL-2.0), where it was tuned on RTL8812BU adapters.
 // One byte, so that a set is stored and read whole (std::atomic<PictureOpts>).
 struct PictureOpts {
@@ -164,13 +163,16 @@ private:
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
   static constexpr int kTab = 4096;  // mixer table / chunk length
+  static constexpr int kHbGroups = 4;  // the halfband takes so many groups of four outputs a pass (demod)
   float _h[kHb];
   std::vector<float> _tr, _ti;     // step^i, i < kTab
   cf _stepN{1, 0}, _rot{1, 0}, _dc{}, _prev{1, 0};
-  std::vector<float> _wr, _wi;     // mixed samples with kHb-1 of history in front (and one to spare)
-  std::vector<float> _er, _ei;     // the halfband's input at the even places of its windows; _cr, _ci: the odd
-  std::vector<float> _cr, _ci;
-  std::vector<float> _yr, _yi;     // decimated, with room in front for the channel filter's history
+  std::vector<float> _wr, _wi;     // at 20 MS/s: mixed samples, with room in front for the channel filter's history
+  // At 40 MS/s: the mixed samples at the even places of the halfband's windows (_er, _ei) and half of those at the
+  // odd (_cr, _ci), each with kHb / 2 places of history in front, and the halfband's output with room in front for
+  // the channel filter's history (_yr, _yi)
+  std::vector<float> _er, _ei, _cr, _ci;
+  std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line

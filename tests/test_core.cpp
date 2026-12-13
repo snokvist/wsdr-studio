@@ -33,7 +33,7 @@
 #include "video.h"
 #include "vendor_frames.h"
 #include "wifi.h"
-#include "../third_party/kepyur/video.h"
+#include "../third_party/fpvdroid/video.h"
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -1955,14 +1955,14 @@ static void test_video_tap() {
     if (s["held"] != true || std::getenv("TEST_VERBOSE"))
       std::printf("  (video tap, weak: %s, %zu fields)\n", s.dump().c_str(), n);
   }
-  std::vector<uint8_t> red(720 * 480 * 4);
+  std::vector<uint8_t> red(720 * 576 * 4);
   for (size_t i = 0; i < red.size(); i += 4)
     red[i] = 220, red[i + 1] = 20, red[i + 2] = 20;
-  const auto b = encode_video(kp::Frame{red.data(), 720, 480, &kp::kNtsc}, 5, 1.5, 0.9f, true);
+  const auto b = encode_video(kp::Frame{red.data(), 720, 480, 0, 480}, 5, 1.5, 0.9f, true);
   DecodedVideo v;
   CHECK(decode_video(b.data(), b.size(), v) && v.width == 720 && v.height == 240 && v.colour && !v.pal && v.seq == 5);
   CHECK(v.u[100] < 100 && v.v[100] > 200 && std::abs(v.y[1000] - 0.299 * 220 - 0.587 * 20 - 0.114 * 20) < 1.5);
-  const auto g = encode_video(kp::Frame{red.data(), 720, 480, &kp::kPal}, 6, 1.5, 0.9f, false);
+  const auto g = encode_video(kp::Frame{red.data(), 720, 576, 0, 576}, 6, 1.5, 0.9f, false);
   CHECK(decode_video(g.data(), g.size(), v) && v.pal && !v.colour && v.u[100] == 128 && v.v[100] == 128);
   CHECK(!decode_video(g.data(), g.size() - 1, v));
 }

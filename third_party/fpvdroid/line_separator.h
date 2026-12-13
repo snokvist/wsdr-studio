@@ -28,6 +28,7 @@
 // One comb for brightness and colour. It keeps the lines it works with: a line is drawn once the line it is combed
 // with below it is in, one line late (NTSC) or two (PAL).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -95,10 +96,11 @@ private:
   // A line on the pixel grid, as take() and refer() leave it.
   struct Line {
     Place at;
-    std::vector<float> s;       // the line: 0 blanking, 1 white
+    std::vector<float> s;       // the line: 0 blanking, 1 white (from s[kPad] on, its ends held either side)
     std::vector<float> qr, qi;  // its colour band at baseband: against the oscillator (take), on the burst's
                                 // reference (refer)
     std::vector<float> yl;      // its brightness below the colour band
+                                // (a line that is not in colour: no yl, and of qr, qi the burst alone)
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
     float depth = 0;            // the sync depth it was taken against, MHz ...
     float sign = 1, blank = 0;  // ... the polarity, and blanking where the stream has it (sign * the level)
@@ -135,7 +137,9 @@ private:
   // The line that ended so many lines before the last one.
   const Line &back(int lines) const { return _line[(_last + kKept - lines) % kKept]; }
   // take()'s passes
-  void onto_grid(Line &l, double base, int64_t first);
+  void onto_grid(Line &l, const float *in, double base, int64_t first);
+  void mix(const Line &l, int x0, int x1);
+  void bands(Line &l);
   Burst burst_of(const Line &l) const;
   // draw()'s passes
   void grey(uint32_t *row, const Line &l);
@@ -155,15 +159,20 @@ private:
                                         // rad a sample
   int _b0 = 0, _b1 = 0;                 // the burst, pixels [_b0, _b1) of a line
   float _kept = 1;                      // how much of the subcarrier the resampler keeps (burst_of, refer)
-  std::vector<float> _h;                // (kPhases + 1) x kTaps
+  std::vector<std::array<float, kTaps>> _h;  // the resampler's taps for each of kPhases + 1 points
   std::vector<float> _ec, _es;          // the subcarrier along a line: cos, sin of _wsc * _step * x
   float _hc[kCT] = {}, _hy[kYT] = {}, _hl[kLT] = {}, _h3[kLT] = {};
   bool _roll = false;    // the brightness is rolled off ...
   float _roll_mhz = 0;   // ... from here
   Line _line[kKept];     // the lines kept ...
   int _last = 0;         // ... the one that ended last, and the others before it in turn (back)
-  std::vector<float> _in, _pad, _mr, _mi;                // take(): the ring's stretch, a padded line, the mix
+  // A line's colour band and low brightness are made whole only if it is in colour (take, bands). Whether the line
+  // refer() had last was: take() takes the next to be so too, and refer() makes them whole after all where it was
+  // not and the line is.
+  bool _was_col = false;
+  std::vector<float> _in, _mr, _mi;                      // take(): the ring's stretch where it wraps, the mix
   std::vector<float> _y, _u, _v, _su, _sv, _cu, _cv;     // draw(): the row; sums; the rows above (calm)
+  std::vector<float> _yr;                                // ... its brightness rolled off (rolled_off)
   std::vector<float> _pu, _pv;                           // ... PAL: the row above's colour (mean_with_above)
   // The row drawn last, for what runs on from it into the row below: where it is, whether it was in colour (PAL's
   // mean) and whether that colour was drawn calm.

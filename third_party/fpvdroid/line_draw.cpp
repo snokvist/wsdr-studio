@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "pixels.h"
+#include "vec.h"
 
 namespace kp {
 
@@ -109,11 +110,9 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
       v4f u = -((cre * rr - cim * ri) * k), v = -((cre * ri + cim * rr) * k);
       if (pal) {
         if (pal_v) v = -v;
-        v4f lu, lv;  // the line before
-        std::memcpy(&lu, pu + x, sizeof lu);
-        std::memcpy(&lv, pv + x, sizeof lv);
-        std::memcpy(pu + x, &u, sizeof u);
-        std::memcpy(pv + x, &v, sizeof v);
+        const v4f lu = load4(pu + x), lv = load4(pv + x);  // the line before
+        store4(pu + x, u);
+        store4(pv + x, v);
         u = 0.5f * (u + lu);
         v = 0.5f * (v + lv);
       }

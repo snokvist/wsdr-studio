@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #include "rings.h"
 
@@ -47,7 +48,21 @@ public:
     const int half = static_cast<int>(std::lround(fs / (2 * fsc)));
     float tip, porch;
     if (!flat(s, ls + 1.5 * us, ls + 4.2 * us, 0, tip) || !flat(s, ls + 5.6 * us, ls + 8.0 * us, half, porch)) return false;
-    _var[_at] = kScale * std::min(tip, porch);
+    const float v = kScale * std::min(tip, porch);
+    // In order as well (the readings since restart(), as many as the ring holds), so that the middle one of them
+    // all, asked for every block of samples, is a read: the median taken afresh with nth_element was 2 % of the
+    // decode thread's cycles on the LG G7 at 40 MS/s. Two moves of at most 1 KiB a line instead.
+    int n = _n;
+    if (n == kLines) {  // the ring is full: the reading this one replaces leaves the order
+      // (a reading not found, which only a NaN could be, takes the last one out instead: no move past the end)
+      const int i = std::min(static_cast<int>(std::lower_bound(_sorted, _sorted + n, _var[_at]) - _sorted), n - 1);
+      std::memmove(_sorted + i, _sorted + i + 1, static_cast<size_t>(n - 1 - i) * sizeof(float));
+      n--;
+    }
+    const int j = static_cast<int>(std::upper_bound(_sorted, _sorted + n, v) - _sorted);
+    std::memmove(_sorted + j + 1, _sorted + j, static_cast<size_t>(n - j) * sizeof(float));
+    _sorted[j] = v;
+    _var[_at] = v;
     _at = (_at + 1) % kLines;
     _n = std::min(_n + 1, kLines);
     return true;
@@ -60,13 +75,17 @@ public:
   float snr(float depth, int window = kLines) const {
     if (_n < kEvery || !(depth > 0.05f)) return 0;
     const int m = std::min({_n, window, kLines});
-    float v[kLines];
-    for (int k = 0; k < m; k++) v[k] = _var[(_at + kLines - 1 - k) % kLines];
-    std::nth_element(v, v + m / 2, v + m);
-    return depth / std::sqrt(std::max(v[m / 2], 1e-6f));
+    return depth / std::sqrt(std::max(m == _n ? _sorted[m / 2] : median_of_last(m), 1e-6f));
   }
 
 private:
+  // The middle one of the last m readings, fewer than all of them (the short window): taken afresh.
+  float median_of_last(int m) const {
+    float v[kLines];
+    for (int k = 0; k < m; k++) v[k] = _var[(_at + kLines - 1 - k) % kLines];
+    std::nth_element(v, v + m / 2, v + m);
+    return v[m / 2];
+  }
   // The mean square of the samples [from, to) about their mean; gap > 0: of the means of two samples that far apart.
   static bool flat(const SyncSamples &s, double from, double to, int gap, float &v) {
     const int64_t i0 = static_cast<int64_t>(std::llround(from)), i1 = static_cast<int64_t>(std::llround(to)) - gap;
@@ -83,6 +102,7 @@ private:
   }
 
   float _var[kLines] = {};
+  float _sorted[kLines] = {};  // _var's last _n readings, in order
   int _n = 0, _at = 0;
 };
 

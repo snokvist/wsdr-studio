@@ -22,6 +22,8 @@ void Fold::shape(size_t bins_n, double fs, int step, bool wraps) {
   _e_to = bins(1.0);
   _e_before = bins(-0.7);
   _e_low = bins(2.1);
+  _lead = -std::min(_front[0], _e_from + _e_before);
+  _trail = std::max(_back[1], _e_to + std::max(2 * _e_half, _e_low));
 }
 
 std::optional<FoldPulse> Fold::pulse(int k0, int k1) {
@@ -37,6 +39,8 @@ std::optional<FoldPulse> Fold::pulse(int k0, int k1) {
       _ps[static_cast<size_t>(k + 1)] = _ps[static_cast<size_t>(k)] + v[j] / static_cast<float>(std::max(n[j], 1));
     }
   }
+  // (in a fold that does not wrap, only where all that a pulse is first judged by lies in the fold)
+  if (!_wraps) k0 = std::max(k0, _lead), k1 = std::min(k1, K - _trail);
   float best = 0, lowest = 1e30f, tp = 0, bk = 0;
   int e = -1;
   for (int k = k0; k <= k1; k++) {
@@ -67,6 +71,10 @@ float Fold::pulse_at(int k, float &tip, float &blank) const {
 // cleaner of the two), which takes every sample of the edge into the count. That edge alone, against the tip's
 // level over the pulse's first 2 us: the equalising and the broad pulses of the vertical interval are in the
 // fold with the hsyncs, and they begin as an hsync does and end otherwise.
+// The area is taken twice, the second time around where the first has the edge: up to a microsecond further out
+// than pulse() has made room for. Where that stretch would leave a fold that does not wrap there is no edge: what
+// the fold does not hold cannot say where one is. (A fold of noise does that, which goes under half way anywhere
+// and can have the first edge within 0.7 us of its first bin.)
 bool Fold::edge_of(int e, float tip, float blank, double &edge) const {
   const float mid = 0.5f * (tip + blank);
   const int w = _e_half;
@@ -83,6 +91,9 @@ bool Fold::edge_of(int e, float tip, float blank, double &edge) const {
     edge = l0 + static_cast<double>(mean(l0, l1) - low) / (blank - low) * (l1 - l0);
     const int again = static_cast<int>(std::lround(edge));
     if (again == c || std::abs(again - c) > _e_to) break;
+    // (here, so that the sums above stay the compiler's as they were: with the check at the top of the pass g++
+    // divides where it multiplied by a reciprocal, fast-math, and every edge moves in its last bit)
+    if (pass == 0 && !has(again + _e_before, again + _e_low)) return false;
     c = again;
   }
   return true;

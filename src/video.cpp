@@ -5,7 +5,7 @@
 #include <cstring>
 #include <memory>
 
-#include "../third_party/kepyur/video.h"
+#include "../third_party/fpvdroid/video.h"
 #include "protocol.h"
 
 namespace studio {
@@ -15,13 +15,14 @@ using json = nlohmann::json;
 // One field of the line-doubled RGBX picture (its even lines) as Y and 4:2:0 U, V: BT.601 full range, in
 // 8-bit fixed point (Y's weights sum to 256: no clamp needed).
 std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, float lock, bool colour) {
+  const bool pal = f.height == kp::kPal.window.frame_lines(); // (576 lines; NTSC 484)
   const int w = f.width & ~1, h = (f.height / 2) & ~1;
   const size_t ny = static_cast<size_t>(w) * h, nc = ny / 4;
   std::vector<uint8_t> b(kVideoHeader + ny + 2 * nc);
   put_le<uint32_t>(b, 0, kVideoMagic);
   put_le<uint16_t>(b, 4, 1);
   // (6: the view slot and 8: the watch, the Tap writes them)
-  put_le<uint8_t>(b, 7, static_cast<uint8_t>((colour ? 1 : 0) | (f.std == &kp::kPal ? 2 : 0)));
+  put_le<uint8_t>(b, 7, static_cast<uint8_t>((colour ? 1 : 0) | (pal ? 2 : 0)));
   put_le<uint16_t>(b, 12, static_cast<uint16_t>(w));
   put_le<uint16_t>(b, 14, static_cast<uint16_t>(h));
   put_le<double>(b, 16, t);
@@ -79,7 +80,7 @@ bool decode_video(const uint8_t *p, size_t n, DecodedVideo &o) {
 }
 
 namespace {
-// kepyur's FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
+// fpvDROID's FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
 // sync and colour decoder; each field goes to the page as it is finished.
 class VideoDecoder : public TapDecoder {
 public:
@@ -106,7 +107,7 @@ public:
 
 private:
   void field(const kp::Frame &f) {
-    // Whole fields only: with kepyur's low-latency strips (PictureOpts::strips, not asked for here) a field
+    // Whole fields only: with the decoder's low-latency strips (PictureOpts::strips, not asked for here) a field
     // would come in parts, the lines below the newest part still the field before's.
     if (!f.finished())
       return;
