@@ -23,14 +23,17 @@ export function NumField({ value, onCommit, title, label }: { value: number; onC
   );
 }
 
-// Segmented buttons: one of a few values.
+// Segmented buttons: one of a few values. An option may bring its own tooltip; off: the options that cannot
+// be picked now, each with why (its tooltip then).
 export function Seg<T extends string>(p: {
-  value: T; options: [T, ReactNode][]; onChange: (v: T) => void; disabled?: boolean; wide?: boolean; title?: string;
+  value: T; options: [T, ReactNode, string?][]; onChange: (v: T) => void; disabled?: boolean; wide?: boolean; title?: string;
+  off?: Partial<Record<T, string>>;
 }) {
   return (
     <div className={p.wide ? 'seg wide' : 'seg'} role="group" title={p.title}>
-      {p.options.map(([v, label]) => (
-        <button key={v} className={v === p.value ? 'on' : ''} aria-pressed={v === p.value} disabled={p.disabled} onClick={() => p.onChange(v)}>
+      {p.options.map(([v, label, title]) => (
+        <button key={v} className={v === p.value ? 'on' : ''} aria-pressed={v === p.value} disabled={p.disabled || p.off?.[v] !== undefined}
+          title={p.off?.[v] ?? title} onClick={() => p.onChange(v)}>
           {label}
         </button>
       ))}

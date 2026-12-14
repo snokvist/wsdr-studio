@@ -54,13 +54,16 @@ input.num { width: 52px; text-align: center; }
 .seg button:last-child { border-radius: 0 6px 6px 0; }
 
 .app { display: flex; flex-direction: column; height: 100%; }
+/* one line: the hint gives way first (it takes what room is left); in a window too narrow for the controls the bar wraps */
 .topbar {
-  height: 46px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 12px;
+  min-height: 46px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 7px 12px;
   background: var(--bar); border-bottom: 1px solid var(--line); position: relative;
 }
 .topbar .brand { font-weight: 600; color: #e6ebf1; letter-spacing: 0.02em; }
 .topbar .seg button { padding: 0 14px; }
-.topbar .hint { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.look-seg { display: flex; align-items: center; gap: 14px; } /* Look for: its label and five options (they wrap together) */
+.topbar .look-seg button { padding: 0 10px; }
+.topbar .hint { flex: 1 1 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 button.icon, a.icon { width: 34px; padding: 0; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
 .confirm {
   position: absolute; top: 42px; left: 200px; z-index: 30; display: flex; align-items: center; gap: 8px;
@@ -140,7 +143,7 @@ button.toggle.on .switch i { transform: translateX(14px); background: #0b0e13; }
 .views.panorama .view + .view { border-left: 1px solid var(--line); }
 
 .view { display: flex; flex-direction: column; flex: 1; min-height: 0; container: view / inline-size; }
-/* one line: what does not fit goes in this order: channel label, long notes, legend words, state word */
+/* one line: what does not fit goes in this order: channel label, long notes, legend words, state word, the MHz label and the steps */
 .vhead {
   height: 47px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; overflow: hidden;
   background: var(--panel); border-bottom: 1px solid var(--line); border-top: 3px solid transparent;
@@ -150,6 +153,8 @@ button.toggle.on .switch i { transform: translateX(14px); background: #0b0e13; }
 .vhead .amber, .vhead .badge, .vhead .chlabel { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container view (max-width: 540px) { .vhead .chlabel, .vhead .long { display: none; } }
 @container view (max-width: 700px) { .vhead .ltext, .vhead .stext, .vhead:has(.amber, .badge) .chlabel, .vhead:has(.amber, .badge) .long { display: none; } }
+/* narrower still (Extend beside Look for's dock in a 1280 px window): the MHz label and the ‹ › steps (the arrow keys do them) go, so Start and Rec stay */
+@container view (max-width: 410px) { .vhead > .muted, .vhead .freqbox button { display: none; } }
 .view.sel .vhead { background: #13202c; }
 .view.sel.s0 .vhead { border-top-color: var(--view-a); }
 .view.sel.s1 .vhead { border-top-color: var(--view-b); }
@@ -340,7 +345,7 @@ button.rtab.s1 { background: var(--view-b); }
   background: var(--bar); border-bottom: 1px solid var(--line); border-left: 3px solid var(--amber); color: var(--amber);
 }
 .pair-row code { font-size: 11px; }
-.band-stations .swatch, .plan-drawer .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.band-stations .swatch, .plan-drawer .swatch, .dock .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .band-stations td button { margin-right: 4px; }
 .band-stations td button.on { outline: 1px solid #e6ebf1; }
 .smap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; } /* (min-width: nothing in it widens the page) */
@@ -361,9 +366,9 @@ button.rtab.s1 { background: var(--view-b); }
 }
 .views.map { display: flex; flex-direction: column; }
 
-/* Mark Wi-Fi frames: the marks' colours in the switch's caption */
-.toggle .wkey { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 2px 0 4px; vertical-align: baseline; }
-.toggle .wkey:first-child { margin-left: 0; }
+/* Look for: the Wi-Fi marks' colours, in the sidebar */
+.wkey { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 2px 0 4px; vertical-align: baseline; }
+.wkey:first-child { margin-left: 0; }
 
 /* the band ruler: a network heard on a channel takes the place of its MHz */
 button.rcell > span { max-width: 100%; }
@@ -384,9 +389,9 @@ button.rcell > span { max-width: 100%; }
 .inspector canvas.iq { width: 100%; max-width: calc(100cqh - 130px); aspect-ratio: 1; align-self: center; border: 1px solid var(--line); border-radius: 4px; }
 .inspector .legend { display: flex; flex-wrap: wrap; gap: 4px; }
 .inspector .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
-.inspector dl.kv { margin: 0; font-size: 12px; }
-.inspector dl.kv dt { margin: 0; }
-.inspector dl.kv dd { margin: 0; color: var(--text); font-family: var(--mono); font-size: 11.5px; }
+.inspector dl.kv, .dock dl.kv { margin: 0; font-size: 12px; }
+.inspector dl.kv dt, .dock dl.kv dt { margin: 0; }
+.inspector dl.kv dd, .dock dl.kv dd { margin: 0; color: var(--text); font-family: var(--mono); font-size: 11.5px; }
 /* a vendor protocol's payload (ESP-NOW, ...): hex and text, 16 bytes a line; scrolls inside the panel */
 .inspector pre.hexdump { margin: 0; max-height: 40vh; overflow: auto; padding: 6px 8px; background: #0b0e13; border: 1px solid var(--line);
   border-radius: 4px; font-family: var(--mono); font-size: 10.5px; line-height: 1.45; color: var(--text); white-space: pre; }
@@ -398,3 +403,73 @@ button.rcell > span { max-width: 100%; }
 .inspector.video canvas.pic.idle { opacity: 0.45; }
 .inspector.video .note { margin: 0; font-size: 12px; }
 .inspector dl.kv dd .evm { display: block; white-space: nowrap; }
+
+/* Look for's dock (look/): what a family found, at the right of the plots; its groups are the sidebar's (.sbgroup) */
+.dock {
+  width: 340px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; scrollbar-width: thin;
+  background: var(--panel); border-left: 1px solid var(--line);
+}
+.dock-head { display: flex; align-items: center; gap: 8px; }
+.dock-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: #e6ebf1; }
+.dock-head .muted { font-size: 12px; white-space: nowrap; }
+.dock .dim { opacity: 0.45; } /* a lost link's last values */
+.dock .note.warn, .dock .lostnote { color: var(--warn); }
+.dock .lostnote { padding: 6px 10px; border-radius: 6px; background: rgba(255, 183, 77, 0.12); font-size: 12px; line-height: 1.4; }
+.dock .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; color: #fff; background: var(--on); border: 1px solid var(--on-line); }
+.dock .badge { padding: 1px 6px; white-space: nowrap; }
+/* a state without a link to show (ElrsPanel.tsx): what it is and what to do, as the plot's cards (.vcard) */
+.dock .card {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px; text-align: center;
+  background: #0f141b; border: 1px solid var(--line); border-radius: 8px;
+}
+.dock .card h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.dock .card p { margin: 0; color: var(--muted2); line-height: 1.5; }
+/* what was found: a row each, the row's button picks it */
+.dock table.found { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.dock table.found thead th { font-weight: 500; font-size: 11px; color: var(--muted); padding: 2px 6px; text-align: right; }
+.dock table.found thead th:first-child { text-align: left; }
+.dock table.found tbody > tr > * { border-top: 1px solid var(--line); }
+.dock table.found td { text-align: right; padding: 0 6px; font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+.dock table.found td.none { text-align: left; padding: 10px 6px; font-family: inherit; font-size: 12px; color: var(--muted2); }
+.dock table.found tbody th { padding: 0; font-weight: 400; }
+.dock table.found tbody th button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 6px; background: transparent; border: none; border-radius: 0; text-align: left; white-space: nowrap; }
+.dock table.found tr.sel > * { background: #13202c; }
+.dock table.found tr.sel button { color: #fff; }
+.dock label { font-size: 12px; white-space: nowrap; }
+/* (shown as dots, but a text field: a browser would offer to save a password field's) */
+.dock input.phrase { flex: 1; min-width: 0; width: 60px; min-height: 30px; font-family: var(--mono); -webkit-text-security: disc; }
+.dock input.phrase::placeholder { -webkit-text-security: none; }
+/* ELRS: the sticks' squares and values, the switches' pips, a level's bar, the hop channels */
+.gimbals { display: flex; gap: 12px; align-items: flex-start; }
+.gcol { display: flex; flex-direction: column; gap: 4px; align-items: center; font-size: 11px; color: var(--muted); }
+.gimbal { position: relative; width: 92px; height: 92px; background: #0f141b; border: 1px solid var(--field-line); border-radius: 6px; }
+.gimbal::before { content: ''; position: absolute; left: 50%; top: 7px; bottom: 7px; width: 1px; background: var(--line); }
+.gimbal::after { content: ''; position: absolute; top: 50%; left: 7px; right: 7px; height: 1px; background: var(--line); }
+.gimbal i { position: absolute; z-index: 1; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #e6ebf1; box-shadow: 0 0 0 2px #0b0e13; }
+.gimbals dl { flex: 1; min-width: 0; margin: 0; padding-top: 4px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 8px; font-size: 12px; color: var(--muted); }
+.gimbals dt span { font-family: var(--mono); font-size: 11px; margin-right: 6px; }
+.gimbals dd { margin: 0; text-align: right; color: var(--text); font-family: var(--mono); font-size: 11.5px; }
+.dock .sbgroup > .row { gap: 8px; font-size: 12px; }
+.switches { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.switches > div { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; color: var(--muted); }
+.switches b { font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--muted2); }
+.pips { display: flex; flex-direction: column; gap: 2px; }
+.pips i { display: block; width: 18px; height: 5px; border-radius: 1px; background: var(--field-line); }
+.pips i.on { background: var(--text); }
+.level { display: flex; align-items: center; gap: 8px; }
+.level i { flex: 0 0 70px; height: 6px; border-radius: 3px; background: var(--field); }
+.level b { display: block; height: 6px; border-radius: 3px; background: var(--muted2); }
+.hops { display: flex; gap: 1px; height: 22px; }
+.hops i { flex: 1; background: #151b24; } /* a channel outside the spans; .in: inside; one the link came to: its colour (inline) */
+.hops i.in { background: var(--field-line); }
+.hopspans { position: relative; height: 16px; margin-top: 3px; }
+.hopspans span {
+  position: absolute; top: 0; height: 15px; border: 1px solid; border-top: none; border-radius: 0 0 4px 4px;
+  font-size: 10px; font-weight: 700; line-height: 13px; text-align: center; white-space: nowrap; overflow: hidden;
+}
+.hopspans .s0 { color: var(--view-a); background: rgba(79, 195, 247, 0.10); }
+.hopspans .s1 { color: var(--view-b); background: rgba(199, 146, 234, 0.10); }
+.hopaxis { position: relative; height: 13px; margin-top: 4px; font-size: 10px; color: var(--muted); }
+.hopaxis span { position: absolute; top: 0; transform: translateX(-50%); }
+.hopaxis span:first-child { transform: none; }
+.hopaxis span:last-child { transform: translateX(-100%); }

@@ -168,11 +168,12 @@ private:
   std::condition_variable _diskcv;
   std::thread _cmd, _dsp, _disk, _wifi;
 
-  // Wi-Fi frames: the DSP thread hands path A's samples (shared with the taps) to their own thread
-  // (dropped when it falls behind), which sends what it finds as "wifi" events, a few times a second
+  // What is looked for (DspConfig::look: Wi-Fi frames, other signals, ExpressLRS links): the DSP thread hands
+  // path A's samples (shared with the taps) to a thread of their own (dropped when it falls behind), which sends
+  // what it finds as "wifi" or "elrs" events, a few times a second
   struct WifiChunk {
     Samples x;
-    double t_end = 0, fs = 0, centre = 0;
+    double t_end = 0, utc_end = 0, fs = 0, centre = 0; // t_end: the rows' clock; utc_end: BankMeta::t_utc's
     uint32_t gen = 0;
     uint64_t seq = 0; // the bank's: a gap (dropped here or in the ring) starts the finder again
   };
@@ -182,7 +183,7 @@ private:
   std::deque<WifiChunk> _wq;
   SamplePool _samples; // path A's buffers, unpacked once a bank for the Wi-Fi finder and the taps
   bool _wquit = false;
-  std::atomic<bool> _wifi_on{false};
+  std::atomic<Look> _look{Look::off};
   std::atomic<uint64_t> _wifi_dropped{0};
   // The latest frames with their equalised points, for the frame inspector ("points"): a frame's id
   // counts the frames this engine reported ("wifi" events carry their first frame's as "id0")

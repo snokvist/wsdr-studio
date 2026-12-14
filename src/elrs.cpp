@@ -431,4 +431,260 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
   return true;
 }
 
+// ---- a span to packets ------------------------------------------------------------------------------------------
+namespace {
+constexpr size_t kRing = 1u << 20; // samples kept: 26 ms at 40 MS/s, more than the longest burst twice
+constexpr int kBridge = 3;         // blocks a burst may dip for (77 us)
+constexpr float kOver = 8;         // a channel is on from 9 dB over its floor ...
+constexpr float kNarrow = 4;       // ... and 6 dB over the channels 2 MHz away
+} // namespace
+
+struct Scanner::Impl {
+  double fs = 0, centre = 0;
+  int blk = 0; // samples a block (25.6 us)
+  std::vector<std::complex<float>> ring;
+  uint64_t fed = 0, blocks = 0; // samples fed; blocks done (block b is samples [b * blk, (b + 1) * blk))
+  double t_end = 0, utc_end = 0;
+  std::vector<float> win;
+  fftwf_complex *in = nullptr, *out = nullptr;
+  fftwf_plan plan = nullptr;
+  struct Chan {
+    double mhz = 0, off_hz = 0;
+    int k0 = 0, k1 = 0; // its FFT bins, k0 .. k1 (to be taken modulo blk)
+    float p = 0, floor = 0;
+    bool on = false;
+    uint64_t first = 0, last = 0;
+    double sum = 0;
+  };
+  std::vector<Chan> ch;
+  std::vector<std::unique_ptr<Demod>> demod; // one a mode (kModes' order)
+  struct Seen {
+    uint16_t seed;
+    int n;
+    uint64_t last;
+  };
+  std::vector<Seen> seen;
+  uint64_t missed[sizeof kModes / sizeof kModes[0]] = {0};
+  // Runs that ended in the last few blocks. One that gave no packet counts as missed unless a much stronger one
+  // that did decode ran at the same time: then it is that burst's image in the receiver (its mirror about the
+  // centre, a product of a strong signal), which nobody sent.
+  struct Done {
+    uint64_t first, last;
+    double p;
+    size_t mode;
+    bool ok;
+  };
+  std::vector<Done> done;
+  std::vector<std::complex<float>> burst;
+  std::vector<int> syms;
+
+  void release() {
+    std::lock_guard<std::mutex> g(fftw_plan_mutex());
+    if (plan)
+      fftwf_destroy_plan(plan);
+    if (in)
+      fftwf_free(in);
+    if (out)
+      fftwf_free(out);
+    plan = nullptr, in = out = nullptr;
+  }
+  void block(std::vector<Packet> &found);
+  void ended(Chan &c, std::vector<Packet> &found);
+};
+
+Scanner::Scanner() : _d(new Impl) {}
+Scanner::~Scanner() { _d->release(); }
+uint64_t Scanner::missed(int rate_hz) const {
+  for (size_t i = 0; i < sizeof kModes / sizeof kModes[0]; i++)
+    if (kModes[i].rate_hz == rate_hz)
+      return _d->missed[i];
+  return 0;
+}
+void Scanner::gap() {
+  for (Impl::Chan &c : _d->ch)
+    c.on = false;
+  // (the next block starts at the next sample fed: what is left of a block before the hole is skipped)
+  const uint64_t b = static_cast<uint64_t>(_d->blk);
+  if (b)
+    _d->fed = (_d->fed + b - 1) / b * b, _d->blocks = _d->fed / b;
+}
+int Scanner::channels() const { return static_cast<int>(_d->ch.size()); }
+
+void Scanner::reset(double fs, double centre_hz) {
+  Impl &d = *_d;
+  const bool same = fs == d.fs;
+  d.fs = fs, d.centre = centre_hz;
+  d.fed = d.blocks = 0;
+  d.seen.clear();
+  d.ch.clear();
+  d.done.clear();
+  if (!same) {
+    d.release();
+    d.demod.clear();
+    d.blk = std::abs(fs - 40e6) < 1e3 ? 1024 : std::abs(fs - 20e6) < 1e3 ? 512 : 0;
+    if (!d.blk)
+      return;
+    d.ring.assign(kRing, {});
+    d.win.resize(static_cast<size_t>(d.blk));
+    for (int i = 0; i < d.blk; i++)
+      d.win[static_cast<size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2 * kPi * i / d.blk));
+    {
+      std::lock_guard<std::mutex> g(fftw_plan_mutex());
+      d.in = fftwf_alloc_complex(static_cast<size_t>(d.blk)), d.out = fftwf_alloc_complex(static_cast<size_t>(d.blk));
+      d.plan = fftwf_plan_dft_1d(d.blk, d.in, d.out, FFTW_FORWARD, FFTW_ESTIMATE);
+    }
+    for (const Mode &m : kModes)
+      d.demod.push_back(std::make_unique<Demod>(m, fs));
+  }
+  if (!d.blk)
+    return;
+  for (int k = 0; k < 80; k++) { // the 2.4 GHz band's channels, those inside the span (+-0.4 MHz, 1 kHz forgiven)
+    Impl::Chan c;
+    c.mhz = 2400.4 + k;
+    c.off_hz = c.mhz * 1e6 - centre_hz;
+    if (std::abs(c.off_hz) > fs / 2 - 0.4e6 + 1e3)
+      continue;
+    c.k0 = static_cast<int>(std::lround((c.off_hz - 0.4e6) / fs * d.blk));
+    c.k1 = static_cast<int>(std::lround((c.off_hz + 0.4e6) / fs * d.blk));
+    d.ch.push_back(c);
+  }
+}
+
+void Scanner::feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out) {
+  Impl &d = *_d;
+  if (!d.blk || d.ch.empty())
+    return;
+  d.t_end = t_end, d.utc_end = utc_end;
+  for (size_t i = 0; i < n;) { // into the ring
+    const size_t at = static_cast<size_t>(d.fed % kRing), take = std::min(n - i, kRing - at);
+    std::memcpy(&d.ring[at], x + i, take * sizeof *x);
+    i += take, d.fed += take;
+  }
+  while ((d.blocks + 1) * static_cast<uint64_t>(d.blk) <= d.fed) {
+    d.block(out);
+    d.blocks++;
+  }
+}
+
+void Scanner::Impl::block(std::vector<Packet> &found) {
+  // (kRing is a multiple of blk: a block never wraps)
+  const std::complex<float> *x = &ring[static_cast<size_t>(blocks * static_cast<uint64_t>(blk) % kRing)];
+  for (int i = 0; i < blk; i++) {
+    in[i][0] = x[i].real() * win[static_cast<size_t>(i)];
+    in[i][1] = x[i].imag() * win[static_cast<size_t>(i)];
+  }
+  fftwf_execute(plan);
+  for (Chan &c : ch) {
+    float p = 0;
+    for (int k = c.k0; k <= c.k1; k++) {
+      const int i = ((k % blk) + blk) % blk;
+      p += out[i][0] * out[i][0] + out[i][1] * out[i][1];
+    }
+    c.p = p;
+    // the floor: the level 1 block in 5 is under (a burst of 10 ms lifts it by under 1 dB)
+    if (c.floor <= 0)
+      c.floor = p;
+    else
+      c.floor *= p > c.floor ? 1.0004f : 0.9984f;
+  }
+  const size_t n = ch.size();
+  for (size_t i = 0; i < n; i++) {
+    Chan &c = ch[i];
+    bool hot = c.p > kOver * c.floor;
+    if (hot) { // the strongest of its neighbours, and narrow: over what is 2 MHz to either side
+      hot = (i == 0 || c.p >= ch[i - 1].p) && (i + 1 >= n || c.p > ch[i + 1].p);
+      float side = 0;
+      int sides = 0;
+      if (i >= 2)
+        side += ch[i - 2].p, sides++;
+      if (i + 2 < n)
+        side += ch[i + 2].p, sides++;
+      hot = hot && sides && c.p > kNarrow * side / static_cast<float>(sides);
+    }
+    if (hot) {
+      if (!c.on)
+        c.on = true, c.first = blocks, c.sum = 0;
+      c.last = blocks;
+      c.sum += c.p;
+    } else if (c.on && blocks - c.last > kBridge) {
+      c.on = false;
+      ended(c, found);
+    }
+  }
+  for (size_t i = 0; i < done.size();) {
+    const Done &e = done[i];
+    if (blocks < e.last + 16) {
+      i++;
+      continue;
+    }
+    if (!e.ok) {
+      bool image = false;
+      for (const Done &o : done)
+        image = image || (o.ok && o.p > 4 * e.p && o.first < e.first + 8 && e.first < o.first + 8 && o.last < e.last + 8 && e.last < o.last + 8);
+      if (!image)
+        missed[e.mode]++;
+    } else if (blocks < e.last + 64) { // (kept a little longer: an image's run may end later than its burst's)
+      i++;
+      continue;
+    }
+    done.erase(done.begin() + static_cast<long>(i));
+  }
+}
+
+void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
+  const uint64_t nblk = c.last - c.first + 1;
+  const double dur = static_cast<double>(nblk) * blk / fs;
+  for (size_t mi = 0; mi < demod.size(); mi++) {
+    const Mode &m = kModes[mi];
+    if (std::abs(dur - m.burst_s()) > 0.12 * m.burst_s())
+      continue;
+    // the burst with two blocks before it and what has come since (kBridge blocks)
+    const uint64_t s0 = c.first >= 2 ? (c.first - 2) * static_cast<uint64_t>(blk) : 0, s1 = (blocks + 1) * static_cast<uint64_t>(blk);
+    if (fed - s0 > kRing)
+      break;
+    burst.resize(static_cast<size_t>(s1 - s0));
+    for (uint64_t s = s0; s < s1;) {
+      const size_t at = static_cast<size_t>(s % kRing), take = static_cast<size_t>(std::min<uint64_t>(s1 - s, kRing - at));
+      std::memcpy(&burst[static_cast<size_t>(s - s0)], &ring[at], take * sizeof burst[0]);
+      s += take;
+    }
+    Demod::Info info;
+    Packet pk;
+    const double p = c.sum / static_cast<double>(nblk);
+    const bool ok = demod[mi]->run(burst.data(), burst.size(), c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
+    done.push_back({c.first, c.last, p, mi, ok});
+    if (!ok)
+      return;
+    pk.seed = seed_of(pk.bytes);
+    // a link from its third packet within 2 s (a stray decode has a seed of its own)
+    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample));
+    Seen *sn = nullptr;
+    for (Seen &e : seen)
+      if (e.seed == pk.seed)
+        sn = &e;
+    if (!sn) {
+      if (seen.size() >= 64)
+        seen.erase(std::min_element(seen.begin(), seen.end(), [](const Seen &a, const Seen &b) { return a.last < b.last; }));
+      seen.push_back({pk.seed, 0, at});
+      sn = &seen.back();
+    }
+    if (static_cast<double>(at - sn->last) > 2 * fs)
+      sn->n = 0;
+    sn->n = std::min(sn->n + 1, 3);
+    sn->last = at;
+    if (sn->n < 3) {
+      missed[mi]++;
+      return;
+    }
+    const double back = static_cast<double>(fed - at) / fs;
+    pk.t = t_end - back, pk.t_utc = utc_end - back;
+    pk.mhz = c.mhz;
+    pk.dur_us = dur * 1e6;
+    pk.rate_hz = m.rate_hz;
+    pk.db = static_cast<float>(10 * std::log10(std::max(p / c.floor, 1e-9)));
+    found.push_back(pk);
+    return;
+  }
+}
+
 } // namespace studio::elrs

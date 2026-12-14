@@ -77,4 +77,41 @@ private:
   std::unique_ptr<Impl> _d;
 };
 
+// A packet found in a span's samples.
+struct Packet {
+  double t = 0;      // where its preamble begins (s), on the clock of feed's t_end ...
+  double t_utc = 0;  // ... and on that of feed's utc_end
+  double mhz = 0;    // its channel (2400.4 + k)
+  double dur_us = 0; // the burst, as the detector saw it
+  int rate_hz = 0;
+  uint16_t seed = 0; // the seed its CRC is right with: its link's
+  float db = 0;      // the burst over its channel's noise floor
+  uint8_t bytes[kBytes] = {0};
+};
+
+// A whole span's samples to the packets of the ExpressLRS links in it. A short-time spectrum gives the power in
+// each of the band's channels (2400.4 + k MHz, k = 0..79) every 25.6 us; a narrow burst of a rate's length on one
+// channel is demodulated. A seed counts as a link from its third packet within 2 s: before that, and for a burst
+// that does not decode, missed() counts. (ExpressLRS 3 with "hybrid" switches: the seed is one per link. With
+// "wide" switches or ExpressLRS 4 the CRC also takes in a packet counter, and no link is found.)
+class Scanner {
+public:
+  Scanner();
+  ~Scanner();
+  Scanner(const Scanner &) = delete;
+  Scanner &operator=(const Scanner &) = delete;
+  // fs: 20 or 40 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
+  void reset(double fs, double centre_hz);
+  // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
+  void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out);
+  // Samples were lost before the next feed: no burst spans the hole (the channels' floors and the links stay).
+  void gap();
+  uint64_t missed(int rate_hz) const; // bursts of that rate's length that gave no packet, since the Scanner was made
+  int channels() const;               // of the 80, those inside the span (+-0.4 MHz each)
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> _d;
+};
+
 } // namespace studio::elrs

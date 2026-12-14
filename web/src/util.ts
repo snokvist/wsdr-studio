@@ -2,7 +2,7 @@
 // Formatting, the tuning grid, adapter capabilities and the viewer's preferences.
 import type { Range } from './bands';
 import { centre, type Channel } from './channels';
-import type { Device, Rate } from './protocol';
+import type { Device, Look, Rate } from './protocol';
 
 export const FFTS = [1024, 2048, 4096, 8192, 16384];
 export const RATES: Rate[] = [5, 4, 3, 2, 1, 0].map((r) => ({ rate_sel: r, fs: 80e6 / (1 << r) }));
@@ -103,7 +103,7 @@ export type Prefs = {
   bandRange: Range; bandPeriod: number;           // Fleet: the range shown, ms per sweep step
   fleetLocal: string[];                           // Fleet: this PC's adapters in it (bus-port), opened again on entering
   fleetPlan: { chans: number[] | null; who: Record<string, 'out' | number[]> }; // Fleet's plan: the split's channels (null: all of 5 GHz); by MAC, left out or its own channels
-  wifiMarks: boolean;                             // mark the Wi-Fi frames decoded from the samples
+  look: Look;                                     // what the samples are searched for (the top bar's Look for)
   recFormat: RecFormat;                           // what ● Rec writes
 };
 // sigmf: the path shown as int16 I,Q, for other SDR tools; pk48: the adapter's words packed losslessly,
@@ -120,7 +120,7 @@ export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', twoLast: 'panorama', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
-    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], fleetPlan: { chans: null, who: {} }, wifiMarks: false,
+    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], fleetPlan: { chans: null, who: {} }, look: 'off',
     recFormat: 'sigmf',
   };
   try {
@@ -132,6 +132,8 @@ export function loadPrefs(): Prefs {
     delete p.collapsed; // before: folding sidebar sections
     delete p.mapGapped; // a gapped span is picked in a session, never remembered (the views' spans too)
     if (p.recFormat !== 'pk48') delete p.recFormat;
+    if (p.look === undefined && p.wifiMarks) p.look = 'all'; // before Look for: the "Mark signals" switch
+    delete p.wifiMarks;
     return { ...d, ...p, fleetPlan: { ...d.fleetPlan, ...p.fleetPlan } }; // (a test build's prefs had no who)
   } catch {
     return d;

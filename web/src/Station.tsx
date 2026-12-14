@@ -9,7 +9,9 @@ import type { Hub } from './hub';
 import { Constellation } from './Constellation';
 import type { TapFrame, TapStatus, TapWatch } from './taps/index';
 import { TapPanel } from './taps/TapPanel';
-import type { Caps, Device, DspSettings, FramePoints, Rate, RxSettings, Row, Status, WifiFrame } from './protocol';
+import type { Caps, Device, DspSettings, FramePoints, Look, Rate, RxSettings, Row, Status, WifiFrame } from './protocol';
+import type { ElrsStore } from './look/elrs';
+import { lookIn } from './look/index';
 import { Seg } from './ui';
 import {
   ANT_COLOUR, LOCKED, SLOT_NAME, UDEV_CMD, isDual, VIEW_COLOUR, bandOf, baseName, bytes, chanShort, contMsps, devKey, devLabel, devTitle, fmtClock,
@@ -64,6 +66,7 @@ export function Station(p: {
   sidebar: HTMLElement | null; linksBox: ReactNode;
   otherSel: string | null; otherOpen: string | null; // the other view's adapter (picked, open)
   otherWaiting: boolean; // view A is restarting after an unplug: B waits its turn (they may want the same model)
+  elrs: ElrsStore;       // the ELRS links of both views (App feeds it): this view's waterfall marks their packets
 }) {
   const { slot, mode, hub, shared, link, selected } = p;
   const dual = isDual(mode);
@@ -82,7 +85,7 @@ export function Station(p: {
   // rates: the open adapter's (caps), set as events arrive, so a handle used in the same commit is current
   const live = useRef({
     open: false, recording: false, opening: false, freq: 5180e6, rateSel: 4, want: null as number | null, wantId: 0, rates: null as Rate[] | null,
-    wifi: false, // the backend finds Wi-Fi frames for this view
+    look: 'off' as Look, // what the backend searches this view's samples for
   });
   const autoOn = useRef(loadPrefs().scale === null); // Auto scale on (mirrors prefs.scale === null; storage may be blocked)
   const view = useRef({ ghost: false, other: p.otherSel, map: mode === 'map' || mode === 'band' }); // for the socket callbacks
@@ -205,7 +208,7 @@ export function Station(p: {
   const closeTap = useCallback(() => watchTap(null), [watchTap]);
   // a view that goes (leaving a two-view mode) stops what it followed; a reloaded page finds it again (below)
   useEffect(() => () => watchTap(null), [watchTap]);
-  const wantWifiRef = useRef(false); // (for the event handler: this window wants Wi-Fi frames found)
+  const wantLookRef = useRef<Look>('off'); // (for the event handler: what this window wants found)
   const [hadPicture, setHadPicture] = useState(false);
   // unplugged while running: the adapter (pid, picker key) to start again when it is back
   // gone: a scan has shown it missing; before: the adapters there were when it was lost; tries: restarts
@@ -277,6 +280,13 @@ export function Station(p: {
     let lastRx: RxSettings | null = null;
     let lastRestarts = 0;
     let wifiDropped = -1; // the backend's count is since it started: the first event is the baseline
+    const searched = (dropped: number) => {
+      if (wifiDropped >= 0 && dropped > wifiDropped) setWifiSkipped(Date.now()); // the backend fell behind: some samples not searched
+      wifiDropped = dropped;
+    };
+    // ELRS marks: the store's merged packets, those this view's adapter decoded, each at its own time here
+    d.elrsYours = (id) => p.elrs.yours(id);
+    const unlisten = p.elrs.listen((ps) => d.addElrs(ps.flatMap((x) => (x.slot === slot ? [x] : x.also !== undefined ? [{ ...x, t: x.also }] : []))));
     let firstDsp = true;
     let faultTimes: number[] = [];
     let lastPaths = 'a';
@@ -387,12 +397,12 @@ export function Station(p: {
                 if (!e.dsp.paths.includes('b')) d.dropPath(1);
                 lastPaths = e.dsp.paths;
               }
-              live.current.wifi = !!e.dsp.wifi;
-              // the first settings after connecting: an open view may come up searching while this
-              // window does not want it (or the other way round)
+              live.current.look = e.dsp.look ?? 'off';
+              // the first settings after connecting: an open view may come up searching for something this
+              // window does not want (or for nothing)
               if (firstDsp) {
                 firstDsp = false;
-                if (live.current.open && live.current.wifi !== wantWifiRef.current) req('dsp', { wifi: wantWifiRef.current }).catch(() => {});
+                if (live.current.open && live.current.look !== wantLookRef.current) req('dsp', { look: wantLookRef.current }).catch(() => {});
               }
               setDsp(e.dsp);
             }
@@ -444,8 +454,10 @@ export function Station(p: {
           case 'wifi':
             d.addWifi(e.frames, e.other ?? [], e.id0, e.kept0);
             link.wifi(e.frames);
-            if (wifiDropped >= 0 && e.dropped > wifiDropped) setWifiSkipped(Date.now()); // the backend fell behind: some samples not searched
-            wifiDropped = e.dropped;
+            searched(e.dropped);
+            break;
+          case 'elrs': // (its packets: App's store, then the listener above)
+            searched(e.dropped);
             break;
           case 'recorded':
             setSaved({ file: e.file, bytes: e.bytes, seconds: e.seconds, reason: e.reason, error: e.error });
@@ -466,6 +478,7 @@ export function Station(p: {
     });
     return () => {
       unsubscribe();
+      unlisten();
       ro.disconnect();
       d.destroy();
     };
@@ -554,26 +567,34 @@ export function Station(p: {
   // the 8822B dips at its centre on 2.4 GHz at 10 MS/s and up (measured, ~1 MHz wide: -20 dB at 20 MS/s
   // 20 MHz width, -7 at 20 MS/s 40 MHz width, -17 at 40 MS/s, -8 at 10 MS/s; 5 MS/s barely; wifi-sdr FINDINGS)
   const notchWide = open && (caps.chip ?? '').includes('8822B') && hwFs >= 10e6 && tuned > 0 && tuned < 3.7e9;
+  // The backend searches this view's samples only for what the mode shows of it (lookIn: Extend's stitched
+  // plot marks ELRS only, the Sweep and the Fleet nothing)
+  const wantLook = lookIn(mode, prefs.look);
+  wantLookRef.current = wantLook;
+  const marks: Look = mode === 'panorama' ? 'off' : wantLook; // (Extend: the stitched plot draws them, this waterfall is hidden)
   useEffect(
     () =>
       display.current?.setOpts({
         ...scale, wfMode: prefs.wfMode, smooth: prefs.smooth, overlay, dim: !open,
         wfPath: dsp.paths === 'b' ? 1 : 0, marker, markerLabel, chipNotch, notchWide,
         colour: VIEW_COLOUR[slot], pathColours: twoPaths ? ANT_COLOUR : null, ghostColour: VIEW_COLOUR[slot ^ 1],
-        showAvg: prefs.showAvg, showPeak: prefs.showPeak, wifi: prefs.wifiMarks,
+        showAvg: prefs.showAvg, showPeak: prefs.showPeak, look: marks,
         staleText: rxState === 'starting' ? 'Applying settings…' : 'No data from the adapter',
       }),
-    [scale, prefs.wfMode, prefs.smooth, prefs.showAvg, prefs.showPeak, prefs.wifiMarks, overlay, open, dsp.paths, marker, markerLabel, chipNotch, notchWide, rxState, slot, twoPaths],
+    [scale, prefs.wfMode, prefs.smooth, prefs.showAvg, prefs.showPeak, marks, overlay, open, dsp.paths, marker, markerLabel, chipNotch, notchWide, rxState, slot, twoPaths],
   );
-  // Wi-Fi frames are found in the backend only while this view shows them (its own waterfall: not in
-  // Panorama's stitched plot or the map)
-  const wantWifi = prefs.wifiMarks && mode !== 'panorama' && mode !== 'map' && mode !== 'band';
-  wantWifiRef.current = wantWifi;
   // (sent when this window's wish changes, not when the setting does: two windows that disagree must
   // not keep switching it back and forth)
+  // (asked: what this window asked for last; the setting itself comes back a moment later, and a second change
+  // inside that moment must still be sent)
+  const askedLook = useRef<Look | null>(null);
   useEffect(() => {
-    if (connected && open && !!live.current.wifi !== wantWifi) req('dsp', { wifi: wantWifi }).catch(() => {});
-  }, [wantWifi, connected, open]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!connected || !open) askedLook.current = null;
+    else if ((askedLook.current ?? live.current.look) !== wantLook) {
+      askedLook.current = wantLook;
+      req('dsp', { look: wantLook }).catch(() => (askedLook.current = null));
+    }
+  }, [wantLook, connected, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A settings change: sent now when streaming, kept as a draft until Start otherwise.
   const set = (a: Partial<RxSettings>) => {
@@ -786,7 +807,7 @@ export function Station(p: {
   const warn: string[] = [...dropWarn];
   if (open && st) {
     if (recentFaults > 0) warn.push(`stream restarted after a fault (${recentFaults}× in the last minute)`);
-    if (Date.now() - wifiSkipped < 60000) warn.push('Wi-Fi marks: some samples were not searched (the frame finder could not keep up)');
+    if (Date.now() - wifiSkipped < 60000) warn.push('Look for: some samples were not searched (the finder could not keep up)');
     if (status!.dsp_load > 0.8) warn.push(`DSP ${(status!.dsp_load * 100).toFixed(0)} %`);
     if (rxState === 'streaming' && st.fs && !st.gapped && msps > 0 && msps < 0.95 * (st.fs / 1e6)) warn.push(`input ${msps.toFixed(2)} MS/s`);
   }
