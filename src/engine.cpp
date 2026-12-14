@@ -1046,7 +1046,53 @@ json Engine::points(uint64_t id) {
 void Engine::wifi_loop() {
   wifi::Decoder dec;
   dec.keep_points(true); // for the frame inspector (points())
-  sig::Finder sf; // other signals in the same samples (Bluetooth, narrowband, a microwave oven, analog video)
+  // Other signals in the same samples (Bluetooth, narrowband, a microwave oven, analog video). Their finder
+  // has a thread of its own: it and the Wi-Fi decoder share only the samples, and one after the other on this
+  // thread they took most of a core under "All" on a busy band, so banks were skipped. This thread hands it
+  // every bank in order, and a restart in the same order; it waits while the finder is 64 banks behind, so
+  // the finder skips none of its own.
+  struct FinderJob {
+    Samples x; // (none: restart at fs, centre)
+    double t_end = 0, fs = 0, centre = 0;
+  };
+  std::mutex fm;
+  std::condition_variable fcv;
+  std::deque<FinderJob> fq;
+  bool fbusy = false, fquit = false;
+  std::vector<sig::Burst> ffound; // what it found and this thread has not taken yet
+  std::thread finder([&] {
+    sig::Finder sf;
+    std::vector<sig::Burst> got;
+    for (;;) {
+      FinderJob j;
+      {
+        std::unique_lock<std::mutex> l(fm);
+        ffound.insert(ffound.end(), std::make_move_iterator(got.begin()), std::make_move_iterator(got.end()));
+        fbusy = false;
+        fcv.notify_all();
+        fcv.wait(l, [&] { return fquit || !fq.empty(); });
+        if (fquit)
+          return;
+        j = std::move(fq.front());
+        fq.pop_front();
+        fbusy = true;
+      }
+      got.clear();
+      if (j.x)
+        sf.feed(j.x->data(), j.x->size(), j.t_end, got);
+      else
+        sf.reset(j.fs, j.centre);
+    }
+  });
+  // hand it a job, once it has fewer than 64 to do
+  const auto to_finder = [&](FinderJob j) {
+    {
+      std::unique_lock<std::mutex> l(fm);
+      fcv.wait(l, [&] { return fq.size() + (fbusy ? 1 : 0) < 64; });
+      fq.push_back(std::move(j));
+    }
+    fcv.notify_all();
+  };
   std::vector<sig::Burst> other;
   elrs::Scanner es;
   std::vector<elrs::Packet> links;
@@ -1065,7 +1111,7 @@ void Engine::wifi_loop() {
       std::unique_lock<std::mutex> l(_wm);
       _wcv.wait_for(l, std::chrono::milliseconds(100), [&] { return _wquit || !_wq.empty(); });
       if (_wquit)
-        return;
+        break;
       if (!_wq.empty()) {
         w = std::move(_wq.front());
         _wq.pop_front();
@@ -1080,11 +1126,15 @@ void Engine::wifi_loop() {
         gen = w.gen;
         fs = w.fs;
         centre = w.centre;
-        if (look != now_look) // (what the other look had found and not yet sent)
-          found.clear(), other.clear(), links.clear();
+        if (look != now_look) { // (what the other look had found and not yet sent, once the finder has done its banks)
+          std::unique_lock<std::mutex> l(fm);
+          fcv.wait(l, [&] { return fq.empty() && !fbusy; });
+          found.clear(), other.clear(), ffound.clear(), links.clear();
+        }
         look = now_look;
         dec.reset(fs, centre);
-        sf.reset(fs, centre);
+        if (look == Look::all || look == Look::analog)
+          to_finder({nullptr, 0, fs, centre});
         if (look == Look::elrs) // (its ring and demodulators only when it is what is looked for)
           es.reset(fs, centre);
       }
@@ -1094,7 +1144,7 @@ void Engine::wifi_loop() {
       if (look == Look::all || look == Look::wifi)
         dec.feed(w.x->data(), w.x->size(), w.t_end, found);
       if (look == Look::all || look == Look::analog)
-        sf.feed(w.x->data(), w.x->size(), w.t_end, other);
+        to_finder({w.x, w.t_end, 0, 0});
       if (look == Look::elrs)
         es.feed(w.x->data(), w.x->size(), w.t_end, w.utc_end, links);
       w.x.reset(); // (back to the pool once the taps are done with it too)
@@ -1129,6 +1179,11 @@ void Engine::wifi_loop() {
         sent = now;
       }
       continue;
+    }
+    {
+      std::lock_guard<std::mutex> l(fm);
+      other.insert(other.end(), std::make_move_iterator(ffound.begin()), std::make_move_iterator(ffound.end()));
+      ffound.clear();
     }
     if ((!found.empty() || !other.empty() || d != dropped) && (now - sent > 0.2 || found.size() > 400)) {
       json arr = json::array();
@@ -1188,6 +1243,12 @@ void Engine::wifi_loop() {
       sent = now;
     }
   }
+  {
+    std::lock_guard<std::mutex> l(fm);
+    fquit = true;
+  }
+  fcv.notify_all();
+  finder.join();
 }
 
 void Engine::dsp_loop() {
