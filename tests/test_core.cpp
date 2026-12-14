@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "dsp.h"
+#include "elrs.h"
 #include "lan_auth.h"
 #include "planner.h"
 #include "protocol.h"
@@ -2581,6 +2582,127 @@ static void test_planner() {
     CHECK(c >= 5090e6);
 }
 
+// ExpressLRS (elrs.h): bytes <-> symbols, the CRC and its seed, and a made burst in noise back to its bytes
+static std::vector<std::complex<float>> elrs_burst(const studio::elrs::Mode &m, const std::vector<int> &pay, double fs, double f_hz,
+                                                   float noise, uint32_t seed, double lead = 0.4e-3) {
+  using namespace studio::elrs;
+  struct Sym {
+    int value;
+    bool down;
+    double len;
+  };
+  std::vector<Sym> seq;
+  for (int i = 0; i < m.preamble; i++)
+    seq.push_back({0, false, 1});
+  seq.push_back({8, false, 1}), seq.push_back({16, false, 1});
+  seq.push_back({0, true, 1}), seq.push_back({0, true, 1}), seq.push_back({0, true, 0.25});
+  for (int i = 0; i < m.fine_syms; i++)
+    seq.push_back({1, false, 1});
+  for (int v : pay)
+    seq.push_back({v, false, 1});
+  const double T = m.symbol_s();
+  const int n = 1 << m.sf;
+  double total = lead + 0.3e-3;
+  for (const Sym &s : seq)
+    total += s.len * T;
+  std::vector<std::complex<float>> x(size_t(total * fs));
+  std::mt19937 rng(seed);
+  std::normal_distribution<float> g(0, noise);
+  double ph = 0, t0 = lead;
+  size_t k = 0;
+  for (size_t i = 0; i < x.size(); i++) {
+    const double t = double(i) / fs;
+    while (k < seq.size() && t >= t0 + seq[k].len * T)
+      t0 += seq[k].len * T, k++;
+    std::complex<float> v(g(rng), g(rng));
+    if (t >= lead && k < seq.size()) {
+      const double u = std::fmod(seq[k].value + (t - t0) * kBw, double(n));
+      const double f = (seq[k].down ? kBw / 2 - u * kBw / n : -kBw / 2 + u * kBw / n) + f_hz;
+      ph += 2 * M_PI * f / fs;
+      v += std::complex<float>(float(std::cos(ph)), float(std::sin(ph)));
+    }
+    x[i] = v;
+  }
+  return x;
+}
+
+static void test_elrs() {
+  using namespace studio::elrs;
+  const auto uid = uid_of_phrase("test phrase");
+  const uint8_t want[6] = {0x85, 0x4b, 0xb5, 0xa2, 0x68, 0xd7};
+  CHECK(std::memcmp(uid.data(), want, 6) == 0);
+  const uint16_t seed = uint16_t(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF); // OTA version 3
+  CHECK(mode_for(150) == nullptr);
+  for (int rate : {50, 250}) {
+    const Mode *m = mode_for(rate);
+    CHECK(m != nullptr);
+    CHECK(std::abs(m->burst_s() - (rate == 50 ? 10.79e-3 : 3.328e-3)) < 0.02e-3);
+    // sticks 532, 517, 1011, 513 and a switch byte, as a stick packet
+    uint8_t b[kBytes] = {uint8_t(kSticks), 0, 0, 0, 0, 0, 0x45, 0};
+    const int ch[4] = {532, 517, 1011, 513};
+    uint64_t w = 0;
+    for (int c = 0; c < 4; c++)
+      w |= uint64_t(ch[c]) << (10 * c);
+    for (int i = 0; i < 5; i++)
+      b[1 + i] = uint8_t(w >> (8 * i));
+    set_crc(b, seed);
+    CHECK(seed_of(b) == seed);
+    int ver = -1;
+    CHECK(seed_matches(seed_of(b), "test phrase", &ver) && ver == 3);
+    CHECK(!seed_matches(seed_of(b), "another phrase"));
+    int got[4];
+    sticks_of(b, got);
+    CHECK(got[0] == 532 && got[1] == 517 && got[2] == 1011 && got[3] == 513);
+    std::vector<int> syms;
+    symbols_from_bytes(b, *m, syms);
+    CHECK(int(syms.size()) == m->payload_syms);
+    uint8_t back[kBytes];
+    int fixed = -1;
+    CHECK(bytes_from_symbols(syms.data(), *m, back, &fixed) && fixed == 0 && std::memcmp(b, back, kBytes) == 0);
+    auto bad = syms;
+    const int n = 1 << m->sf, at = m->short_syms + 1; // a whole symbol
+    bad[at] = (syms[at] + 1) % n; // one step off: one bit, corrected
+    CHECK(bytes_from_symbols(bad.data(), *m, back, &fixed) && fixed == 1 && std::memcmp(b, back, kBytes) == 0);
+    for (int i = 0; i < 6; i++) // six symbols far off: not this packet any more
+      bad[at + i] = (syms[at + i] + 3 + 5 * i) % n;
+    CHECK(!bytes_from_symbols(bad.data(), *m, back) || std::memcmp(b, back, kBytes) != 0);
+    // a burst 7.4 MHz off the centre, its carrier 55 kHz off the channel, in noise 3 dB over it (in 40 MHz)
+    Demod dm(*m, 40e6);
+    auto x = elrs_burst(*m, syms, 40e6, 7.4e6 + 55e3, 1.0f, 7u + static_cast<uint32_t>(rate));
+    std::vector<int> rx;
+    Demod::Info info;
+    CHECK(dm.run(x.data(), x.size(), 7.4e6, rx, &info));
+    CHECK(rx == syms);
+    CHECK(bytes_from_symbols(rx.data(), *m, back) && std::memcmp(b, back, kBytes) == 0);
+    CHECK(std::abs(info.cfo_hz - 55e3) < 4e3); // a quarter of a bin: 0.8 kHz at SF8, 3.2 kHz at SF6
+    CHECK(std::abs(info.first_sample - 0.4e-3 * 40e6) < 60); // where the preamble begins: 1.5 us
+    // wherever the burst begins against the buffer (a symbol in 64 steps), and with the carrier 140 kHz either way
+    int good = 0;
+    for (int k = 0; k < 64; k++) {
+      x = elrs_burst(*m, syms, 40e6, -11.6e6 + (k % 2 ? 140e3 : -140e3), 1.0f, 100u + static_cast<uint32_t>(k),
+                     0.3e-3 + k / 64.0 * m->symbol_s());
+      good += dm.run(x.data(), x.size(), -11.6e6, rx) && rx == syms;
+    }
+    CHECK(good == 64);
+    // not the next channels: a strong burst 1 MHz and 2 MHz away, and none where nothing is
+    for (double away : {1e6, -1e6, 2e6, -2e6, 10.8e6}) {
+      x = elrs_burst(*m, syms, 40e6, 3.4e6 + away, 0.1f, 55);
+      CHECK(!dm.run(x.data(), x.size(), 3.4e6, rx));
+    }
+    // a strong 20 MHz wide pulse over two payload symbols: what a Wi-Fi frame on top does
+    x = elrs_burst(*m, syms, 40e6, 7.4e6, 0.3f, 77);
+    {
+      std::mt19937 rng(5);
+      std::normal_distribution<float> g(0, 3.0f); // 20 dB over the burst
+      const size_t from = static_cast<size_t>((0.4e-3 + (m->preamble + 4.25 + m->fine_syms + 9) * m->symbol_s()) * 40e6);
+      for (size_t i = from; i < from + static_cast<size_t>(2 * m->symbol_s() * 40e6); i++)
+        x[i] += std::complex<float>(g(rng), g(rng));
+    }
+    const bool hit = dm.run(x.data(), x.size(), 7.4e6, rx) && bytes_from_symbols(rx.data(), *m, back);
+    CHECK(!hit || std::memcmp(b, back, kBytes) == 0 || seed_of(back) != seed); // the bytes, or not this link's
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc > 3 && std::string(argv[1]) == "--video")
     return video_scan(argv[2], std::atof(argv[3]), argc > 4 ? argv[4] : nullptr);
@@ -2589,6 +2711,7 @@ int main(int argc, char **argv) {
   if (argc > 1 && std::string(argv[1]) == "--bench")
     return bench();
   test_channels();
+  test_elrs();
   test_spectrum_tone(true);
   test_spectrum_tone(false);
   test_offgrid();
