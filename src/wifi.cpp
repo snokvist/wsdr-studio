@@ -867,7 +867,37 @@ void Decoder::scan(std::vector<Frame> &out) {
       q4 += sq(_z2[j]);
     }
   }
+  // Each lag product and each power enters the window sums and later leaves them. They are computed
+  // once, a block of samples ahead, in plain loops (these vectorise), and turned in place into what
+  // the sums gain per sample, entering minus leaving: the same values, added in the same order as
+  // when each slide computed them itself, so the sums are the same to the last bit.
+  const uint64_t B = 2048; // (the three take about 45 kB)
+  _cr.resize(B + W);
+  _ci.resize(B + W);
+  _pw.resize(B + W + L);
+  double *const cr = _cr.data(), *const ci = _ci.data();
+  float *const pw = _pw.data();
+  uint64_t blk = _scan, blk_end = _scan; // the block they hold
   for (uint64_t i = _scan; i < limit; i++) {
+    if (i == blk_end) {
+      blk = i;
+      blk_end = std::min(limit, blk + B);
+      const uint64_t n = blk_end - blk;
+      const cf *x = &_buf[blk - _abs0];
+      for (uint64_t k = 0; k < n + W; k++) {
+        const std::complex<double> z = std::complex<double>(x[k]) * std::conj(std::complex<double>(x[k + L]));
+        cr[k] = z.real();
+        ci[k] = z.imag();
+      }
+      for (uint64_t k = 0; k < n + W + L; k++)
+        pw[k] = std::norm(x[k]);
+      for (uint64_t k = 0; k < n; k++) { // (upwards: the one at k + W is still a product)
+        cr[k] = cr[k + W] - cr[k];
+        ci[k] = ci[k + W] - ci[k];
+      }
+      for (uint64_t k = 0; k < n + L; k++)
+        pw[k] = pw[k + W] - pw[k];
+    }
     if ((i & 255) == 0) {
       const double lv = p2 / static_cast<double>(W);
       _lvl[_lvl_at] = static_cast<float>(lv);
@@ -941,11 +971,10 @@ void Decoder::scan(std::vector<Frame> &out) {
         slot = 0;
     }
     // slide
-    const cf a0 = at(i), aL = at(i + L), b0 = at(i + W), bL = at(i + W + L);
-    c += std::complex<double>(b0) * std::conj(std::complex<double>(bL)) -
-         std::complex<double>(a0) * std::conj(std::complex<double>(aL));
-    p1 += std::norm(b0) - std::norm(a0);
-    p2 += std::norm(bL) - std::norm(aL);
+    const uint64_t j = i - blk;
+    c += std::complex<double>(cr[j], ci[j]);
+    p1 += pw[j];
+    p2 += pw[j + L];
   }
   _scan = limit;
   finish(out);
