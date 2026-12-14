@@ -779,6 +779,7 @@ void Decoder::reset(double fs, double centre_hz) {
     if (_dec && std::abs(c - centre_hz) <= (_dec == 2 ? 11.5e6 : 2.0e6))
       _cands.push_back(c);
   _lp.clear();
+  _turn.clear();
   if (_dec == 2) { // 41 taps, cut at 9.6 MHz of 40 MS/s, Hamming
     const int nt = 41;
     double sum = 0;
@@ -973,6 +974,29 @@ void Decoder::scan(std::vector<Frame> &out) {
   }
 }
 
+// 256 samples with over 80 % of their power in about 1 MHz (6 dB over all the rest): a narrowband burst, a
+// radio-control link's chirp or a Bluetooth packet, say. The plateau detector fires on a strong one over
+// and over while it lasts (it is coherent at any lag) and is blind to a frame under it, so no frame is
+// looked for there. (An ExpressLRS link at 250 Hz raised 3700 such plateaus a second.)
+static bool narrowband(const cf *s, double fs) {
+  std::array<cf, 256> z;
+  std::copy(s, s + 256, z.begin());
+  fft(z.data(), 256);
+  std::array<float, 256> p;
+  float all = 0;
+  for (int k = 0; k < 256; k++)
+    all += p[k] = std::norm(z[k]);
+  const int w = static_cast<int>(std::lround(1.1e6 * 256 / fs)); // bins
+  float sum = 0, most = 0;
+  for (int k = 0; k < w; k++)
+    sum += p[k];
+  for (int k = 0; k < 256; k++) { // (around the circle: the band's edges are neighbours in the FFT)
+    most = std::max(most, sum);
+    sum += p[(k + w) & 255] - p[k];
+  }
+  return most > 0.8f * all;
+}
+
 void Decoder::frame_at(uint64_t pos_abs, std::vector<Frame> &out) {
   const Tables &t = T();
   const uint64_t pos = pos_abs;
@@ -981,6 +1005,8 @@ void Decoder::frame_at(uint64_t pos_abs, std::vector<Frame> &out) {
   if (pos < _abs0 + pre || pos - pre + len > _abs_end)
     return;
   const cf *s = &_buf[pos - pre - _abs0];
+  if (narrowband(s + pre + 170 * _dec, _fs)) // (where the training fields would be)
+    return;
   // which 20 MHz channel: in-band power against the edges just outside, over the training fields
   double c = _cands.front(), pin_best = 0;
   bool forty = false;
@@ -1063,28 +1089,58 @@ void Decoder::frame_at(uint64_t pos_abs, std::vector<Frame> &out) {
   (void)t;
 }
 
+// len samples from `from`, turned by -off (a channel's centre to 0 Hz); at 40 MS/s also low-passed (_lp) and
+// every 2nd one kept. This is the finder's hottest loop (an 802.11b probe takes one per channel every 100 us
+// of a detection), so at 40 MS/s it is laid out for the compiler's vector code, with the same sums in the
+// same order as the plain form (rotate(), then each output's taps in turn): the turned samples go to four
+// runs of floats (even and odd samples, real and imaginary parts), and the filter takes one tap at a time
+// over all the outputs. A short snippet's phasors are kept per offset (they are the same every time).
 std::vector<cf> Decoder::snippet(uint64_t from, uint64_t len, double off) const {
   const cf *s = &_buf[from - _abs0];
-  std::vector<cf> y(s, s + len);
-  rotate(y.data(), len, -off / _fs);
-  if (_dec != 2)
+  if (_dec != 2) {
+    std::vector<cf> y(s, s + len);
+    rotate(y.data(), len, -off / _fs);
     return y;
-  std::vector<cf> z20;
-  const size_t nt = _lp.size();
-  z20.reserve(len / 2);
-  // (on the floats, with plain accumulators: with std::complex GCC 11 keeps the sum in memory and
-  // this loop, the finder's hottest, ran ~4x slower in the AppImage build than on the dev machine)
-  const float *yf = reinterpret_cast<const float *>(y.data());
-  for (size_t m = 0; 2 * m + nt <= len; m++) {
-    const float *p = yf + 4 * m;
-    float re = 0, im = 0;
-    for (size_t k = 0; k < nt; k++) {
-      const float w = _lp[k];
-      re += p[2 * k] * w;
-      im += p[2 * k + 1] * w;
-    }
-    z20.emplace_back(re, im);
   }
+  const size_t nt = _lp.size(), h = len / 2 + 1, n = len >= nt ? (len - nt) / 2 + 1 : 0;
+  std::vector<float> part(4 * h, 0.f); // even re, even im, odd re, odd im
+  float *const er = part.data(), *const ei = er + h, *const orr = ei + h, *const oi = orr + h;
+  const size_t kKept = 4096; // (a probe is 2441 samples, a frame's header 1841; a whole frame is turned as it comes)
+  std::vector<cf> turned;
+  const float *x = reinterpret_cast<const float *>(s), *q = nullptr;
+  if (len <= kKept) {
+    auto t = std::find_if(_turn.begin(), _turn.end(), [&](const auto &e) { return e.first == off; });
+    if (t == _turn.end()) {
+      if (_turn.size() >= 32) // (the channels in a span are a few)
+        _turn.clear();
+      _turn.emplace_back(off, std::vector<cf>(kKept, cf(1)));
+      t = _turn.end() - 1;
+      rotate(t->second.data(), kKept, -off / _fs);
+    }
+    q = reinterpret_cast<const float *>(t->second.data());
+  } else {
+    turned.assign(s, s + len);
+    rotate(turned.data(), len, -off / _fs);
+    x = reinterpret_cast<const float *>(turned.data());
+  }
+  for (size_t k = 0; k < len; k++) {
+    const float re = q ? x[2 * k] * q[2 * k] - x[2 * k + 1] * q[2 * k + 1] : x[2 * k];
+    const float im = q ? x[2 * k] * q[2 * k + 1] + x[2 * k + 1] * q[2 * k] : x[2 * k + 1];
+    (k & 1 ? orr : er)[k / 2] = re;
+    (k & 1 ? oi : ei)[k / 2] = im;
+  }
+  std::vector<float> zr(n, 0.f), zi(n, 0.f);
+  for (size_t k = 0; k < nt; k++) { // output m takes sample 2 m + k: the m-th from k / 2 on of k's parity
+    const float w = _lp[k];
+    const float *pr = (k & 1 ? orr : er) + k / 2, *pi = (k & 1 ? oi : ei) + k / 2;
+    for (size_t m = 0; m < n; m++) {
+      zr[m] += pr[m] * w;
+      zi[m] += pi[m] * w;
+    }
+  }
+  std::vector<cf> z20(n);
+  for (size_t m = 0; m < n; m++)
+    z20[m] = cf(zr[m], zi[m]);
   return z20;
 }
 

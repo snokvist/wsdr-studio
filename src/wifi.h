@@ -103,6 +103,7 @@ private:
   void frame_at(uint64_t pos, std::vector<Frame> &out);
   // to 20 MS/s on the channel `off` Hz from the centre: len samples from absolute index `from`
   std::vector<cf> snippet(uint64_t from, uint64_t len, double off) const;
+  mutable std::vector<std::pair<double, std::vector<cf>>> _turn; // snippet()'s phasors, by offset (Hz)
   void finish(std::vector<Frame> &out); // pending payloads whose samples have arrived
   struct Pending {
     uint64_t pos, end; // where its snippet starts (absolute), the sample after the frame
