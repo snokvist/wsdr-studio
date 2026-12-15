@@ -16,6 +16,9 @@ import { SpectralMap } from './SpectralMap';
 import { BandView, PairBar, type FleetKeys, type Pairing } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
+import { ElrsStore, seedOfPhrase } from './look/elrs';
+import { LOOKS, lookIn } from './look/index';
+import type { Look } from './protocol';
 import {
   FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedPct, isDual, loadPrefs, savePrefs, snap, spanLabel, type DualMode, type Locks, type Mode, type Prefs, type Scale,
 } from './util';
@@ -117,8 +120,21 @@ export default function App() {
   const inMap = mode === 'map';
   const inBand = mode === 'band';
   const sel = inMap ? mapSlot : dual ? selSlot : 0;
-  const now = useRef({ mode, locks, views });
+  const look = lookIn(mode, prefs.look); // what is looked for now (the mode may leave the switch's choice out)
+  const now = useRef({ mode, locks, views, look });
   const [pairing, setPairing] = useState<Pairing | null>(null); // a node asking to join: PairBar, in every mode
+  // Look for ELRS: the links in views A and B's "elrs" events (the panel shows them, the waterfalls mark their
+  // packets), and the user's binding phrase: kept here only, in memory (never in the preferences, a log or a
+  // request); the store gets the link id it gives.
+  const [elrs] = useState(() => new ElrsStore());
+  const [phrase, setPhraseText] = useState('');
+  const setPhrase = (text: string) => {
+    elrs.own(text ? seedOfPhrase(text) : null);
+    setPhraseText(text);
+  };
+  useEffect(() => {
+    if (look !== 'elrs') elrs.clear(); // (the links of an earlier search are not this one's)
+  }, [look, elrs]);
 
   useEffect(() => {
     hub.start();
@@ -129,6 +145,7 @@ export default function App() {
         else if (e.type === 'pairing') setPairing(e);
         else if (e.type === 'caps' && e.slot !== undefined)
           setOpenKey((k) => k.map((x, i) => (i === e.slot ? (e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : null) : x)));
+        else if (e.type === 'elrs' && e.slot < SLOT_NAME.length && now.current.look === 'elrs') elrs.add(e.slot, e, performance.now()); // (the fleet's streams: not the views')
         else if (e.type === 'recorded' && e.slot !== undefined && e.slot < SLOT_NAME.length && (!handles.current[e.slot] || leaving.current > 0))
           // a view that is not shown (it was stopped on leaving the two-view modes): its note goes to one that is
           handles.current.find((h, i) => h && i !== e.slot)?.notice(`View ${SLOT_NAME[e.slot]}'s recording saved: ${baseName(e.file)} · ${bytes(e.bytes)}`);
@@ -139,7 +156,7 @@ export default function App() {
       unsubscribe();
       hub.stop();
     };
-  }, [hub]);
+  }, [hub, elrs]);
   useEffect(() => {
     const mq = matchMedia('(max-width: 1279px)');
     const on = () => setNarrow(mq.matches);
@@ -245,7 +262,7 @@ export default function App() {
   }, []);
   // the latest state and functions for those callbacks, after every render
   useEffect(() => {
-    now.current = { mode, locks, views };
+    now.current = { mode, locks, views, look };
     fwd.current = forward;
     autoFit.current = fit;
   });
@@ -613,6 +630,16 @@ export default function App() {
   const panoSources = views.map((v, i) => (i === offAxis ? null : v?.src ?? null));
   // (views far apart both running: the plot breaks its axis between them)
   const panoNote = views.some((v) => v?.open) ? null : 'Stopped. Press ▶ Start in a view’s header.';
+  // Look for: the options a mode leaves out (Seg greys them out, with why), and the family's panel, if it has one
+  const lookOff: Partial<Record<Look, string>> =
+    inMap || inBand
+      ? Object.fromEntries(LOOKS.map((l) => [l.id, `Signals are looked for in Single and Two views, not in ${inMap ? 'the Sweep' : 'the Fleet'}`]))
+      : mode === 'panorama'
+        ? Object.fromEntries(LOOKS.filter((l) => l.id !== 'off' && l.id !== 'elrs').map((l) => [l.id, 'Not in Extend: its stitched picture marks ELRS only (Single and Compare mark these)']))
+        : {};
+  const Dock = LOOKS.find((l) => l.id === look)?.Panel;
+  const selSpan = views[sel];
+  const notSearched = !!selSpan && (selSpan.gapped || (selSpan.fsNow !== 20e6 && selSpan.fsNow !== 40e6));
 
   return (
     <div className={`app mode-${mode}`}>
@@ -651,8 +678,24 @@ export default function App() {
             if (auto && !inBand) fit(m); // the floor depends on it (Fleet fits its own scale; fit() leaves the sweep's alone)
           }}
         />
-        <span className="hint">{modeRow(mode)[2]}</span>
-        <span className="spacer" />
+        <div className="look-seg" role="group" aria-label="Look for">
+          <span className="muted ctl-lbl">Look for</span>
+          <Seg
+            value={prefs.look}
+            options={LOOKS.map((l) => [l.id, l.label, l.title])}
+            off={lookOff}
+            title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans) and marks each on the waterfall"
+            onChange={(l) => updatePrefs({ look: l })}
+          />
+        </div>
+        {/* a look that marks on the waterfall, on a span it cannot search: said here (the sidebar may be closed) */}
+        {look !== 'off' && !Dock && !lookOff[look] && notSearched ? (
+          <span className="hint amber" role="status">
+            Look for needs a continuous 20 or 40 MHz span{dual ? ` (view ${SLOT_NAME[sel]})` : ''}
+          </span>
+        ) : (
+          <span className="hint">{modeRow(mode)[2]}</span>
+        )}
         {/* the overview (Overview.tsx): a view-only page for a second screen; the app opens it in the browser */}
         <a className="icon" href="/overview" target="_blank" rel="noopener" aria-label="Overview: a view-only page, in your browser" title="Overview: a view-only page for a second screen (opens in your browser)">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -805,35 +848,6 @@ export default function App() {
                     <span className="muted">dBFS</span>
                   </span>
                 </div>
-                {!inMap && mode !== 'panorama' && (
-                  <button
-                    className={prefs.wifiMarks ? 'toggle on' : 'toggle'}
-                    role="switch"
-                    aria-checked={prefs.wifiMarks}
-                    onClick={() => updatePrefs({ wifiMarks: !prefs.wifiMarks })}
-                    title="Finds Wi-Fi frames (802.11a/g/n/ac, and 802.11b at 2.4 GHz) and other signals (Bluetooth, other narrowband bursts, a microwave oven, analog video such as an FPV camera) in the samples themselves (continuous 20 and 40 MHz spans) and marks each on the waterfall; hover the waterfall for what they were."
-                  >
-                    <span className="tlabel">
-                      Mark signals
-                      <small>
-                        {views[sel] && (views[sel]!.gapped || (views[sel]!.fsNow !== 20e6 && views[sel]!.fsNow !== 40e6)) ? (
-                          'needs a continuous 20 or 40 MHz span'
-                        ) : (
-                          <>
-                            <i className="wkey" style={{ background: WIFI_COLOUR.L }} /> legacy <i className="wkey" style={{ background: WIFI_COLOUR.H }} /> 11n{' '}
-                            <i className="wkey" style={{ background: WIFI_COLOUR.V }} /> 11ac{' '}
-                            <i className="wkey" style={{ background: WIFI_COLOUR.X }} /> 11ax/be{' '}
-                            <i className="wkey" style={{ background: WIFI_COLOUR.B }} /> 11b{' '}
-                            <i className="wkey" style={{ background: OTHER_COLOUR }} /> other
-                          </>
-                        )}
-                      </small>
-                    </span>
-                    <span className="switch" aria-hidden="true">
-                      <i />
-                    </span>
-                  </button>
-                )}
                 <div className="kv">
                   {!inMap && ( // the map keeps peaks per listen; nothing to smooth
                     <>
@@ -862,6 +876,30 @@ export default function App() {
                   </select>
                 </div>
               </section>
+              {/* Look for (the top bar): a span it cannot search, else the Wi-Fi marks' colours */}
+              {look !== 'off' && (notSearched || look === 'all' || look === 'wifi') && (
+                <section className="sbgroup" aria-label="Look for">
+                  <h3>
+                    Look for<small>{LOOKS.find((l) => l.id === look)?.label}</small>
+                  </h3>
+                  {notSearched ? (
+                    <span className="amber">Needs a continuous 20 or 40 MHz span{dual ? ` (view ${SLOT_NAME[sel]})` : ''}</span>
+                  ) : (
+                    <span className="note">
+                      <i className="wkey" style={{ background: WIFI_COLOUR.L }} /> legacy <i className="wkey" style={{ background: WIFI_COLOUR.H }} /> 11n{' '}
+                      <i className="wkey" style={{ background: WIFI_COLOUR.V }} /> 11ac{' '}
+                      <i className="wkey" style={{ background: WIFI_COLOUR.X }} /> 11ax/be{' '}
+                      <i className="wkey" style={{ background: WIFI_COLOUR.B }} /> 11b
+                      {look === 'all' && (
+                        <>
+                          {' '}
+                          <i className="wkey" style={{ background: OTHER_COLOUR }} /> other
+                        </>
+                      )}
+                    </span>
+                  )}
+                </section>
+              )}
             </aside>
           </>
         )}
@@ -908,6 +946,7 @@ export default function App() {
                   otherSel={dual ? views[i ^ 1]?.selKey ?? null : null}
                   otherOpen={openKey[i ^ 1]}
                   otherWaiting={i === 1 && !!(views[0]?.lost || views[0]?.locked)}
+                  elrs={elrs}
                 />
               ))}
             {inBand && (
@@ -956,6 +995,8 @@ export default function App() {
                 sources={panoSources}
                 offAxis={offAxis >= 0 ? `${SLOT_NAME[offAxis]} is stopped at ${Math.round((views[offAxis]?.freq ?? 0) / 1e6)} MHz, off this axis` : null}
                 overlay={panoNote}
+                look={look}
+                elrs={elrs}
                 onRetune={(f) => {
                   // the view whose part this is (or the nearer one) moves its centre there
                   // as the plot assigns pixels: a running view's part over a stopped one's, then the nearer centre
@@ -974,6 +1015,22 @@ export default function App() {
             )}
           </div>
         </main>
+        {Dock && (
+          <aside className="dock" aria-label="What Look for found">
+            <Dock
+              views={views.flatMap((v, i) =>
+                v && (i === 0 || dual)
+                  ? [{ slot: i, centre: v.centre, fs: v.fsNow, open: v.open, gapped: v.gapped, bands: bandsOf(devices.find((d) => devKey(d) === v.selKey)) }]
+                  : [],
+              )}
+              extend={mode === 'panorama'}
+              tune={(f) => (views[0]?.locked ? handles.current[0]?.notice(LOCKED) : handles.current[0]?.tune(f))}
+              elrs={elrs}
+              phrase={phrase}
+              setPhrase={setPhrase}
+            />
+          </aside>
+        )}
       </div>
     </div>
   );

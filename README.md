@@ -34,7 +34,7 @@ of dongles, on this PC and on other PCs running as nodes, can share a band betwe
 
 ## Screenshots
 
-**Single:** one 8812BU at 40 MHz on 2.4 GHz ch 6, Mark signals on. Wi-Fi frames are marked on the
+**Single:** one 8812BU at 40 MHz on 2.4 GHz ch 6, Look for: All. Wi-Fi frames are marked on the
 waterfall, and the band ruler's bars show the strongest signal per channel.
 
 ![Single view on 2.4 GHz](docs/screenshots/single.webp)
@@ -156,7 +156,11 @@ The window needs at least 1280 × 720.
   "Gapped N MHz steps" (8812CU: 40 MHz; 8812BU: 80 MHz) takes fewer, wider steps:
   all of 5 GHz in 11 steps of 80 MHz (~3.2 s a sweep) instead of 21 of 40 MHz (~6 s), but only part
   of each listen is sampled.
-- **Mark signals** (Display, Single and Compare, 20 and 40 MHz spans): the app finds Wi-Fi frames in
+- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans): what the app searches the samples
+  for. **Off**: nothing. **All**: Wi-Fi frames and the other signals below. **Wi-Fi** and **Analog**:
+  that family alone (only it is searched for and marked). **ELRS**: ExpressLRS links, with a panel
+  of their own (next item). Not in Sweep or Fleet.
+  With All or Wi-Fi the app finds Wi-Fi frames in
   the samples themselves (their preamble, then the legacy header: rate, length, airtime, and whether
   it is 802.11n or ac; at 2.4 GHz also 802.11b) and marks each on the waterfall at its channel's
   centre (white legacy, magenta 11n, lavender 11ac, pale yellow 11b); hover the waterfall for what was
@@ -189,6 +193,27 @@ The window needs at least 1280 × 720.
   signals at the very edge of the span are missed.
   Analog video is only marked when its carrier is within about ±13 MHz of the centre at 40 MS/s, or
   ±5 MHz at 20 MS/s: tune closer to it.
+- **Look for: ELRS** (2.4 GHz, 20 and 40 MHz spans; also in Two views › Extend): ExpressLRS
+  radio-control links. The app finds a link's packets on the band's 80 hop channels (2400.4 to
+  2479.4 MHz), demodulates them (LoRa, 50 Hz and 250 Hz packet rates) and checks their checksum. Each
+  packet is marked on the waterfall in its link's colour, and the panel at the right lists the links
+  with level and share of packets seen, and for the one picked: the four sticks, the arm switch and
+  channels 6 to 12, the transmitter's and the receiver's level, and the hop channels. Of what the
+  receiver sends back it shows the link as the receiver hears it (signal, link quality, SNR) and the
+  flight controller's battery, flight mode and attitude. One adapter spans 40 of the 80 channels, so it sees about half the packets; a second one on the other half
+  (Extend, A 2422 and B 2462 MHz) covers 78. Sticks are shown for any link that decodes: the links are
+  not encrypted. Enter your binding phrase to have your own link marked "yours"; the phrase stays in
+  memory until the app closes and is never saved or sent anywhere. Nothing is transmitted.
+  Limits: ExpressLRS 3 with "hybrid" switches only. With "wide" switches the checksum of a stick
+  packet takes in its place in the hop, so one link is listed as several (its sticks apart from its
+  telemetry) and its switches are not read right; ExpressLRS 4 has not been tried. The other packet
+  rates and the FLRC modes (F500, F1000) are not recognised; other telemetry (GPS, altitude) is
+  named, not read. A strong packet just outside the
+  span also appears, weaker, on the channel 40 MHz away inside it, so one adapter counts some packets
+  on a wrong channel. Checked on one link at a desk (a strong one, about 40 dB over the noise), 20 s
+  each: with two adapters every packet was seen at 250 Hz (5004 of 5000 expected) and at 50 Hz (999 of
+  1000); with one adapter 59 % and 56 % (the wrong-channel packets included); 94 to 97 % of the bursts
+  found decoded. Weak links and several links at once were tried with made signals only.
 - **Analog video picture** (click an analog video mark): the transmitter's picture, NTSC or PAL, in
   colour when it can, with how many of its lines hold their sync; ⤢ makes it cover the plots. Continuous
   20 and 40 MS/s spans (an 8812BU on USB 3). The decoder is [fpvDROID](https://github.com/Auburn/fpvDROID)'s
@@ -295,8 +320,8 @@ The backend listens on 127.0.0.1 only and checks every request's `Host` header a
 
 | Path | What |
 |---|---|
-| `src/` | backend: `engine` (adapter, DSP thread, recorder, the Wi-Fi thread), `dsp` (FFT), `wifi` (the Wi-Fi frame finder and decoder), `signals` (other signals: video, Bluetooth, ...), `server` (HTTP/WebSocket), `protocol`, `recorder` (SigMF), `device_scan` |
-| `web/` | React + TypeScript UI (Vite): `App.tsx` shell (modes, sidebar, links), `Station.tsx` one view, `display.ts` spectrum + waterfall (also the stitched Panorama) and the signal marks, `Panorama.tsx`, `Constellation.tsx` the frame inspector, `BandRuler.tsx` + `bands.ts` + `channels.ts` the channel axis, `survey.ts` its per-channel survey, `SpectralMap.tsx` the sweep, `hub.ts` the shared socket |
+| `src/` | backend: `engine` (adapter, DSP thread, recorder, the Wi-Fi thread), `dsp` (FFT), `wifi` (the Wi-Fi frame finder and decoder), `signals` (other signals: video, Bluetooth, ...), `elrs` (ExpressLRS links), `server` (HTTP/WebSocket), `protocol`, `recorder` (SigMF), `device_scan` |
+| `web/` | React + TypeScript UI (Vite): `App.tsx` shell (modes, sidebar, links), `Station.tsx` one view, `display.ts` spectrum + waterfall (also the stitched Panorama) and the signal marks, `look/` what Look for offers and the ELRS panel, `Panorama.tsx`, `Constellation.tsx` the frame inspector, `BandRuler.tsx` + `bands.ts` + `channels.ts` the channel axis, `survey.ts` its per-channel survey, `SpectralMap.tsx` the sweep, `hub.ts` the shared socket |
 | `desktop/` | Electron shell: `main.js` (starts the backend, window, lock-down; `backend.log` and `prefs.json` in `~/.config/wsdr-studio`), `preload.js` (token and preferences bridge) |
 | `external/wifi-sdr` | the receive core (submodule; brings devourer) |
 | `docs/` | design and build plan; `FPV.md`: analog FPV video (what the adapters can do, the analog video mark, the picture) |

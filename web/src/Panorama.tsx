@@ -4,12 +4,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Display, type Source } from './display';
 import type { Hub } from './hub';
+import type { ElrsStore } from './look/elrs';
+import type { Look } from './protocol';
 import type { Prefs, Scale } from './util';
 
 export function Panorama(p: {
   hub: Hub; prefs: Prefs; updatePrefs: (p: Partial<Prefs>) => void; scale: Scale; sources: (Source | null)[]; overlay: string | null;
   onRetune: (f: number) => void;
   offAxis: string | null; // a stopped view left off the axis (far away): where it is
+  look: Look; elrs: ElrsStore; // what is marked on the waterfall (here: ELRS packets or nothing), and the links' store
 }) {
   const spRef = useRef<HTMLCanvasElement>(null);
   const wfRef = useRef<HTMLCanvasElement>(null);
@@ -21,7 +24,7 @@ export function Panorama(p: {
   );
   const opts = {
     ...p.scale, wfMode: p.prefs.wfMode, smooth: p.prefs.smooth, showAvg: p.prefs.showAvg, showPeak: p.prefs.showPeak,
-    overlay: p.overlay, stitch, staleText: 'No data from the adapters',
+    overlay: p.overlay, stitch, staleText: 'No data from the adapters', look: p.look,
   };
   const optsRef = useRef(opts);
   const key = JSON.stringify(opts); // set when something changed, not on every render of the window
@@ -48,13 +51,16 @@ export function Panorama(p: {
       timer = window.setTimeout(() => setHint(null), 5000);
     };
     const unsubscribe = p.hub.subscribe({ slot: null, all: (r) => d.push(r) });
+    d.elrsYours = (id) => p.elrs.yours(id);
+    const unlisten = p.elrs.listen((ps) => d.addElrs(ps)); // both views' packets, merged
     return () => {
       unsubscribe();
+      unlisten();
       window.clearTimeout(timer);
       ro.disconnect();
       d.destroy();
     };
-  }, [p.hub]);
+  }, [p.hub, p.elrs]);
   return (
     <main className="plots pano" aria-label="Extend: views A and B on one axis">
       {/* one legend for the stitched plot (the traces are both views', in their colours) */}

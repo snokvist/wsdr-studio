@@ -6,8 +6,9 @@
 import { channelsIn } from './channels';
 import { TURBO } from './colormap';
 import { nearestTransmitter, videoText } from './fpv';
-import type { OtherSignal, Row, WifiFrame, VendorInfo } from './protocol';
+import type { Look, OtherSignal, Row, WifiFrame, VendorInfo } from './protocol';
 import { BROADCAST, vendorLabel } from './frames';
+import { LINK_COLOUR, elrsText, type ElrsPacket } from './look/elrs';
 import { chipNotchHalf, dbStep } from './util';
 
 export type DisplayOpts = {
@@ -28,7 +29,7 @@ export type DisplayOpts = {
   staleText: string;            // shown when rows stop arriving
   dim: boolean;                 // stopped: the last picture stays, faded
   stitch: Source[] | null;      // Panorama: the views on this axis (index = slot); null: one view
-  wifi: boolean;                // mark the Wi-Fi frames found in the samples on the waterfall
+  look: Look;                   // what is marked on the waterfall of what was found in the samples (look/)
 };
 // The marks' colours by frame format, apart from the waterfall's colour scale (white legacy OFDM,
 // magenta 11n, lavender 11ac, pale yellow 802.11b; the switch's caption names each; a dark border
@@ -42,13 +43,14 @@ const OTHER_NAME = { T: 'Bluetooth', N: 'narrowband', M: 'microwave oven', E: 'B
 // 1080p60, 1440p60, 4K60): a steady carrier with a comb at one of these is most likely a display's pixel
 // clock harmonic (PAL/NTSC's ~15.7 kHz is below what the fine spectrum resolves)
 const LINE_RATES = [31.469, 33.75, 37.5, 37.879, 45, 48.363, 56.25, 63.981, 67.5, 88.8, 135];
-// a mark on the waterfall: a Wi-Fi frame, or another signal in the same shape (rate and length 0)
+// a mark on the waterfall: a Wi-Fi frame, or another signal in the same shape (rate and length 0; R: an
+// ELRS packet, its link's rate in the rate slot)
 const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
 // the analog video marks among `marks` of the transmitter nearest hz
 const transmitterAt = (marks: Mark[], hz: number) =>
   nearestTransmitter(marks.filter((m) => m[3] === 'A').map((m) => ({ mhz: m[1], line: m[4], dev: m[2] })), hz);
 
-type Mark = [t: number, mhz: number, bw: number, fmt: WifiFrame[3] | OtherSignal[3], rate: number, len: number, us: number, snr: number,
+type Mark = [t: number, mhz: number, bw: number, fmt: WifiFrame[3] | OtherSignal[3] | 'R', rate: number, len: number, us: number, snr: number,
   ta?: string | null, bssid?: string | null, ssid?: string | null, ch?: number, vendor?: VendorInfo];
 const isWifiFmt = (k: Mark[3]): k is WifiFrame[3] => k in WIFI_NAME;
 const isWifi = (m: Mark) => isWifiFmt(m[3]);
@@ -99,8 +101,8 @@ export class Display {
   private dirty = true;
   private raf = 0;
   // Wi-Fi marks: each drawn row's time and span (newest first; one row per device pixel; null span: a
-  // separator line), rows drawn so far, frames newer than the newest row (drawn when it comes) and the
-  // frames kept for the hover readout
+  // separator line; stitched: the axis' span), rows drawn so far, frames newer than the newest row (drawn
+  // when it comes) and the frames kept for the hover readout
   private rowT: { t: number; lo: number; hi: number } [] = [];
   private rowNo = 0;
   private wifiPending: Mark[] = [];
@@ -108,6 +110,7 @@ export class Display {
   private wifiNames = new Map<string, string>(); // BSSID -> network name, from the beacons seen here
   private wifiIds = new WeakMap<Mark, number>(); // the backend's frame ids (its "points" command)
   private videoBand = new WeakMap<Mark, [number, number]>(); // analog video's band (MHz): its hover covers it
+  private elrsOf = new WeakMap<Mark, ElrsPacket>();          // an ELRS mark's packet
   private keptFrom = 0;                          // the oldest id whose points the backend still keeps
   private hover: number | null = null; // CSS x
   private hoverWfY = -1;               // CSS y over the waterfall (-1: over the spectrum)
@@ -131,9 +134,10 @@ export class Display {
   private off: (() => void)[] = [];
   opts: DisplayOpts = {
     dbMin: -110, dbMax: -20, wfFloor: -100, wfMode: 'max', wfPath: 0, smooth: 0.7, marker: null, markerLabel: 'requested', chipNotch: false, notchWide: false, colour: '#4fc3f7', pathColours: null, ghostColour: '#c792ea', showAvg: true, showPeak: true,
-    overlay: null, staleText: 'No data from the adapter', dim: false, stitch: null, wifi: false,
+    overlay: null, staleText: 'No data from the adapter', dim: false, stitch: null, look: 'off',
   };
   onRetune: (freq: number) => void = () => {};
+  elrsYours: (id: number) => boolean = () => false; // an ELRS link is the user's own (its hover says so)
   onFrame: (id: number) => void = () => {}; // a Wi-Fi mark clicked: that frame's id
   // an analog video mark clicked: its transmitter's frequency, and what a click there does (the hover's
   // hint, e.g. "its picture"); null: nothing
@@ -688,19 +692,20 @@ export class Display {
       px[x] = this.colour(v);
     }
     c.putImageData(img, L, 0);
-    if (!this.opts.stitch) {
-      this.rowT[0].lo = rows[0].lo;
-      this.rowT[0].hi = rows[0].hi;
-      const due = this.wifiPending.filter((f) => f[0] <= r.t);
-      this.wifiPending = this.wifiPending.filter((f) => f[0] > r.t);
-      for (const f of due) this.wifiMark(f, 0);
-    }
+    this.rowT[0].lo = this.opts.stitch ? ax[0].f0 : rows[0].lo;
+    this.rowT[0].hi = this.opts.stitch ? ax[ax.length - 1].f1 : rows[0].hi;
+    const due = this.wifiPending.filter((f) => f[0] <= r.t);
+    this.wifiPending = this.wifiPending.filter((f) => f[0] > r.t);
+    for (const f of due) this.wifiMark(f, 0);
   }
 
-  // Wi-Fi frames found in this view's samples: each on the row whose time covers its start (frames come
-  // a little after their rows, so most land a few rows down)
+  // Wi-Fi frames and other signals found in this view's samples, those of the family looked for (all: every
+  // one; an event of the look before may still come)
   addWifi(frames: WifiFrame[], other: OtherSignal[] = [], id0?: number, kept0?: number) {
-    if (!this.opts.wifi || this.opts.stitch || this.opts.dim) return; // (stopped: the picture is kept as it was)
+    const look = this.opts.look;
+    if (look === 'off' || look === 'elrs' || this.opts.stitch || this.opts.dim) return; // (stopped: the picture is kept as it was)
+    if (look === 'analog') frames = [];
+    if (look !== 'all') other = look === 'analog' ? other.filter((o) => o[3] === 'A') : [];
     if (id0 !== undefined) frames.forEach((f, i) => this.wifiIds.set(f, id0 + i));
     if (kept0 !== undefined) this.keptFrom = kept0;
     // (a BLE advertiser's address and name ride where a Wi-Fi frame's sender and network name do)
@@ -718,6 +723,24 @@ export class Display {
         if (!this.wifiNames.has(f[9]) && this.wifiNames.size >= 300) this.wifiNames.delete(this.wifiNames.keys().next().value!);
         this.wifiNames.set(f[9], f[10] || '(hidden)');
       }
+    }
+    this.place(marks);
+  }
+
+  // ELRS packets (look/elrs.ts: the store's merged ones; stitched: both views'): a mark each, at its channel
+  addElrs(ps: ElrsPacket[]) {
+    if (this.opts.look !== 'elrs' || this.opts.dim) return;
+    this.place(ps.map((p) => {
+      const m: Mark = [p.t, p.mhz, 1, 'R', p.rate, 0, p.us, p.db];
+      this.elrsOf.set(m, p);
+      return m;
+    }));
+  }
+
+  // Each mark on the row whose time covers its start (marks come a little after their rows, so most land a
+  // few rows down)
+  private place(marks: Mark[]) {
+    for (const f of marks) {
       if (!this.rowT.length || f[0] > this.rowT[0].t) {
         this.wifiPending.push(f);
         continue;
@@ -733,14 +756,19 @@ export class Display {
   // A mark at the centre of the frame's channel, on its row, in that row's own span (OFDM leaves its
   // centre subcarrier empty, so there it hides none of the signal; an 802.11b mark does cover a little);
   // a dark pixel on each side keeps it visible on any waterfall colour. Rows of marks show the
-  // channel's activity.
+  // channel's activity. Stitched: where the axis has that frequency, on the rows since it last changed.
   private wifiMark(f: Mark, y: number) {
     const rg = this.rowT[y];
     if (!rg || rg.hi <= rg.lo) return; // a separator line: no span
     const hz = f[1] * 1e6;
     if (hz <= rg.lo || hz >= rg.hi) return;
     const L = this.plotLeft(), w = this.wf.width - L, d = Math.max(1, Math.round(this.dpr));
-    const x = L + Math.round(((hz - rg.lo) / (rg.hi - rg.lo)) * w);
+    let x = L + Math.round(((hz - rg.lo) / (rg.hi - rg.lo)) * w);
+    if (this.opts.stitch) {
+      const ax = this.axis(w);
+      if ((this.sepRows >= 0 && y >= this.sepRows) || !Display.onAxis(ax, hz)) return; // (not in a break of the axis)
+      x = L + Math.round(Display.xAt(ax, hz));
+    }
     // 8 px of colour with a dark pixel each side, 2 px tall: a busy channel becomes a solid bar
     const c = this.wfCtx, h = Math.min(2 * d, this.wf.height - y);
     const box = (x0: number, x1: number) => { // clipped to the plot (the gutter does not scroll)
@@ -749,8 +777,8 @@ export class Display {
     };
     c.fillStyle = '#0b0e13';
     box(x - 5 * d, x + 5 * d);
-    const fmt = f[3];
-    c.fillStyle = isWifiFmt(fmt) ? WIFI_COLOUR[fmt] : OTHER_COLOUR;
+    const fmt = f[3], elrs = this.elrsOf.get(f);
+    c.fillStyle = elrs ? LINK_COLOUR[elrs.colour % LINK_COLOUR.length] : isWifiFmt(fmt) ? WIFI_COLOUR[fmt] : OTHER_COLOUR;
     box(x - 4 * d, x + 4 * d);
     this.wifiKept.push({ f, row: this.rowNo - y });
     if (this.wifiKept.length > 4000 && this.wifiKept[0].row < this.rowNo - this.wf.height)
@@ -788,6 +816,9 @@ export class Display {
   private wifiAt(f: number, rowsAgo: number): string | null {
     const row = this.rowNo - rowsAgo;
     const near = this.wifiKept.filter((k) => Math.abs(k.row - row) <= 2 && this.covers(k.f, f));
+    // an ELRS packet (the one on the nearest row): what it carried
+    const elrs = near.map((k) => ({ p: this.elrsOf.get(k.f), d: Math.abs(k.row - row) })).filter((k) => k.p).sort((a, b) => a.d - b.d)[0]?.p;
+    if (elrs) return elrsText(elrs, this.elrsYours(elrs.id));
     const hit = near.filter((k) => isWifi(k.f)), oth = near.filter((k) => !isWifi(k.f));
     const other = this.otherText(oth.map((k) => k.f), f);
     if (!hit.length) return other;

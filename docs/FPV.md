@@ -38,7 +38,7 @@ drone's video transmitter yet**: that is the first open item (below).
 
 ## The "analog video" mark (implemented)
 
-With **Mark signals** on (Single and Compare, continuous 20 and 40 MHz spans), the signal finder
+With **Look for** on All or Analog (Single and Compare, continuous 20 and 40 MHz spans), the signal finder
 (`src/signals.cpp`, `Finder::video`) looks for analog video once its warm-up ends (~13 ms after a start
 or retune). It then looks once per 200 ms window, at a pseudo-random point within the following 20 ms
 (a field), so successive looks fall on different parts of the picture. It also looks at once when five
@@ -172,7 +172,7 @@ the video's sidebands at the channel's edge cost the Wi-Fi frame finder most fra
   inside the band also do not count toward telling it hops. Counting them would make the video's own
   fragments look like hopping. So when little of the span lies outside the band, Bluetooth there may
   be marked "narrowband" rather than "Bluetooth".
-- **Spans.** Continuous 20/40 MS/s spans only (the Mark signals rule), so in practice the 8812BU on
+- **Spans.** Continuous 20/40 MS/s spans only (the Look for rule), so in practice the 8812BU on
   USB 3.
 - **No picture.** The picture is not decoded (below).
 

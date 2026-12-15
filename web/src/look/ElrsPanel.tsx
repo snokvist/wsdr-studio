@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The ELRS family's panel (the dock at the right of the plots): the links found, and of the one picked its
+// sticks, switches, telemetry, link figures and hop channels; before any is found, why (stopped, not on 2.4 GHz, a span
+// that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second.
+import { Fragment, useEffect, useId, useState } from 'react';
+import { SLOT_NAME, mhz, spanLabel } from '../util';
+import { LINK_COLOUR, type ElrsLink } from './elrs';
+import type { LookPanelProps, LookView } from './index';
+
+const STICKS = ['Roll', 'Pitch', 'Throttle', 'Yaw']; // channels 1-4 (AETR)
+const CRSF: Record<number, string> = { 0x02: 'GPS', 0x07: 'vertical speed', 0x09: 'altitude' }; // frames named, not read
+// a number with a real minus sign, and no "−0"
+const minus = (v: number, digits = 0) => {
+  const s = v.toFixed(digits);
+  return Number(s) === 0 ? s.replace('-', '') : s.replace('-', '−');
+};
+const lo = (v: LookView) => v.centre - v.fs / 2, hi = (v: LookView) => v.centre + v.fs / 2;
+const edges = (v: LookView) => `${mhz(lo(v), 0)}–${mhz(hi(v), 0)}`;
+// hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a view's span
+const inSpan = (v: LookView, k: number) => lo(v) <= (2400 + k) * 1e6 && (2400.8 + k) * 1e6 <= hi(v);
+
+// A stick's square (Mode 2: throttle and yaw on the left, pitch and roll on the right)
+function Gimbal(p: { x: number; y: number; label: string; what: string }) {
+  const at = (v: number) => `calc(7px + (100% - 14px) * ${(v / 1023).toFixed(3)})`;
+  return (
+    <div className="gcol">
+      <div className="gimbal" role="img" aria-label={p.label}>
+        <i style={{ left: at(p.x), top: at(1023 - p.y) }} />
+      </div>
+      <span>{p.what}</span>
+    </div>
+  );
+}
+
+const level = (db: number) => (
+  <span className="level">
+    <i aria-hidden="true">
+      <b style={{ width: `${Math.max(0, Math.min(100, db * 2.5)).toFixed(0)}%` }} />
+    </i>
+    {minus(db)} dB
+  </span>
+);
+
+export function ElrsPanel(p: LookPanelProps) {
+  const { elrs } = p;
+  const [links, setLinks] = useState<ElrsLink[]>(() => elrs.links(performance.now()));
+  // its own timer: a link is lost, and the figures' windows move on, also when no event comes
+  useEffect(() => {
+    const t = window.setInterval(() => setLinks(elrs.links(performance.now())), 250);
+    return () => window.clearInterval(t);
+  }, [elrs]);
+  const [pick, setPick] = useState<number | null>(null); // the link clicked (else: yours, else the first found that is not lost)
+  const id = useId();
+  const mine = links.find((l) => l.yours);
+  const sel = links.find((l) => l.id === pick) ?? mine ?? links.find((l) => !l.lost) ?? links[0]; // (a link on the air before a lost one)
+  const setPhrase = (text: string) => {
+    p.setPhrase(text); // (the store knows the link it gives at once)
+    const now = elrs.links(performance.now());
+    setLinks(now);
+    const m = now.find((l) => l.yours);
+    if (m) setPick(m.id); // the phrase has come to match a link: that one is shown
+  };
+
+  // the views that run, those on 2.4 GHz, and those searched (a continuous 20 or 40 MHz span)
+  const open = p.views.filter((v) => v.open), on24 = open.filter((v) => v.centre < 3.7e9);
+  const heard = on24.filter((v) => !v.gapped && (v.fs === 20e6 || v.fs === 40e6));
+  const cells = Array.from({ length: 80 }, (_, k) => heard.some((v) => inSpan(v, k)));
+  const covered = cells.filter(Boolean).length;
+  const count = (v: LookView) => cells.filter((_, k) => inSpan(v, k)).length;
+  const names = heard.map((v) => SLOT_NAME[v.slot]).join(' and ');
+  // (Compare: both views on one span: one bracket under the strip, not two on top of each other)
+  const sameSpan = heard.length > 1 && heard.every((v) => v.centre === heard[0].centre && v.fs === heard[0].fs);
+  const out = cells.flatMap((inside, k) => (inside ? [] : [(2400.4 + k).toFixed(1)]));
+  const outside = out.length && out.length <= 4 ? ` Outside them: ${out.join(' and ')} MHz.` : '';
+  const [dot, state] = links.length
+    ? links.every((l) => l.lost) ? (heard.length ? ['dot warn', 'no packets'] : ['dot', open.length ? 'not listening' : 'stopped']) : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
+    : ['dot', !open.length ? 'stopped' : !on24.length ? 'not on 2.4 GHz' : !heard.length ? 'span not searched' : 'searching…'];
+  const head = (
+    <div className="dock-head">
+      <h2>ELRS</h2>
+      <span className="muted">radio control · 2.4 GHz</span>
+      <span className="spacer" />
+      <span className="state">
+        <span className={dot} />
+        {state}
+      </span>
+    </div>
+  );
+  // No link, and no view that could find one: say why, and what to do
+  const a = p.views[0];
+  if (!links.length && !heard.length)
+    return (
+      <>
+        {head}
+        {!open.length ? (
+          <div className="card" role="status">
+            <h2>Stopped</h2>
+            <p>ELRS links are looked for while a view runs. Press ▶ Start in the view’s header.</p>
+          </div>
+        ) : !on24.length ? (
+          <div className="card" role="status">
+            <h2>ELRS is on 2.4 GHz</h2>
+            <p>
+              {open.map((v) => `View ${SLOT_NAME[v.slot]} is at ${mhz(v.centre, 0)} MHz`).join(', ')}. ELRS links hop over 2400–2480 MHz, so there is
+              nothing to find here.
+            </p>
+            {a && !a.bands.includes('2.4') ? (
+              <p>View A’s adapter receives 5 GHz only: it cannot be tuned there.</p>
+            ) : (
+              <button onClick={() => p.tune(p.extend ? 2422e6 : 2442e6)}>Tune A to {p.extend ? 2422 : 2442} MHz</button>
+            )}
+          </div>
+        ) : (
+          <div className="card" role="status">
+            <h2>ELRS needs a 20 or 40 MHz span</h2>
+            <p>
+              {on24.map((v) => `View ${SLOT_NAME[v.slot]} shows ${spanLabel(v.fs)}${v.gapped ? ', gapped' : ''}`).join(', ')}. A link is found by its hops
+              across the band, in a continuous 20 or 40 MHz span: pick 40 MHz in the sidebar’s Span list (the ] key widens the span).
+            </p>
+          </div>
+        )}
+        <span className="note">
+          One adapter at 2442 MHz with a 40 MHz span has 40 of the 80 hop channels. With two adapters: Two views › Extend, A 2422 and B 2462 MHz has
+          78.
+        </span>
+      </>
+    );
+
+  const lost = !!sel?.lost;
+  const tlm = sel?.tlm ?? { other: [] };
+  const dim = lost ? ' dim' : '';
+  const top = Math.max(1, ...(sel?.hops ?? []));
+  const whose = lost ? 'last values' : `${sel?.yours ? 'your link' : mine ? 'not yours' : 'not known to be yours'} · Mode 2, AETR`;
+  // the most two adjoining 40 MHz spans have is 78: with fewer in view, the share seen says of which
+  const part = !heard.length || covered >= 78 ? '' : ` · ${names} ${heard.length > 1 ? 'have' : 'has'} ${covered === 40 ? 'half the channels' : `${covered} of the 80 channels`}`;
+  return (
+    <>
+      {head}
+      <section className="sbgroup">
+        <h3>
+          ELRS links<small>{links.length ? 'level over the noise · share of packets' : 'none found yet'}</small>
+        </h3>
+        <table className="found" aria-label="ELRS links found">
+          <thead>
+            <tr>
+              <th scope="col">Link</th>
+              <th scope="col">Level</th>
+              <th scope="col">Seen</th>
+            </tr>
+          </thead>
+          <tbody>
+            {!links.length && (
+              <tr>
+                <td colSpan={3} className="none">
+                  No ELRS link heard yet.
+                </td>
+              </tr>
+            )}
+            {links.map((l) => (
+              <tr key={l.id} className={l === sel ? 'sel' : undefined}>
+                <th scope="row">
+                  <button aria-pressed={l === sel} onClick={() => setPick(l.id)}>
+                    <span className="swatch" aria-hidden="true" style={{ background: LINK_COLOUR[l.colour % LINK_COLOUR.length] }} />
+                    {l.rate} Hz
+                    {l.yours && <span className="tag">yours</span>}
+                    {l.lost && (heard.length ? <span className="badge">LOST {l.quiet.toFixed(0)} s</span> : <span className="muted">not listening</span>)}
+                  </button>
+                </th>
+                <td>{l.lost || l.txDb === null ? '—' : `${minus(l.txDb)} dB`}</td>
+                <td>{l.lost ? '—' : `${l.seen} %`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="row">
+          <label htmlFor={id}>Your binding phrase</label>
+          <input id={id} className="phrase" type="text" autoComplete="off" spellCheck={false} placeholder="optional" value={p.phrase}
+            aria-describedby={`${id}-note`} onChange={(e) => setPhrase(e.target.value)} />
+          {p.phrase && <button onClick={() => setPhrase('')}>Forget</button>}
+        </div>
+        {p.phrase && links.length > 0 && !mine ? (
+          <span id={`${id}-note`} className="note warn">
+            No decoded link matches it.
+          </span>
+        ) : (
+          <span id={`${id}-note`} className="note">
+            {mine ? `It matches the ${mine.rate} Hz link, marked “yours”.` : p.phrase ? 'It marks your link “yours” once that is found.' : 'Marks your own link “yours” among those found.'}{' '}
+            Kept until the app closes; never saved.
+          </span>
+        )}
+      </section>
+      {sel ? (
+        <>
+          {lost &&
+            (heard.length ? (
+              <div className="lostnote" role="status">
+                No packets from this link for {sel.quiet.toFixed(0)} s. Its last values stay, dimmed; it leaves the list after a minute.
+              </div>
+            ) : (
+              // (no view listens for ELRS: the link may well be there)
+              <span className="note" role="status">
+                {open.length ? 'No view is listening for ELRS now' : 'Stopped'}: the link was last heard {sel.quiet.toFixed(0)} s ago. Its last values stay,
+                dimmed; it leaves the list after a minute.
+              </span>
+            ))}
+          <section className="sbgroup">
+            <h3>
+              Sticks<small>{whose}</small>
+            </h3>
+            {sel.sticks ? (
+              <div className={`gimbals${dim}`}>
+                <Gimbal x={sel.sticks[3]} y={sel.sticks[2]} label={`Left stick: throttle ${sel.sticks[2]}, yaw ${sel.sticks[3]}`} what="throttle · yaw" />
+                <Gimbal x={sel.sticks[0]} y={sel.sticks[1]} label={`Right stick: pitch ${sel.sticks[1]}, roll ${sel.sticks[0]}`} what="pitch · roll" />
+                <dl>
+                  {STICKS.map((name, i) => (
+                    <Fragment key={name}>
+                      <dt>
+                        <span>{i + 1}</span>
+                        {name}
+                      </dt>
+                      <dd>{sel.sticks![i]}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              </div>
+            ) : (
+              <span className="note">No stick packet from this link yet.</span>
+            )}
+          </section>
+          <section className="sbgroup">
+            <h3>
+              Switches<small>{lost ? 'last values' : 'channels 6–12'}</small>
+            </h3>
+            <div className={`row${dim}`}>
+              <span className="muted">Channel 5 · arm</span>
+              {sel.arm === null ? '–' : <span className={sel.arm ? 'badge' : 'tag'}>{sel.arm ? 'ARMED' : 'disarmed'}</span>}
+            </div>
+            <div className={`switches${dim}`}>
+              {sel.sw.map((w, i) => (
+                <div key={i}>
+                  <div className="pips" role="img" aria-label={`Channel ${6 + i}: ${w ? w.text : 'not seen yet'}`}>
+                    {(['high', 'mid', 'low'] as const).map((q) => (
+                      <i key={q} className={w?.pos === q ? 'on' : undefined} />
+                    ))}
+                  </div>
+                  <b>{6 + i}</b>
+                  <span>{w ? w.text : '–'}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+          {(tlm.heard || tlm.battery || tlm.mode !== undefined || tlm.attitude || tlm.other.length > 0) && (
+            <section className="sbgroup">
+              <h3>
+                Telemetry<small>{lost ? 'last values' : 'what the receiver sends back'}</small>
+              </h3>
+              <dl className={`kv${dim}`}>
+                {tlm.heard && (
+                  <>
+                    <dt>Uplink</dt>
+                    <dd title="The transmitter as the receiver hears it">
+                      {minus(tlm.heard.dbm)} dBm{tlm.heard.dbm2 !== null && ` / ${minus(tlm.heard.dbm2)}`} · LQ {tlm.heard.lq} % · SNR {minus(tlm.heard.snr)} dB
+                      {!tlm.heard.match && ' · model mismatch'}
+                    </dd>
+                  </>
+                )}
+                {tlm.battery && (
+                  <>
+                    <dt>Battery</dt>
+                    <dd>
+                      {tlm.battery.volts.toFixed(1)} V · {tlm.battery.amps.toFixed(1)} A · {tlm.battery.mah} mAh · {tlm.battery.percent} %
+                    </dd>
+                  </>
+                )}
+                {tlm.mode !== undefined && (
+                  <>
+                    <dt>Flight mode</dt>
+                    <dd>{tlm.mode || '–'}</dd>
+                  </>
+                )}
+                {tlm.attitude && (
+                  <>
+                    <dt>Attitude</dt>
+                    <dd>
+                      pitch {minus(tlm.attitude.pitch)}° · roll {minus(tlm.attitude.roll)}° · yaw {minus(tlm.attitude.yaw)}°
+                    </dd>
+                  </>
+                )}
+                {tlm.other.length > 0 && (
+                  <>
+                    <dt>Also sent</dt>
+                    <dd>{tlm.other.map((t) => CRSF[t] ?? `type 0x${t.toString(16).padStart(2, '0')}`).join(', ')} · not read</dd>
+                  </>
+                )}
+              </dl>
+            </section>
+          )}
+          {!lost && (
+            <section className="sbgroup">
+              <h3>
+                Link<small>dB over the noise</small>
+              </h3>
+              <dl className="kv">
+                <dt>Rate</dt>
+                <dd>
+                  {sel.rate} Hz · packets {(sel.us / 1000).toFixed(1)} ms
+                </dd>
+                <dt>Hop</dt>
+                <dd>every {sel.hopEvery} packets · 80 channels</dd>
+                {sel.txDb !== null && (
+                  <>
+                    <dt>Transmitter</dt>
+                    <dd>{level(sel.txDb)}</dd>
+                  </>
+                )}
+                {sel.rxDb !== null && (
+                  <>
+                    <dt>Receiver</dt>
+                    <dd>{level(sel.rxDb)}</dd>
+                  </>
+                )}
+                {sel.telemetry > 0 && (
+                  <>
+                    <dt>Telemetry</dt>
+                    <dd>1 packet in {Math.round(1 / sel.telemetry)}</dd>
+                  </>
+                )}
+                <dt>Packets seen</dt>
+                <dd>
+                  {sel.seen} %{part}
+                </dd>
+                {sel.decoded !== null && (
+                  <>
+                    <dt>Decoded</dt>
+                    <dd>{sel.decoded} % of those seen</dd>
+                  </>
+                )}
+              </dl>
+            </section>
+          )}
+        </>
+      ) : (
+        <section className="sbgroup">
+          <h3>
+            Listening<small>{heard.map((v) => `view ${SLOT_NAME[v.slot]} · ${spanLabel(v.fs)} span`).join(', ')}</small>
+          </h3>
+          <span className="note">
+            On {[...new Set(heard.map(edges))].join(' and ')} MHz: {covered} of the 80 hop channels. Switch the transmitter on; its link appears here when the hop
+            pattern is recognised.
+          </span>
+          <span className="note">Decoded: 50 and 250 Hz links of ExpressLRS 3.</span>
+        </section>
+      )}
+      <section className="sbgroup">
+        <h3>
+          Hops<small>{heard.length > 1 ? (sameSpan ? 'two adapters · the same span' : 'two adapters · one alone has 40') : heard.length ? 'one adapter' : ''}</small>
+        </h3>
+        <div>
+          <div className={`hops${dim}`} role="img" aria-label={`Hop channels 2400 to 2480 MHz: ${covered} of 80 inside the adapters’ spans`}>
+            {cells.map((inside, k) => {
+              const n = sel?.hops[k] ?? 0;
+              return <i key={k} className={inside ? 'in' : undefined} style={n ? { background: LINK_COLOUR[sel!.colour % LINK_COLOUR.length], opacity: 0.5 + (0.5 * n) / top } : undefined} />;
+            })}
+          </div>
+          <div className="hopspans">
+            {(sameSpan ? heard.slice(0, 1) : heard).map((v) => {
+              const x0 = Math.max(0, (lo(v) / 1e6 - 2400) / 80), x1 = Math.min(1, (hi(v) / 1e6 - 2400) / 80);
+              return (
+                <span key={v.slot} className={`s${v.slot}`} style={{ left: `${100 * x0}%`, width: `${100 * (x1 - x0)}%` }}>
+                  {sameSpan ? names : SLOT_NAME[v.slot]} · {edges(v)}
+                </span>
+              );
+            })}
+          </div>
+          <div className="hopaxis">
+            {[2400, 2420, 2440, 2460, 2480].map((f, i) => (
+              <span key={f} style={{ left: `${25 * i}%` }}>
+                {f}
+              </span>
+            ))}
+          </div>
+        </div>
+        <span className="note">
+          {lost
+            ? 'The channels it was last seen on.'
+            : !heard.length
+              ? 'No view is listening on 2.4 GHz now.'
+              : sameSpan
+                ? `${covered} of 80 channels are inside the span both views share (Compare). For the whole band: Two views › Extend, A 2422 and B 2462 MHz.`
+                : heard.length > 1
+                  ? `${covered} of 80 channels are inside the two spans: ${heard.map((v) => `${SLOT_NAME[v.slot]} ${count(v)}`).join(', ')}.${outside}`
+                : `${covered} of 80 channels are inside ${names}’s span${covered === 40 ? ', so half the hops are missed' : ''}. A second adapter sees the rest: Two views › Extend, A 2422 and B 2462 MHz.`}
+        </span>
+      </section>
+    </>
+  );
+}

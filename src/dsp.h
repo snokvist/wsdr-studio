@@ -24,6 +24,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "iqdsp.h"
@@ -42,12 +43,29 @@ std::mutex &fftw_plan_mutex();
 constexpr int kMaxBins = 4096;
 constexpr int kGappedMaxFft = 8192; // one LA bank (BankMeta::gapped)
 
+// What is looked for in path A's samples (the "dsp" command's "look"): nothing; Wi-Fi frames and the other signals
+// (signals.h), which is what "wifi": true asked for before there was a choice; Wi-Fi frames alone; the other
+// signals alone (the page shows the analog video among them); ExpressLRS links (elrs.h).
+enum class Look { off, all, wifi, analog, elrs };
+inline const char *look_name(Look l) {
+  static const char *const names[] = {"off", "all", "wifi", "analog", "elrs"};
+  return names[static_cast<int>(l)];
+}
+inline bool look_from(const std::string &s, Look &l) {
+  for (Look k : {Look::off, Look::all, Look::wifi, Look::analog, Look::elrs})
+    if (s == look_name(k)) {
+      l = k;
+      return true;
+    }
+  return false;
+}
+
 struct DspConfig {
   int fft = 8192;         // 1024 .. 16384, power of two
   double rows_per_s = 25; // display rows per second (1..30)
   int paths = 1;          // bit 0 = path A, bit 1 = path B
   bool dc_remove = true;
-  bool wifi = false;      // find Wi-Fi frames in the samples (engine.cpp: its own thread)
+  Look look = Look::off;  // what is looked for in the samples (engine.cpp: on a thread of its own)
 };
 
 struct Row {

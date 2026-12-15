@@ -6,6 +6,7 @@
 #include "usbmode.h"
 #include "signals.h"
 #include "stream88xx.h"
+#include "elrs.h"
 #include "wifi.h"
 
 #include <set>
@@ -420,14 +421,16 @@ json Engine::run(const json &c) {
     }
     if (c.contains("dc_remove"))
       n.dc_remove = flag(c, "dc_remove");
-    if (c.contains("wifi"))
-      n.wifi = flag(c, "wifi");
+    if (c.contains("wifi")) // (before "look": all or nothing)
+      n.look = flag(c, "wifi") ? Look::all : Look::off;
+    if (c.contains("look") && (!c["look"].is_string() || !look_from(c["look"].get<std::string>(), n.look)))
+      throw CmdError("bad_request", "look must be off, all, wifi, analog or elrs");
     {
       std::lock_guard<std::mutex> l(_dm);
       _dsp_cfg = n;
       _dsp_dirty = true;
     }
-    _wifi_on = n.wifi;
+    _look = n.look;
     _cb.event(settings());
     return {};
   }
@@ -857,7 +860,7 @@ json Engine::settings() const {
   }
   std::lock_guard<std::mutex> l(_dm);
   j["dsp"] = {{"fft", _dsp_cfg.fft}, {"rows_per_s", _dsp_cfg.rows_per_s}, {"paths", paths_name(_dsp_cfg.paths)},
-              {"dc_remove", _dsp_cfg.dc_remove}, {"wifi", _dsp_cfg.wifi}};
+              {"dc_remove", _dsp_cfg.dc_remove}, {"look", look_name(_dsp_cfg.look)}, {"wifi", _dsp_cfg.look != Look::off}};
   return j;
 }
 
@@ -1043,8 +1046,67 @@ json Engine::points(uint64_t id) {
 void Engine::wifi_loop() {
   wifi::Decoder dec;
   dec.keep_points(true); // for the frame inspector (points())
-  sig::Finder sf; // other signals in the same samples (Bluetooth, narrowband, a microwave oven, analog video)
+  // Other signals in the same samples (Bluetooth, narrowband, a microwave oven, analog video). Their finder
+  // has a thread of its own: it and the Wi-Fi decoder share only the samples, and one after the other on this
+  // thread they took most of a core under "All" on a busy band, so banks were skipped. This thread hands it
+  // every bank in order, and a restart in the same order; it waits while the finder is 64 banks behind, so
+  // the finder skips none of its own. The finder takes them 8 or more at a time (or what there is after
+  // 100 ms): woken for every bank, 4900 times a second, it took half as much again.
+  struct FinderJob {
+    Samples x; // (none: restart at fs, centre)
+    double t_end = 0, fs = 0, centre = 0;
+  };
+  std::mutex fm;
+  std::condition_variable fcv;
+  std::deque<FinderJob> fq;
+  bool fbusy = false, fquit = false;
+  std::vector<sig::Burst> ffound; // what it found and this thread has not taken yet
+  std::thread finder([&] {
+    sig::Finder sf;
+    std::vector<sig::Burst> got;
+    std::deque<FinderJob> jobs;
+    for (;;) {
+      {
+        std::unique_lock<std::mutex> l(fm);
+        ffound.insert(ffound.end(), std::make_move_iterator(got.begin()), std::make_move_iterator(got.end()));
+        fbusy = false;
+        fcv.notify_all(); // (this thread, waiting for room or for the finder to be done)
+        fcv.wait_for(l, std::chrono::milliseconds(100), [&] { return fquit || fq.size() >= 8; });
+        if (fquit)
+          return;
+        jobs.swap(fq);
+        fbusy = !jobs.empty();
+      }
+      fcv.notify_all(); // (there is room again: this thread may have filled the queue before the finder woke)
+      got.clear();
+      for (; !jobs.empty(); jobs.pop_front()) { // (a bank goes back to the pool when it is done, not 64 at once)
+        const FinderJob &j = jobs.front();
+        if (j.x)
+          sf.feed(j.x->data(), j.x->size(), j.t_end, got);
+        else
+          sf.reset(j.fs, j.centre);
+      }
+    }
+  });
+  // hand it a job, once fewer than 64 wait
+  const auto to_finder = [&](FinderJob j) {
+    bool wake;
+    {
+      std::unique_lock<std::mutex> l(fm);
+      fcv.wait(l, [&] { return fq.size() < 64; });
+      fq.push_back(std::move(j));
+      wake = fq.size() == 8;
+    }
+    if (wake)
+      fcv.notify_all();
+  };
   std::vector<sig::Burst> other;
+  elrs::Scanner es;
+  std::vector<elrs::Packet> links;
+  uint64_t missed[2] = {0, 0}; // by rate: 50, 250 Hz
+  double scanned = 0;          // the samples scanned so far end here (BankMeta::t_utc's clock)
+  bool fresh = false;          // ... and more since the last event
+  Look look = Look::off;
   uint32_t gen = ~0u;
   uint64_t next = 0;
   double fs = 0, centre = 0, sent = 0;
@@ -1056,7 +1118,7 @@ void Engine::wifi_loop() {
       std::unique_lock<std::mutex> l(_wm);
       _wcv.wait_for(l, std::chrono::milliseconds(100), [&] { return _wquit || !_wq.empty(); });
       if (_wquit)
-        return;
+        break;
       if (!_wq.empty()) {
         w = std::move(_wq.front());
         _wq.pop_front();
@@ -1064,20 +1126,76 @@ void Engine::wifi_loop() {
     }
     if (w.x) {
       // a new run, or a gap in the samples (banks dropped): no frame spans it
-      if (w.gen != gen || w.fs != fs || w.centre != centre || w.seq != next) {
+      const Look now_look = _look;
+      if (w.gen == gen && w.fs == fs && w.centre == centre && now_look == look && w.seq != next && look == Look::elrs) {
+        es.gap(); // banks dropped: the scanner keeps its channels' floors and its links
+      } else if (w.gen != gen || w.fs != fs || w.centre != centre || w.seq != next || now_look != look) {
         gen = w.gen;
         fs = w.fs;
         centre = w.centre;
+        if (look != now_look) { // (what the other look had found and not yet sent; its banks the finder has not begun)
+          std::unique_lock<std::mutex> l(fm);
+          fq.clear();
+          fcv.wait(l, [&] { return !fbusy; });
+          found.clear(), other.clear(), ffound.clear(), links.clear();
+        }
+        look = now_look;
         dec.reset(fs, centre);
-        sf.reset(fs, centre);
+        if (look == Look::all || look == Look::analog)
+          to_finder({nullptr, 0, fs, centre});
+        if (look == Look::elrs) // (its ring and demodulators only when it is what is looked for)
+          es.reset(fs, centre);
       }
+      scanned = w.utc_end;
+      fresh = true;
       next = w.seq + 1;
-      dec.feed(w.x->data(), w.x->size(), w.t_end, found);
-      sf.feed(w.x->data(), w.x->size(), w.t_end, other);
+      if (look == Look::all || look == Look::analog) // (first: it works on the bank while the decoder does)
+        to_finder({w.x, w.t_end, 0, 0});
+      if (look == Look::all || look == Look::wifi)
+        dec.feed(w.x->data(), w.x->size(), w.t_end, found);
+      if (look == Look::elrs)
+        es.feed(w.x->data(), w.x->size(), w.t_end, w.utc_end, links);
       w.x.reset(); // (back to the pool once the taps are done with it too)
     }
     const double now = now_s();
     const uint64_t d = _wifi_dropped.load();
+    if (look == Look::elrs) {
+      // Every 0.2 s while samples come: {"type":"elrs","t_utc": the samples scanned so far end here (s),
+      // "channels": the band's channels inside the span, "packets":[[t (s, the rows' clock), t_utc (s), channel
+      // MHz, link (the seed its CRC is right with), rate Hz, type (0 sticks, 1 data, 2 sync, 3 telemetry: the
+      // receiver's), dB over the channel's floor, airtime us, then for sticks: ch1, ch2, ch3, ch4 (0..1023), the
+      // switch byte; for telemetry: its 6 content bytes as they are (the page reads them: web/src/look/elrs.ts)]...],
+      // "missed": [at 50 Hz, at 250 Hz]: bursts of that rate's length that gave no packet since
+      // the last event, "dropped": banks skipped (as "wifi")}
+      if (fresh && now - sent > 0.2) {
+        json arr = json::array();
+        for (const auto &p : links) {
+          json e = {std::round(p.t * 1e6) / 1e6, std::round(p.t_utc * 1e6) / 1e6, std::round(p.mhz * 10) / 10, p.seed, p.rate_hz,
+                    elrs::packet_type(p.bytes), std::round(static_cast<double>(p.db) * 10) / 10, std::round(p.dur_us)};
+          if (elrs::packet_type(p.bytes) == elrs::kSticks) {
+            int ch[4];
+            elrs::sticks_of(p.bytes, ch);
+            e.insert(e.end(), {ch[0], ch[1], ch[2], ch[3], p.bytes[6]});
+          } else if (elrs::packet_type(p.bytes) == elrs::kTelemetry) {
+            e.insert(e.end(), {p.bytes[1], p.bytes[2], p.bytes[3], p.bytes[4], p.bytes[5], p.bytes[6]});
+          }
+          arr.push_back(e);
+        }
+        const uint64_t ms[2] = {es.missed(50), es.missed(250)};
+        _cb.event({{"type", "elrs"}, {"t_utc", std::round(scanned * 1e6) / 1e6}, {"channels", es.channels()}, {"packets", arr},
+                   {"missed", {ms[0] - missed[0], ms[1] - missed[1]}}, {"dropped", d}});
+        links.clear();
+        missed[0] = ms[0], missed[1] = ms[1];
+        fresh = false;
+        sent = now;
+      }
+      continue;
+    }
+    {
+      std::lock_guard<std::mutex> l(fm);
+      other.insert(other.end(), std::make_move_iterator(ffound.begin()), std::make_move_iterator(ffound.end()));
+      ffound.clear();
+    }
     if ((!found.empty() || !other.empty() || d != dropped) && (now - sent > 0.2 || found.size() > 400)) {
       json arr = json::array();
       for (const auto &f : found) {
@@ -1136,10 +1254,17 @@ void Engine::wifi_loop() {
       sent = now;
     }
   }
+  {
+    std::lock_guard<std::mutex> l(fm);
+    fquit = true;
+  }
+  fcv.notify_all();
+  finder.join();
 }
 
 void Engine::dsp_loop() {
   Spectrum sp;
+  bool catching_up = false; // the look's queue ran full: banks are dropped until it is half empty (ELRS)
   uint32_t gen = ~0u, cfg = ~0u;
   double busy = 0;
   auto win = clk::now();
@@ -1207,7 +1332,7 @@ void Engine::dsp_loop() {
       // rows' clock (a row is stamped when its last samples are processed, here, so a frame lands in
       // the row that holds it).
       {
-        const bool wifi = _wifi_on && !b->meta.gapped && continuous_rate(b->meta.fs);
+        const bool wifi = _look != Look::off && !b->meta.gapped && continuous_rate(b->meta.fs);
         bool tapping = false;
         for (const auto &t : _taps)
           tapping = tapping || t->accepts(b->meta);
@@ -1215,12 +1340,21 @@ void Engine::dsp_loop() {
         if (wifi) {
           std::lock_guard<std::mutex> l(_wm);
           room = _wq.size() < 1024; // ~200 ms at 40 MS/s: a burst of traffic is decoded after it, not dropped
+          // (an ELRS packet is 16 to 53 banks in a row: once behind, a stretch is dropped, not every other bank)
+          if (_look == Look::elrs) {
+            if (!room)
+              catching_up = true;
+            else if (catching_up && _wq.size() >= 512)
+              room = false;
+            else
+              catching_up = false;
+          }
         }
         if (wifi && !room)
           _wifi_dropped++;
         Samples a;
+        const size_t na = b->bytes / 8;
         if (room || tapping) {
-          const size_t na = b->bytes / 8;
           auto buf = _samples.get(na);
           Spectrum::unpack(b->data.data(), na, 0, b->meta.cu, buf->data());
           a = std::move(buf);
@@ -1228,7 +1362,7 @@ void Engine::dsp_loop() {
         for (const auto &t : _taps)
           t->push(a, b->meta);
         if (room) {
-          WifiChunk w{a, now_s(), b->meta.fs, b->meta.centre_hz, b->meta.gen, b->meta.seq};
+          WifiChunk w{a, now_s(), b->meta.t_utc + static_cast<double>(na) / b->meta.fs, b->meta.fs, b->meta.centre_hz, b->meta.gen, b->meta.seq};
           std::lock_guard<std::mutex> l(_wm);
           _wq.push_back(std::move(w));
           _wcv.notify_one();

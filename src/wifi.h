@@ -103,6 +103,9 @@ private:
   void frame_at(uint64_t pos, std::vector<Frame> &out);
   // to 20 MS/s on the channel `off` Hz from the centre: len samples from absolute index `from`
   std::vector<cf> snippet(uint64_t from, uint64_t len, double off) const;
+  // the same as real and imaginary parts; have: zr and zi already hold that many of its first outputs
+  void snippet(uint64_t from, uint64_t len, double off, std::vector<float> &zr, std::vector<float> &zi, size_t have = 0) const;
+  mutable std::vector<std::pair<double, std::vector<cf>>> _turn; // snippet()'s phasors, by offset (Hz)
   void finish(std::vector<Frame> &out); // pending payloads whose samples have arrived
   struct Pending {
     uint64_t pos, end; // where its snippet starts (absolute), the sample after the frame
@@ -126,6 +129,9 @@ private:
   // false: it needs more samples (j.need; j.start moved to where it found one), call again then
   bool dsss_at(Job &j, uint64_t end, std::vector<Frame> &out);
   int dsss_frame(uint64_t from, uint64_t end, double c, Job &j, std::vector<Frame> &out);
+  std::vector<float> _bzr, _bzi; // dsss_frame()'s snippet (real, imaginary parts), kept: its header's outputs serve the whole frame
+  uint64_t _bzfrom = 0;          // where it starts
+  double _bzchan = 0;            // and its channel
   bool _dsss = false;           // the span is at 2.4 GHz
   bool _din = false;            // inside an 802.11b frame
   uint64_t _dstart = 0;         // where it started
@@ -159,6 +165,8 @@ private:
   std::vector<float> _lvl, _lvl_tmp; // window power every 256 samples, the last ~100 ms (a ring)
   size_t _lvl_at = 0, _lvl_n = 0;
   unsigned _lvl_scans = 0;
+  std::vector<double> _cr, _ci; // scan(): a block's lag products (real, imaginary), then what the window sum gains per sample
+  std::vector<float> _pw;    // and its powers, likewise
   std::vector<float> _lp;    // channel filter (40 MS/s -> 20 MS/s)
   std::vector<double> _cands; // 20 MHz channel centres inside the span
 };
