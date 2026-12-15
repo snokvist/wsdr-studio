@@ -1164,7 +1164,8 @@ void Engine::wifi_loop() {
       // "channels": the band's channels inside the span, "packets":[[t (s, the rows' clock), t_utc (s), channel
       // MHz, link (the seed its CRC is right with), rate Hz, type (0 sticks, 1 data, 2 sync, 3 telemetry: the
       // receiver's), dB over the channel's floor, airtime us, then for sticks: ch1, ch2, ch3, ch4 (0..1023), the
-      // switch byte]...], "missed": [at 50 Hz, at 250 Hz]: bursts of that rate's length that gave no packet since
+      // switch byte; for telemetry: its 6 content bytes as they are (the page reads them: web/src/look/elrs.ts)]...],
+      // "missed": [at 50 Hz, at 250 Hz]: bursts of that rate's length that gave no packet since
       // the last event, "dropped": banks skipped (as "wifi")}
       if (fresh && now - sent > 0.2) {
         json arr = json::array();
@@ -1175,6 +1176,8 @@ void Engine::wifi_loop() {
             int ch[4];
             elrs::sticks_of(p.bytes, ch);
             e.insert(e.end(), {ch[0], ch[1], ch[2], ch[3], p.bytes[6]});
+          } else if (elrs::packet_type(p.bytes) == elrs::kTelemetry) {
+            e.insert(e.end(), {p.bytes[1], p.bytes[2], p.bytes[3], p.bytes[4], p.bytes[5], p.bytes[6]});
           }
           arr.push_back(e);
         }

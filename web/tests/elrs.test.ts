@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { ElrsStore, elrsText, isYours, md5, seedOfPhrase, switchOf, type ElrsEvent, type ElrsPacket, type ElrsRaw } from '../src/look/elrs';
+import { ElrsStore, elrsText, isYours, md5, seedOfPhrase, switchOf, telemetryOf, telemetryReader, type ElrsEvent, type ElrsPacket, type ElrsRaw } from '../src/look/elrs';
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const T0 = 1.7e9; // the adapters' UTC clock (s); the rows' clock is 100 s behind it here
@@ -142,4 +142,155 @@ test('lost after 2 s without a packet, gone after 60', () => {
   on.add(0, ev(T0 + 65, [pk(T0 + 64.9, 2431.4, 20)]), 65000);
   on.clear();
   assert.equal(on.links(65000).length, 0);
+});
+
+// ---- telemetry ------------------------------------------------------------------------------------------------
+// CRSF's CRC-8 (polynomial 0xD5), written apart from the page's
+const crc = (b: number[]) => b.reduce((c, x) => { c ^= x; for (let k = 0; k < 8; k++) c = c & 0x80 ? ((c << 1) ^ 0xd5) & 0xff : (c << 1) & 0xff; return c; }, 0);
+const crsfFrame = (type: number, payload: number[]) => [0xc8, payload.length + 2, type, ...payload, crc([type, ...payload])];
+// A frame as the receiver sends it: chunks of 5 bytes under the headers 1, 2, ... and 0 for the last (one chunk: 1, then an empty 0)
+function chunks(frame: number[]): number[][] {
+  const out: number[][] = [];
+  for (let o = 0; o < frame.length; o += 5) out.push([...frame.slice(o, o + 5), 0, 0, 0, 0].slice(0, 5));
+  if (out.length === 1) out.push([0, 0, 0, 0, 0]);
+  return out.map((c, i) => [(((i + 1) % out.length) << 2) | 2, ...c]);
+}
+const SLOT = 0.016; // the receiver's turn: every 4th packet at 250 Hz
+const tlm = (tUtc: number, bytes: number[], rate = 250): ElrsPacket => ({ slot: 0, t: tUtc - 100, tUtc, mhz: 2431.4, id: ID, rate, ptype: 3, db: 20, us: 3400, tlm: bytes, colour: 0 });
+const stats = (dbm: number, dbm2: number, lq: number, snr4: number, match = true) => [1, -dbm, -dbm2 | (match ? 0x80 : 0), lq, snr4 & 0xff, 0];
+// packets one turn apart from `at`; null: a turn whose packet was not seen
+const turns = (at: number, list: (number[] | null)[]) => list.flatMap((b, i) => (b ? [tlm(at + i * SLOT, b)] : []));
+const read = (pk: ElrsPacket[]) => { const r = telemetryReader(); telemetryOf(pk, r); return r.out; };
+
+const battery = crsfFrame(0x08, [0, 119, 0, 23, 0, 4, 210, 56]); // 11.9 V, 2.3 A, 1234 mAh, 56 %
+const attitude = crsfFrame(0x1e, [0xfe, 0xa3, 0x01, 0xb5, 0xc9, 0x7c]); // -349, 437, -13956 (rad x 10000): -2.0, 2.5, -80.0 degrees
+const mode = crsfFrame(0x21, [...new TextEncoder().encode('STAB*'), 0]);
+
+test('telemetry: link statistics', () => {
+  assert.deepEqual(read([tlm(T0, stats(-42, 0, 100, 52))]).heard, { dbm: -42, dbm2: null, lq: 100, snr: 13, match: true });
+  assert.deepEqual(read([tlm(T0, stats(-97, -101, 73, -18, false))]).heard, { dbm: -97, dbm2: -101, lq: 73, snr: -4.5, match: false });
+  // the newest one stays
+  assert.equal(read([tlm(T0, stats(-42, 0, 100, 52)), tlm(T0 + SLOT, stats(-45, 0, 99, 50))]).heard!.dbm, -45);
+});
+
+test('telemetry: CRSF frames from their chunks', () => {
+  assert.equal(battery.length, 12);
+  assert.equal(attitude.length, 10);
+  const t = read(turns(T0, [...chunks(battery), ...chunks(attitude), stats(-42, 0, 100, 52), ...chunks(mode)]));
+  assert.deepEqual(t.battery, { volts: 11.9, amps: 2.3, mah: 1234, percent: 56 });
+  assert.deepEqual([t.attitude!.pitch, t.attitude!.roll, t.attitude!.yaw].map((v) => v.toFixed(1)), ['-2.0', '2.5', '-80.0']);
+  assert.equal(t.mode, 'STAB*');
+  assert.deepEqual(t.other, []);
+  assert.equal(t.heard!.lq, 100);
+  // every chunk sent twice (not confirmed the first time), and link statistics between two chunks
+  const [b1, b2, b0] = chunks(battery);
+  assert.deepEqual(read(turns(T0, [b1, b1, b2, stats(-42, 0, 100, 52), b2, b0, b0])).battery, t.battery);
+  // a frame of one chunk, and a type that is named only
+  const small = crsfFrame(0x0b, [7]);
+  assert.equal(chunks(small).length, 2);
+  assert.deepEqual(read(turns(T0, [...chunks(small), ...chunks(crsfFrame(0x02, Array<number>(15).fill(1)))])).other, [0x0b, 0x02]);
+  // what was read stays when later packets hold nothing new
+  const keep = telemetryReader();
+  telemetryOf(turns(T0, chunks(mode)), keep);
+  telemetryOf(turns(T0 + 9, [stats(-50, 0, 90, 40)]), keep);
+  assert.deepEqual([keep.out.mode, keep.out.heard!.dbm], ['STAB*', -50]);
+  // a frame over two calls
+  const two = telemetryReader();
+  telemetryOf(turns(T0, chunks(battery).slice(0, 2)), two);
+  assert.equal(two.out.battery, undefined);
+  telemetryOf(turns(T0 + 2 * SLOT, chunks(battery).slice(2)), two);
+  assert.deepEqual(two.out.battery, t.battery);
+  // a slow link: 50 Hz, the receiver's turn every 64th packet (1.28 s), a battery frame over 2.6 s
+  assert.deepEqual(read(chunks(battery).map((c, i) => tlm(T0 + i * 1.28, c, 50))).battery, t.battery);
+});
+
+test('telemetry: which chunks make a frame', () => {
+  const [b1, b2, b0] = chunks(battery), [a1, a0] = chunks(attitude), [m1, m0] = chunks(mode);
+  // a frame whose last chunk was missed, then another, whole: the second one's first chunk is not the first one's again
+  const next = read(turns(T0, [a1, null, m1, m0]));
+  assert.deepEqual([next.attitude, next.mode], [undefined, 'STAB*']);
+  // the chunks in another order, or one too many for the frame's length
+  assert.equal(read(turns(T0, [b2, b1, b0])).battery, undefined);
+  assert.equal(read(turns(T0, [b1, [(3 << 2) | 2, 0, 0, 0, 0, 0], b0])).battery, undefined);
+  assert.equal(read(turns(T0, [b1, b2, [(3 << 2) | 2, 0, 0, 0, 0, 0], b0])).battery, undefined);
+  assert.equal(read(turns(T0, [b1, b2, [(3 << 2) | 2, ...b0.slice(1)], [2, 9, 9, 9, 9, 9]])).battery, undefined); // (whole, with a chunk after its end)
+  // a frame cut off by a new one's first chunk, which then goes on
+  assert.deepEqual(read(turns(T0, [b1, b2, a1, a0])).attitude && read(turns(T0, [b1, b2, a1, a0])).battery, undefined);
+  // a length of 0 or 1 is no frame, whatever its checksum byte
+  assert.deepEqual(read(turns(T0, [[(1 << 2) | 2, 0xc8, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0]])).other, []);
+  assert.deepEqual(read(turns(T0, [[(1 << 2) | 2, 0xc8, 1, 0, 0, 0], [2, 0, 0, 0, 0, 0]])).other, []);
+  // the receiver's resync (index 63, no data) is no chunk
+  assert.equal(read(turns(T0, [b1, [(63 << 2) | 2, 0, 0, 0, 0, 0], b2, b0])).battery, undefined);
+});
+
+test('telemetry: the turn is taken from the last gaps', () => {
+  const [b1, b2, b0] = chunks(battery);
+  const want = { volts: 11.9, amps: 2.3, mah: 1234, percent: 56 };
+  // two copies of a packet 1 ms apart are not two turns: the frames after them still come
+  const dup = [tlm(T0, stats(-42, 0, 100, 52)), tlm(T0 + 0.001, stats(-42, 0, 100, 52)), ...turns(T0 + SLOT, [b1, b2, b0])];
+  assert.deepEqual(read(dup).battery, want);
+  // the receiver's turns go from every 2nd packet to every 64th: after 16 of the new ones the frames come again
+  const r = telemetryReader();
+  telemetryOf(turns(T0, Array<number[]>(20).fill(stats(-42, 0, 100, 52))).map((p, i) => ({ ...p, tUtc: T0 + i * 0.008 })), r);
+  const slow = (from: number, list: number[][]) => list.map((c, i) => tlm(from + i * 0.256, c));
+  telemetryOf(slow(T0 + 1, [b1, b2, b0]), r);
+  assert.equal(r.out.battery, undefined);
+  telemetryOf(slow(T0 + 2, Array<number[]>(16).fill(stats(-42, 0, 100, 52))), r);
+  telemetryOf(slow(T0 + 7, [b1, b2, b0]), r);
+  assert.deepEqual(r.out.battery, want);
+});
+
+test('telemetry: a missed chunk gives no frame', () => {
+  const [b1, b2, b0] = chunks(battery), [a1, a0] = chunks(attitude);
+  assert.equal(read(turns(T0, [b1, null, b0])).battery, undefined); // too short for its length
+  assert.equal(read(turns(T0, [null, b2, b0])).battery, undefined);
+  assert.equal(read(turns(T0, [b1, b2, null, a1, a0])).battery, undefined);
+  assert.ok(read(turns(T0, [b1, b2, null, a1, a0])).attitude);
+  const bad = [...b0];
+  bad[1] ^= 1; // (the frame's byte 10: the battery's percent)
+  assert.equal(read(turns(T0, [b1, b2, bad])).battery, undefined); // checksum
+  // Two attitude frames whose first chunks leave the checksum in the same state: the first one's start with the
+  // second one's end passes the checksum, with a pitch that was never sent. The two chunks are three turns apart
+  // (the two between them were missed), which a frame's own chunks are not.
+  let other: number[] | null = null;
+  for (let v = 0; v < 65536 && !other; v++) {
+    const f = crsfFrame(0x1e, [v >> 8, v & 255, 0x01, 0xb5, 0xc9, 0x7c]);
+    if (f[9] === attitude[9] && v !== 0xfea3) other = f;
+  }
+  assert.ok(other);
+  const [o1] = chunks(other!);
+  const near = read([tlm(T0, a1), tlm(T0 + SLOT, a0), tlm(T0 + 2 * SLOT, o1), tlm(T0 + 3 * SLOT, a0)]); // (were they one turn apart)
+  assert.notEqual(near.attitude!.pitch.toFixed(1), '-2.0');
+  const far = read([tlm(T0, a1), tlm(T0 + SLOT, a0), tlm(T0 + 2 * SLOT, o1), tlm(T0 + 5 * SLOT, a0)]);
+  assert.equal(far.attitude!.pitch.toFixed(1), '-2.0');
+});
+
+test('telemetry through the store: two streams, each with half the packets', () => {
+  const s = new ElrsStore();
+  const list = [...chunks(battery), stats(-42, 0, 100, 52), ...chunks(mode), ...chunks(attitude)];
+  const raw = (i: number): ElrsRaw => [T0 + i * SLOT - 100, T0 + i * SLOT, 2431.4, ID, 250, 3, 20, 3400, ...list[i]];
+  // stream 1's event comes first, with the later packets of each pair
+  s.add(1, ev(T0 + 0.2, list.map((_, i) => i).filter((i) => i % 2 === 1).map(raw)), 200);
+  s.add(0, ev(T0 + 0.2, list.map((_, i) => i).filter((i) => i % 2 === 0).map(raw)), 201);
+  assert.equal(s.links(250)[0].tlm.attitude, undefined); // (the last packets: the scanning is not 0.1 s past them yet)
+  s.add(1, ev(T0 + 0.4, []), 400);
+  s.add(0, ev(T0 + 0.4, []), 401);
+  const [l] = s.links(450);
+  assert.equal(s.links(460)[0].tlm, l.tlm); // (read once: nothing changes on the next look)
+  assert.deepEqual(l.tlm.battery, { volts: 11.9, amps: 2.3, mah: 1234, percent: 56 });
+  assert.deepEqual([l.tlm.mode, l.tlm.heard!.dbm, l.tlm.attitude!.yaw.toFixed(1)], ['STAB*', -42, '-80.0']);
+  // a packet without the bytes (an older backend) reads as none
+  const o = new ElrsStore();
+  o.add(0, ev(T0 + 0.2, [pk(T0, 2431.4, 20, 3)]), 200);
+  assert.deepEqual(o.links(250)[0].tlm, { other: [] });
+  // an older value does not come back: 12 V, then 11 V, read over several looks
+  const v = new ElrsStore();
+  const volts = (x: number) => chunks(crsfFrame(0x08, [0, x, 0, 0, 0, 0, 0, 50]));
+  const seq = [...volts(120), ...volts(110)];
+  for (let w = 1; w <= 5; w++) {
+    v.add(0, ev(T0 + w / 5, seq.map((b, i): ElrsRaw => [T0 + i * 0.1 - 100, T0 + i * 0.1, 2431.4, ID, 250, 3, 20, 3400, ...b]).filter((_, i) => Math.floor(i / 2) === w - 1)), w * 200);
+    v.links(w * 200 + 1);
+  }
+  v.add(0, ev(T0 + 1.4, []), 1400);
+  assert.equal(v.links(1401)[0].tlm.battery!.volts, 11);
 });

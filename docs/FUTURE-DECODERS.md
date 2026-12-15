@@ -87,7 +87,8 @@ Two mechanisms:
 
 - **Status:** the LoRa rates at 50 and 250 Hz are built (Look for: ELRS, `src/elrs.cpp`, README "Look for: ELRS"):
   links found and decoded without the phrase, two adapters in Extend for the whole band. What follows is the
-  original note; still open are the other rates, FLRC, "wide" switches, ExpressLRS 4 and telemetry contents.
+  original note; still open are the other rates, FLRC, "wide" switches, ExpressLRS 4 and the telemetry frames
+  beyond link statistics, battery, flight mode and attitude.
 - **What:** ExpressLRS radio-control links, built on the SX1280/1281.
   - They hop over 2400–2480 MHz, one packet every 1–20 ms: 50–500 Hz in LoRa mode (chirps about 812 kHz wide), up
     to 1000 Hz in FLRC mode (FSK-like, about 1 MHz wide, much shorter).

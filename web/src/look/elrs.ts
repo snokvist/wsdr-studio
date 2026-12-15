@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // ExpressLRS (Look for: ELRS): from the backend's "elrs" events (src/engine.cpp: the packets decoded in one
 // stream's samples, every 0.2 s) to the links on the air. The two views' streams are merged (a packet both
-// adapters decoded counts once), and each link keeps its sticks, switches, levels and hop channels. No React
+// adapters decoded counts once), and each link keeps its sticks, switches, levels, hop channels and what its
+// receiver sends back. No React
 // here (tests/elrs.test.ts); the panel is ElrsPanel.tsx, the marks are display.ts's.
 
 export const LINK_COLOUR = ['#7fffd4', '#ffb86b']; // a link's marks, by the order the links were found (then again)
@@ -43,9 +44,9 @@ export const isYours = (id: number, seed: number | null) => seed !== null && (id
 // A packet as an event carries it: its start (s) on the rows' clock, the same on the UTC clock both adapters
 // share, its channel (MHz: 2400.4 + k, k = 0..79), its link's id, the link's rate (Hz), its type (0 sticks,
 // 1 data, 2 sync, 3 telemetry: the receiver's; the rest are the transmitter's), dB over its channel's noise
-// floor, airtime (us); a stick packet adds channels 1-4 (0..1023) and its switch byte.
-export type ElrsRaw = [t: number, tUtc: number, mhz: number, id: number, rate: number, ptype: number, db: number, us: number,
-  ch1?: number, ch2?: number, ch3?: number, ch4?: number, sw?: number];
+// floor, airtime (us); a stick packet adds channels 1-4 (0..1023) and its switch byte, a telemetry packet its
+// 6 content bytes (telemetryOf).
+export type ElrsRaw = [t: number, tUtc: number, mhz: number, id: number, rate: number, ptype: number, db: number, us: number, ...more: number[]];
 // t_utc: the stream's samples are scanned up to here (its clock); missed: bursts as long as a 50 / 250 Hz
 // packet that gave none, since the stream's last event
 export type ElrsEvent = { t_utc: number; channels: number; packets: ElrsRaw[]; missed: [number, number] };
@@ -53,7 +54,7 @@ export type ElrsEvent = { t_utc: number; channels: number; packets: ElrsRaw[]; m
 // it too, on the same channel: its start on that stream's rows (a mark in both views); colour: its link's.
 export type ElrsPacket = {
   slot: number; t: number; tUtc: number; mhz: number; id: number; rate: number; ptype: number; db: number; us: number;
-  ch?: number[]; sw?: number; also?: number; colour: number;
+  ch?: number[]; sw?: number; tlm?: number[]; also?: number; colour: number;
 };
 
 // A switch channel: where its pips stand, and the word or number under them
@@ -77,6 +78,93 @@ export function elrsText(p: ElrsPacket, yours: boolean): string {
   return `ELRS ${p.rate} Hz${yours ? ' · your link' : ''} · ${p.mhz.toFixed(1)} MHz · ${what}`;
 }
 
+// What a link's receiver sends back, each the last one decoded. heard: the transmitter as the receiver hears
+// it (dBm; dbm2: its second antenna's, null with one; link quality %; SNR dB; match: the transmitter's model
+// number is the one it is bound to). The rest is the flight controller's, in CRSF frames: battery, flight mode,
+// attitude (degrees); other: the types of the frames whose contents are not read.
+export type Telemetry = {
+  heard?: { dbm: number; dbm2: number | null; lq: number; snr: number; match: boolean };
+  battery?: { volts: number; amps: number; mah: number; percent: number };
+  mode?: string;
+  attitude?: { pitch: number; roll: number; yaw: number };
+  other: number[];
+};
+
+// CRSF's checksum of b[from..to): CRC-8, polynomial 0xD5
+function crc8(b: number[], from: number, to: number): number {
+  let c = 0;
+  for (let i = from; i < to; i++) {
+    c ^= b[i];
+    for (let k = 0; k < 8; k++) c = c & 0x80 ? ((c << 1) ^ 0xd5) & 0xff : (c << 1) & 0xff;
+  }
+  return c;
+}
+
+// A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum.
+// Whole numbers are big-endian. A frame that would not need all the chunks that came (two chunks: or only the
+// first, the second being the empty one), or whose checksum is wrong, is one put together from two (a chunk was
+// missed): it is left out.
+function crsf(f: number[], into: Telemetry) {
+  const len = f[1], end = len + 2;
+  if (!(len >= 2 && end <= f.length && end > f.length - (f.length === 10 ? 10 : 5)) || crc8(f, 2, end - 1) !== f[end - 1]) return;
+  const type = f[2], d = f.slice(3, end - 1), u16 = (i: number) => (d[i] << 8) | d[i + 1], i16 = (i: number) => (u16(i) << 16) >> 16;
+  if (type === 0x08 && d.length >= 8) into.battery = { volts: u16(0) / 10, amps: u16(2) / 10, mah: (d[4] << 16) | u16(5), percent: d[7] };
+  else if (type === 0x1e && d.length >= 6) {
+    const deg = (i: number) => (i16(i) / 10000) * (180 / Math.PI); // (radians x 10000)
+    into.attitude = { pitch: deg(0), roll: deg(2), yaw: deg(4) };
+  } else if (type === 0x21) {
+    const z = d.indexOf(0);
+    into.mode = String.fromCharCode(...d.slice(0, z < 0 ? d.length : z).filter((c) => c >= 32 && c < 127));
+  } else if (!into.other.includes(type)) into.other.push(type);
+}
+
+// A link's telemetry as it is read: what has been read (out), and where the reading is in a frame. frame: the
+// chunks so far; want: the index due next; at: the last data packet's time; seen: the last telemetry packet's;
+// gaps: the last 6 times between two telemetry packets (more would hold on to the old turn for seconds when a
+// link's telemetry slows down).
+export type TelemetryReader = { out: Telemetry; frame: number[]; want: number; at: number; seen: number; gaps: number[] };
+export const telemetryReader = (): TelemetryReader => ({ out: { other: [] }, frame: [], want: 1, at: -Infinity, seen: -Infinity, gaps: [] });
+
+// Reads the telemetry in one link's packets: each packet once, in time order, after those of the calls before.
+// A telemetry packet's 6 bytes: a header (bits 1..0: 1 link statistics, 2 data; the rest: a data chunk's
+// index), then 5. Link statistics fit one packet: -dBm in 7 bits and the antenna in use, the same of antenna 2
+// and the model match, link quality in 7 bits, SNR x 4 (signed), one free. Data is a CRSF frame in chunks of 5
+// bytes, numbered 1, 2, ... with the last one 0 (a frame of one chunk: 1, then an empty 0); the receiver sends
+// a chunk again until the transmitter has confirmed it. With one adapter 4 packets in 10 are not seen, so a
+// frame may start and another end with nothing seen between: a chunk is the next of its frame only when it
+// comes no later than one missed turn of the receiver's could explain (a turn: the least of the last gaps),
+// and the same index again is the same chunk only with the same bytes.
+export function telemetryOf(pk: ElrsPacket[], r: TelemetryReader) {
+  for (const p of pk) {
+    const b = p.tlm;
+    if (!b) continue;
+    const gap = p.tUtc - r.seen;
+    r.seen = p.tUtc;
+    if (gap > 1.5 / p.rate && Number.isFinite(gap)) r.gaps = [...r.gaps.slice(-5), gap]; // (under 2 packets apart: not two turns)
+    const kind = b[0] & 3, k = b[0] >> 2, data = b.slice(1);
+    if (kind === 1) {
+      const sign = (v: number) => (v << 24) >> 24;
+      r.out.heard = { dbm: -(b[1] & 127), dbm2: b[2] & 127 ? -(b[2] & 127) : null, lq: b[3] & 127, snr: sign(b[4]) / 4, match: (b[2] & 128) !== 0 };
+    }
+    if (kind !== 2) continue;
+    const late = p.tUtc - r.at > 2.5 * Math.min(...r.gaps);
+    r.at = p.tUtc;
+    if (!late && k > 0 && k === r.want - 1 && data.every((v, i) => v === r.frame[5 * (k - 1) + i])) continue; // the same chunk again
+    if (late || (k === 0 ? r.want === 1 : k !== r.want)) { // not the next of this frame: a new one's first, or nothing to go on with
+      r.frame = [];
+      r.want = 1;
+      if (k !== 1) continue;
+    }
+    r.frame.push(...data);
+    r.want++;
+    if (k === 0) {
+      crsf(r.frame, r.out);
+      r.frame = [];
+      r.want = 1;
+    }
+  }
+}
+
 export type ElrsLink = {
   id: number; rate: number; colour: number; yours: boolean;
   sticks: number[] | null;  // channels 1-4 of its last stick packet (null: none yet)
@@ -84,6 +172,7 @@ export type ElrsLink = {
   sw: (Switch | null)[];    // channels 6..12, each from the last packet that carried it (null: not seen yet)
   txDb: number | null; rxDb: number | null; // dB over the noise, the last second's mean: the transmitter's packets, the receiver's
   telemetry: number;        // the receiver's share of the packets, last 2 s (0..1)
+  tlm: Telemetry;           // what the receiver sent back (the last of each kind)
   seen: number;             // %: its packets decoded in the last 2 s (either stream), of those it sent
   decoded: number | null;   // %: bursts as long as its rate's packets that gave a packet, last 2 s (per stream, before the merge; of every link at that rate)
   us: number;               // a packet's airtime
@@ -98,7 +187,8 @@ const SETTLE = 0.1;    // s: once the other stream has scanned this far past a p
 const SILENT_MS = 500; // a stream with no event for this long (they come every 0.2 s) is not scanning
 const LOST = 2, GONE = 60, HOPS = 5; // s without a packet: lost, then off the list; the hops' window
 type Stream = { tUtc: number; at: number; ev: { tUtc: number; n: [number, number]; missed: [number, number] }[] };
-type State = Pick<ElrsLink, 'id' | 'rate' | 'colour' | 'sticks' | 'arm' | 'sw' | 'us'> & { last: number };
+// (rd: its telemetry's reader; read: the last packet that went to it)
+type State = Pick<ElrsLink, 'id' | 'rate' | 'colour' | 'sticks' | 'arm' | 'sw' | 'us'> & { last: number; rd: TelemetryReader; read: number };
 
 // The links in the events of streams 0 and 1 (views A and B). All link timing is on the events' UTC clock;
 // nowMs (any steady clock, the same in every call) only tells how long ago a stream's last event came.
@@ -166,7 +256,7 @@ export class ElrsStore {
         const used = new Set([...this.byId.values()].map((x) => x.colour));
         let colour = 0; // the first one free
         while (used.has(colour)) colour++;
-        l = { id, rate, colour, sticks: null, arm: null, sw: Array<Switch | null>(7).fill(null), us, last: 0 };
+        l = { id, rate, colour, sticks: null, arm: null, sw: Array<Switch | null>(7).fill(null), us, last: 0, rd: telemetryReader(), read: -Infinity };
         this.byId.set(id, l);
       }
       const p: ElrsPacket = { slot, t, tUtc, mhz, id, rate, ptype, db, us, colour: l.colour };
@@ -174,6 +264,7 @@ export class ElrsStore {
         p.ch = r.slice(8, 12) as number[];
         p.sw = r[12];
       }
+      if (ptype === 3 && r.length >= 14) p.tlm = r.slice(8, 14);
       if (tUtc >= l.last) { // (the streams' events interleave: an older packet changes nothing)
         Object.assign(l, { last: tUtc, rate, us });
         if (p.ch) {
@@ -216,7 +307,13 @@ export class ElrsStore {
     return [...this.byId.values()].sort((a, b) => a.colour - b.colour).map((l) => {
       const hops = Array<number>(80).fill(0), db = [0, 0, 0, 0]; // dB: the transmitter's sum and count, the receiver's
       let all = 0, tlm = 0, at = -1;
-      for (const p of this.pk.filter((x) => x.id === l.id).sort((a, b) => a.tUtc - b.tUtc)) {
+      const mine = this.pk.filter((x) => x.id === l.id).sort((a, b) => a.tUtc - b.tUtc);
+      // Its telemetry, packet by packet in time order: those whose copy from the other stream has come by now
+      // (the two streams' events interleave), so each is read once and none out of turn.
+      const due = mine.filter((p) => p.tlm && p.tUtc > l.read && p.tUtc <= now - SETTLE);
+      telemetryOf(due, l.rd);
+      if (due.length) l.read = due[due.length - 1].tUtc;
+      for (const p of mine) {
         const k = Math.round(p.mhz - 2400.4), age = now - p.tUtc;
         if (k !== at && k >= 0 && k < 80) hops[k]++;
         at = k;
@@ -238,7 +335,7 @@ export class ElrsStore {
       const quiet = now - l.last;
       return {
         id: l.id, rate: l.rate, colour: l.colour, yours: this.yours(l.id), sticks: l.sticks, arm: l.arm, sw: l.sw, us: l.us,
-        txDb: db[1] ? db[0] / db[1] : null, rxDb: db[3] ? db[2] / db[3] : null, telemetry: all ? tlm / all : 0,
+        txDb: db[1] ? db[0] / db[1] : null, rxDb: db[3] ? db[2] / db[3] : null, telemetry: all ? tlm / all : 0, tlm: l.rd.out,
         seen: Math.min(100, Math.round((100 * all) / (2 * l.rate))), decoded: got + missed ? Math.round((100 * got) / (got + missed)) : null,
         hopEvery: l.rate === 50 ? 2 : 4, hops, last: l.last, quiet, lost: quiet > LOST,
       };

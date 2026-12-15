@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The ELRS family's panel (the dock at the right of the plots): the links found, and of the one picked its
-// sticks, switches, link figures and hop channels; before any is found, why (stopped, not on 2.4 GHz, a span
+// sticks, switches, telemetry, link figures and hop channels; before any is found, why (stopped, not on 2.4 GHz, a span
 // that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second.
 import { Fragment, useEffect, useId, useState } from 'react';
 import { SLOT_NAME, mhz, spanLabel } from '../util';
@@ -8,6 +8,8 @@ import { LINK_COLOUR, type ElrsLink } from './elrs';
 import type { LookPanelProps, LookView } from './index';
 
 const STICKS = ['Roll', 'Pitch', 'Throttle', 'Yaw']; // channels 1-4 (AETR)
+const CRSF: Record<number, string> = { 0x02: 'GPS', 0x07: 'vertical speed', 0x09: 'altitude' }; // frames named, not read
+const minus = (v: number, digits = 0) => v.toFixed(digits).replace('-', '−');
 const lo = (v: LookView) => v.centre - v.fs / 2, hi = (v: LookView) => v.centre + v.fs / 2;
 const edges = (v: LookView) => `${mhz(lo(v), 0)}–${mhz(hi(v), 0)}`;
 // hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a view's span
@@ -121,6 +123,7 @@ export function ElrsPanel(p: LookPanelProps) {
     );
 
   const lost = !!sel?.lost;
+  const tlm = sel?.tlm ?? { other: [] };
   const dim = lost ? ' dim' : '';
   const top = Math.max(1, ...(sel?.hops ?? []));
   const whose = lost ? 'last values' : `${sel?.yours ? 'your link' : mine ? 'not yours' : 'not known to be yours'} · Mode 2, AETR`;
@@ -235,6 +238,52 @@ export function ElrsPanel(p: LookPanelProps) {
               ))}
             </div>
           </section>
+          {(tlm.heard || tlm.battery || tlm.mode !== undefined || tlm.attitude || tlm.other.length > 0) && (
+            <section className="sbgroup">
+              <h3>
+                Telemetry<small>{lost ? 'last values' : 'what the receiver sends back'}</small>
+              </h3>
+              <dl className={`kv${dim}`}>
+                {tlm.heard && (
+                  <>
+                    <dt>Uplink</dt>
+                    <dd title="The transmitter as the receiver hears it">
+                      {minus(tlm.heard.dbm)} dBm{tlm.heard.dbm2 !== null && ` / ${minus(tlm.heard.dbm2)}`} · LQ {tlm.heard.lq} % · SNR {minus(tlm.heard.snr)} dB
+                      {!tlm.heard.match && ' · model mismatch'}
+                    </dd>
+                  </>
+                )}
+                {tlm.battery && (
+                  <>
+                    <dt>Battery</dt>
+                    <dd>
+                      {tlm.battery.volts.toFixed(1)} V · {tlm.battery.amps.toFixed(1)} A · {tlm.battery.mah} mAh · {tlm.battery.percent} %
+                    </dd>
+                  </>
+                )}
+                {tlm.mode !== undefined && (
+                  <>
+                    <dt>Flight mode</dt>
+                    <dd>{tlm.mode || '–'}</dd>
+                  </>
+                )}
+                {tlm.attitude && (
+                  <>
+                    <dt>Attitude</dt>
+                    <dd>
+                      pitch {minus(tlm.attitude.pitch)}° · roll {minus(tlm.attitude.roll)}° · yaw {minus(tlm.attitude.yaw)}°
+                    </dd>
+                  </>
+                )}
+                {tlm.other.length > 0 && (
+                  <>
+                    <dt>Also sent</dt>
+                    <dd>{tlm.other.map((t) => CRSF[t] ?? `type 0x${t.toString(16).padStart(2, '0')}`).join(', ')} · not read</dd>
+                  </>
+                )}
+              </dl>
+            </section>
+          )}
           {!lost && (
             <section className="sbgroup">
               <h3>
@@ -262,7 +311,7 @@ export function ElrsPanel(p: LookPanelProps) {
                 {sel.telemetry > 0 && (
                   <>
                     <dt>Telemetry</dt>
-                    <dd>1 packet in {Math.round(1 / sel.telemetry)} · not decoded</dd>
+                    <dd>1 packet in {Math.round(1 / sel.telemetry)}</dd>
                   </>
                 )}
                 <dt>Packets seen</dt>
