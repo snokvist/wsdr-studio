@@ -688,7 +688,14 @@ export default function App() {
             onChange={(l) => updatePrefs({ look: l })}
           />
         </div>
-        <span className="hint">{modeRow(mode)[2]}</span>
+        {/* a look that marks on the waterfall, on a span it cannot search: said here (the sidebar may be closed) */}
+        {look !== 'off' && !Dock && !lookOff[look] && notSearched ? (
+          <span className="hint amber" role="status">
+            Look for needs a continuous 20 or 40 MHz span{dual ? ` (view ${SLOT_NAME[sel]})` : ''}
+          </span>
+        ) : (
+          <span className="hint">{modeRow(mode)[2]}</span>
+        )}
         {/* the overview (Overview.tsx): a view-only page for a second screen; the app opens it in the browser */}
         <a className="icon" href="/overview" target="_blank" rel="noopener" aria-label="Overview: a view-only page, in your browser" title="Overview: a view-only page for a second screen (opens in your browser)">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

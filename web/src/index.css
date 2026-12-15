@@ -64,6 +64,7 @@ input.num { width: 52px; text-align: center; }
 .look-seg { display: flex; align-items: center; gap: 14px; } /* Look for: its label and five options (they wrap together) */
 .topbar .look-seg button { padding: 0 10px; }
 .topbar .hint { flex: 1 1 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.topbar .hint.amber { color: var(--amber); } /* (in the hint's place: a look on a span it cannot search) */
 button.icon, a.icon { width: 34px; padding: 0; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
 .confirm {
   position: absolute; top: 42px; left: 200px; z-index: 30; display: flex; align-items: center; gap: 8px;

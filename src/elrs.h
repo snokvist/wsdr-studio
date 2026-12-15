@@ -93,7 +93,8 @@ struct Packet {
 // each of the band's channels (2400.4 + k MHz, k = 0..79) every 25.6 us; a narrow burst of a rate's length on one
 // channel is demodulated. A seed counts as a link from its third packet within 2 s: before that, and for a burst
 // that does not decode, missed() counts. (ExpressLRS 3 with "hybrid" switches: the seed is one per link. With
-// "wide" switches or ExpressLRS 4 the CRC also takes in a packet counter, and no link is found.)
+// "wide" switches a stick packet's CRC also takes in its place in the hop, 1 to the hop interval, which reads as
+// another seed: one link comes out as several, its sticks apart from its telemetry. ExpressLRS 4: not tried.)
 class Scanner {
 public:
   Scanner();

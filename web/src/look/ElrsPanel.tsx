@@ -9,7 +9,11 @@ import type { LookPanelProps, LookView } from './index';
 
 const STICKS = ['Roll', 'Pitch', 'Throttle', 'Yaw']; // channels 1-4 (AETR)
 const CRSF: Record<number, string> = { 0x02: 'GPS', 0x07: 'vertical speed', 0x09: 'altitude' }; // frames named, not read
-const minus = (v: number, digits = 0) => v.toFixed(digits).replace('-', '−');
+// a number with a real minus sign, and no "−0"
+const minus = (v: number, digits = 0) => {
+  const s = v.toFixed(digits);
+  return Number(s) === 0 ? s.replace('-', '') : s.replace('-', '−');
+};
 const lo = (v: LookView) => v.centre - v.fs / 2, hi = (v: LookView) => v.centre + v.fs / 2;
 const edges = (v: LookView) => `${mhz(lo(v), 0)}–${mhz(hi(v), 0)}`;
 // hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a view's span
@@ -33,7 +37,7 @@ const level = (db: number) => (
     <i aria-hidden="true">
       <b style={{ width: `${Math.max(0, Math.min(100, db * 2.5)).toFixed(0)}%` }} />
     </i>
-    {db.toFixed(0)} dB
+    {minus(db)} dB
   </span>
 );
 
@@ -45,10 +49,10 @@ export function ElrsPanel(p: LookPanelProps) {
     const t = window.setInterval(() => setLinks(elrs.links(performance.now())), 250);
     return () => window.clearInterval(t);
   }, [elrs]);
-  const [pick, setPick] = useState<number | null>(null); // the link clicked (else: yours, else the first found)
+  const [pick, setPick] = useState<number | null>(null); // the link clicked (else: yours, else the first found that is not lost)
   const id = useId();
   const mine = links.find((l) => l.yours);
-  const sel = links.find((l) => l.id === pick) ?? mine ?? links[0];
+  const sel = links.find((l) => l.id === pick) ?? mine ?? links.find((l) => !l.lost) ?? links[0]; // (a link on the air before a lost one)
   const setPhrase = (text: string) => {
     p.setPhrase(text); // (the store knows the link it gives at once)
     const now = elrs.links(performance.now());
@@ -162,7 +166,7 @@ export function ElrsPanel(p: LookPanelProps) {
                     {l.lost && (heard.length ? <span className="badge">LOST {l.quiet.toFixed(0)} s</span> : <span className="muted">not listening</span>)}
                   </button>
                 </th>
-                <td>{l.lost || l.txDb === null ? '—' : `${l.txDb.toFixed(0)} dB`}</td>
+                <td>{l.lost || l.txDb === null ? '—' : `${minus(l.txDb)} dB`}</td>
                 <td>{l.lost ? '—' : `${l.seen} %`}</td>
               </tr>
             ))}

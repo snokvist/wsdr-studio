@@ -215,7 +215,9 @@ test('telemetry: which chunks make a frame', () => {
   assert.equal(read(turns(T0, [b1, b2, [(3 << 2) | 2, 0, 0, 0, 0, 0], b0])).battery, undefined);
   assert.equal(read(turns(T0, [b1, b2, [(3 << 2) | 2, ...b0.slice(1)], [2, 9, 9, 9, 9, 9]])).battery, undefined); // (whole, with a chunk after its end)
   // a frame cut off by a new one's first chunk, which then goes on
-  assert.deepEqual(read(turns(T0, [b1, b2, a1, a0])).attitude && read(turns(T0, [b1, b2, a1, a0])).battery, undefined);
+  const cut = read(turns(T0, [b1, b2, a1, a0]));
+  assert.ok(cut.attitude);
+  assert.equal(cut.battery, undefined);
   // a length of 0 or 1 is no frame, whatever its checksum byte
   assert.deepEqual(read(turns(T0, [[(1 << 2) | 2, 0xc8, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0]])).other, []);
   assert.deepEqual(read(turns(T0, [[(1 << 2) | 2, 0xc8, 1, 0, 0, 0], [2, 0, 0, 0, 0, 0]])).other, []);

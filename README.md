@@ -200,14 +200,15 @@ The window needs at least 1280 × 720.
   with level and share of packets seen, and for the one picked: the four sticks, the arm switch and
   channels 6 to 12, the transmitter's and the receiver's level, and the hop channels. Of what the
   receiver sends back it shows the link as the receiver hears it (signal, link quality, SNR) and the
-  flight controller's battery, flight mode and attitude. One adapter
-  spans 40 of the 80 channels, so it sees about half the packets; a second one on the other half
+  flight controller's battery, flight mode and attitude. One adapter spans 40 of the 80 channels, so it sees about half the packets; a second one on the other half
   (Extend, A 2422 and B 2462 MHz) covers 78. Sticks are shown for any link that decodes: the links are
   not encrypted. Enter your binding phrase to have your own link marked "yours"; the phrase stays in
   memory until the app closes and is never saved or sent anywhere. Nothing is transmitted.
-  Limits: ExpressLRS 3 with "hybrid" switches only (with "wide" switches or ExpressLRS 4 the checksum
-  takes in a packet counter and no link is found); the other packet rates and the FLRC modes (F500,
-  F1000) are not recognised; other telemetry (GPS, altitude) is named, not read. A strong packet just outside the
+  Limits: ExpressLRS 3 with "hybrid" switches only. With "wide" switches the checksum of a stick
+  packet takes in its place in the hop, so one link is listed as several (its sticks apart from its
+  telemetry) and its switches are not read right; ExpressLRS 4 has not been tried. The other packet
+  rates and the FLRC modes (F500, F1000) are not recognised; other telemetry (GPS, altitude) is
+  named, not read. A strong packet just outside the
   span also appears, weaker, on the channel 40 MHz away inside it, so one adapter counts some packets
   on a wrong channel. Checked on one link at a desk (a strong one, about 40 dB over the noise), 20 s
   each: with two adapters every packet was seen at 250 Hz (5004 of 5000 expected) and at 50 Hz (999 of
