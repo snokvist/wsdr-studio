@@ -1050,7 +1050,8 @@ void Engine::wifi_loop() {
   // has a thread of its own: it and the Wi-Fi decoder share only the samples, and one after the other on this
   // thread they took most of a core under "All" on a busy band, so banks were skipped. This thread hands it
   // every bank in order, and a restart in the same order; it waits while the finder is 64 banks behind, so
-  // the finder skips none of its own.
+  // the finder skips none of its own. The finder takes them 8 or more at a time (or what there is after
+  // 100 ms): woken for every bank, 4900 times a second, it took half as much again.
   struct FinderJob {
     Samples x; // (none: restart at fs, centre)
     double t_end = 0, fs = 0, centre = 0;
@@ -1063,35 +1064,40 @@ void Engine::wifi_loop() {
   std::thread finder([&] {
     sig::Finder sf;
     std::vector<sig::Burst> got;
+    std::deque<FinderJob> jobs;
     for (;;) {
-      FinderJob j;
       {
         std::unique_lock<std::mutex> l(fm);
         ffound.insert(ffound.end(), std::make_move_iterator(got.begin()), std::make_move_iterator(got.end()));
         fbusy = false;
-        fcv.notify_all();
-        fcv.wait(l, [&] { return fquit || !fq.empty(); });
+        fcv.notify_all(); // (this thread, waiting for room or for the finder to be done)
+        fcv.wait_for(l, std::chrono::milliseconds(100), [&] { return fquit || fq.size() >= 8; });
         if (fquit)
           return;
-        j = std::move(fq.front());
-        fq.pop_front();
-        fbusy = true;
+        jobs.swap(fq);
+        fbusy = !jobs.empty();
       }
       got.clear();
-      if (j.x)
-        sf.feed(j.x->data(), j.x->size(), j.t_end, got);
-      else
-        sf.reset(j.fs, j.centre);
+      for (const auto &j : jobs) {
+        if (j.x)
+          sf.feed(j.x->data(), j.x->size(), j.t_end, got);
+        else
+          sf.reset(j.fs, j.centre);
+      }
+      jobs.clear();
     }
   });
-  // hand it a job, once it has fewer than 64 to do
+  // hand it a job, once fewer than 64 wait
   const auto to_finder = [&](FinderJob j) {
+    bool wake;
     {
       std::unique_lock<std::mutex> l(fm);
-      fcv.wait(l, [&] { return fq.size() + (fbusy ? 1 : 0) < 64; });
+      fcv.wait(l, [&] { return fq.size() < 64; });
       fq.push_back(std::move(j));
+      wake = fq.size() == 8;
     }
-    fcv.notify_all();
+    if (wake)
+      fcv.notify_all();
   };
   std::vector<sig::Burst> other;
   elrs::Scanner es;
@@ -1126,9 +1132,10 @@ void Engine::wifi_loop() {
         gen = w.gen;
         fs = w.fs;
         centre = w.centre;
-        if (look != now_look) { // (what the other look had found and not yet sent, once the finder has done its banks)
+        if (look != now_look) { // (what the other look had found and not yet sent; its banks the finder has not begun)
           std::unique_lock<std::mutex> l(fm);
-          fcv.wait(l, [&] { return fq.empty() && !fbusy; });
+          fq.clear();
+          fcv.wait(l, [&] { return !fbusy; });
           found.clear(), other.clear(), ffound.clear(), links.clear();
         }
         look = now_look;
@@ -1141,10 +1148,10 @@ void Engine::wifi_loop() {
       scanned = w.utc_end;
       fresh = true;
       next = w.seq + 1;
+      if (look == Look::all || look == Look::analog) // (first: it works on the bank while the decoder does)
+        to_finder({w.x, w.t_end, 0, 0});
       if (look == Look::all || look == Look::wifi)
         dec.feed(w.x->data(), w.x->size(), w.t_end, found);
-      if (look == Look::all || look == Look::analog)
-        to_finder({w.x, w.t_end, 0, 0});
       if (look == Look::elrs)
         es.feed(w.x->data(), w.x->size(), w.t_end, w.utc_end, links);
       w.x.reset(); // (back to the pool once the taps are done with it too)
