@@ -285,7 +285,8 @@ struct Demod::Impl {
     // y[j] = sum over q of h2[q] * (y1 with 12 zeros between its samples)[40 * j + last - q]: the outputs 13 apart
     // have the same taps, and their inputs are 40 apart
     const long last = 13L * kTaps2 - 1;
-    const long count = n1 ? (13L * (static_cast<long>(n1) - 1) - last) / 40 + 1 : 0;
+    const long reach = 13L * (static_cast<long>(n1) - 1) - last; // (under 0: not one output; the division would round to 0)
+    const long count = n1 && reach >= 0 ? reach / 40 + 1 : 0;
     y.resize(count > 0 ? static_cast<size_t>(count) : 0);
     for (size_t c = 0; c < 13 && c < y.size(); c++) {
       const long t = 40L * static_cast<long>(c) + last, r = t % 13, i0 = t / 13;

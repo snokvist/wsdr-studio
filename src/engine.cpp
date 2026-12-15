@@ -1077,14 +1077,15 @@ void Engine::wifi_loop() {
         jobs.swap(fq);
         fbusy = !jobs.empty();
       }
+      fcv.notify_all(); // (there is room again: this thread may have filled the queue before the finder woke)
       got.clear();
-      for (const auto &j : jobs) {
+      for (; !jobs.empty(); jobs.pop_front()) { // (a bank goes back to the pool when it is done, not 64 at once)
+        const FinderJob &j = jobs.front();
         if (j.x)
           sf.feed(j.x->data(), j.x->size(), j.t_end, got);
         else
           sf.reset(j.fs, j.centre);
       }
-      jobs.clear();
     }
   });
   // hand it a job, once fewer than 64 wait
