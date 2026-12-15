@@ -780,6 +780,8 @@ void Decoder::reset(double fs, double centre_hz) {
       _cands.push_back(c);
   _lp.clear();
   _turn.clear();
+  _bzr.clear();
+  _bzi.clear();
   if (_dec == 2) { // 41 taps, cut at 9.6 MHz of 40 MS/s, Hamming
     const int nt = 41;
     double sum = 0;
@@ -1119,58 +1121,107 @@ void Decoder::frame_at(uint64_t pos_abs, std::vector<Frame> &out) {
 }
 
 // len samples from `from`, turned by -off (a channel's centre to 0 Hz); at 40 MS/s also low-passed (_lp) and
-// every 2nd one kept. This is the finder's hottest loop (an 802.11b probe takes one per channel every 100 us
-// of a detection), so at 40 MS/s it is laid out for the compiler's vector code, with the same sums in the
-// same order as the plain form (rotate(), then each output's taps in turn): the turned samples go to four
-// runs of floats (even and odd samples, real and imaginary parts), and the filter takes one tap at a time
-// over all the outputs. A short snippet's phasors are kept per offset (they are the same every time).
+// every 2nd one kept.
 std::vector<cf> Decoder::snippet(uint64_t from, uint64_t len, double off) const {
-  const cf *s = &_buf[from - _abs0];
   if (_dec != 2) {
+    const cf *s = &_buf[from - _abs0];
     std::vector<cf> y(s, s + len);
     rotate(y.data(), len, -off / _fs);
     return y;
   }
-  const size_t nt = _lp.size(), h = len / 2 + 1, n = len >= nt ? (len - nt) / 2 + 1 : 0;
-  std::vector<float> part(4 * h, 0.f); // even re, even im, odd re, odd im
-  float *const er = part.data(), *const ei = er + h, *const orr = ei + h, *const oi = orr + h;
-  const size_t kKept = 4096; // (a probe is 2441 samples, a frame's header 1841; a whole frame is turned as it comes)
-  std::vector<cf> turned;
-  const float *x = reinterpret_cast<const float *>(s), *q = nullptr;
+  std::vector<float> zr, zi;
+  snippet(from, len, off, zr, zi);
+  std::vector<cf> z20(zr.size());
+  for (size_t m = 0; m < z20.size(); m++)
+    z20[m] = cf(zr[m], zi[m]);
+  return z20;
+}
+
+// The same as two runs of floats, the real and the imaginary parts (what the 802.11b matched filter reads).
+// have: zr and zi already hold that many of this snippet's first outputs (the same from and off; len may
+// differ): those stay and only the others are worked out (an output depends on its own 41 samples alone).
+// This is the finder's hottest loop (an 802.11b probe takes one per channel every 100 us of a detection),
+// so at 40 MS/s it is laid out for the compiler's vector code, with the same sums in the same order as the
+// plain form (rotate(), then each output's taps in turn): the turned samples go to four runs of floats
+// (even and odd samples, real and imaginary parts), and the filter takes four taps a pass over all the
+// outputs (a pass per tap reads and writes every sum 41 times). The phasors are kept per offset (they are
+// the same every time; rotate() steps each one from the one before, which a long frame paid per sample).
+void Decoder::snippet(uint64_t from, uint64_t len, double off, std::vector<float> &zr, std::vector<float> &zi, size_t have) const {
+  if (_dec != 2) {
+    const auto y = snippet(from, len, off);
+    zr.resize(len);
+    zi.resize(len);
+    for (size_t k = 0; k < len; k++) {
+      zr[k] = y[k].real();
+      zi[k] = y[k].imag();
+    }
+    return;
+  }
+  const size_t nt = _lp.size(), n = len >= nt ? (len - nt) / 2 + 1 : 0, m0 = std::min(have, n);
+  zr.resize(m0);
+  zi.resize(m0);
+  zr.resize(n, 0.f);
+  zi.resize(n, 0.f);
+  if (m0 == n)
+    return;
+  const size_t first = 2 * m0, cnt = len - first, h = cnt / 2 + 1; // the outputs from m0 on read the samples from `first` on
+  const cf *s = &_buf[from - _abs0];
+  const size_t kKept = size_t(1) << 18; // (2 MB an offset at most, 6.5 ms: a longer frame, a rare one, is turned as it comes)
+  std::vector<cf> turned(len <= kKept ? cnt + 1 : len + 1); // (one more: an odd count's last pair)
+  const float *x = reinterpret_cast<const float *>(turned.data());
   if (len <= kKept) {
     auto t = std::find_if(_turn.begin(), _turn.end(), [&](const auto &e) { return e.first == off; });
     if (t == _turn.end()) {
       if (_turn.size() >= 32) // (the channels in a span are a few)
         _turn.clear();
-      _turn.emplace_back(off, std::vector<cf>(kKept, cf(1)));
+      _turn.emplace_back(off, std::vector<cf>());
       t = _turn.end() - 1;
-      rotate(t->second.data(), kKept, -off / _fs);
     }
-    q = reinterpret_cast<const float *>(t->second.data());
+    if (t->second.size() < len) { // grown to the longest snippet so far (from its start again: a phasor comes from the one before)
+      size_t keep = 4096;
+      while (keep < len)
+        keep *= 2;
+      t->second.assign(keep, cf(1));
+      rotate(t->second.data(), keep, -off / _fs);
+    }
+    const float *a = reinterpret_cast<const float *>(s + first), *q = reinterpret_cast<const float *>(t->second.data() + first);
+    float *y = reinterpret_cast<float *>(turned.data());
+    for (size_t k = 0; k < cnt; k++) {
+      y[2 * k] = a[2 * k] * q[2 * k] - a[2 * k + 1] * q[2 * k + 1];
+      y[2 * k + 1] = a[2 * k] * q[2 * k + 1] + a[2 * k + 1] * q[2 * k];
+    }
   } else {
-    turned.assign(s, s + len);
+    std::copy(s, s + len, turned.begin());
     rotate(turned.data(), len, -off / _fs);
-    x = reinterpret_cast<const float *>(turned.data());
+    x += 2 * first;
   }
-  for (size_t k = 0; k < len; k++) {
-    const float re = q ? x[2 * k] * q[2 * k] - x[2 * k + 1] * q[2 * k + 1] : x[2 * k];
-    const float im = q ? x[2 * k] * q[2 * k + 1] + x[2 * k + 1] * q[2 * k] : x[2 * k + 1];
-    (k & 1 ? orr : er)[k / 2] = re;
-    (k & 1 ? oi : ei)[k / 2] = im;
+  std::vector<float> part(4 * h); // even re, even im, odd re, odd im
+  float *const er = part.data(), *const ei = er + h, *const orr = ei + h, *const oi = orr + h;
+  for (size_t j = 0; j < (cnt + 1) / 2; j++) {
+    er[j] = x[4 * j];
+    ei[j] = x[4 * j + 1];
+    orr[j] = x[4 * j + 2];
+    oi[j] = x[4 * j + 3];
   }
-  std::vector<float> zr(n, 0.f), zi(n, 0.f);
-  for (size_t k = 0; k < nt; k++) { // output m takes sample 2 m + k: the m-th from k / 2 on of k's parity
+  // output m takes sample 2 m + k for tap k: the m-th from k / 2 on of k's parity
+  float *const yr = zr.data() + m0, *const yi = zi.data() + m0;
+  size_t k = 0;
+  for (; k + 4 <= nt; k += 4) {
+    const float w0 = _lp[k], w1 = _lp[k + 1], w2 = _lp[k + 2], w3 = _lp[k + 3];
+    const float *a = er + k / 2, *b = orr + k / 2, *c = ei + k / 2, *d = oi + k / 2;
+    for (size_t m = 0; m < n - m0; m++) {
+      yr[m] = (((yr[m] + a[m] * w0) + b[m] * w1) + a[m + 1] * w2) + b[m + 1] * w3;
+      yi[m] = (((yi[m] + c[m] * w0) + d[m] * w1) + c[m + 1] * w2) + d[m + 1] * w3;
+    }
+  }
+  for (; k < nt; k++) {
     const float w = _lp[k];
     const float *pr = (k & 1 ? orr : er) + k / 2, *pi = (k & 1 ? oi : ei) + k / 2;
-    for (size_t m = 0; m < n; m++) {
-      zr[m] += pr[m] * w;
-      zi[m] += pi[m] * w;
+    for (size_t m = 0; m < n - m0; m++) {
+      yr[m] += pr[m] * w;
+      yi[m] += pi[m] * w;
     }
   }
-  std::vector<cf> z20(n);
-  for (size_t m = 0; m < n; m++)
-    z20[m] = cf(zr[m], zi[m]);
-  return z20;
 }
 
 void Decoder::finish(std::vector<Frame> &out) {
@@ -1207,6 +1258,24 @@ void Decoder::finish(std::vector<Frame> &out) {
   }
 }
 
+// The 802.11b matched filter's power over the first nsym symbols of the n samples zr + j zi (20 MS/s), folded
+// on 1 us: fold[p] is the sum over the symbols of the power at p into each. A symbol's 20 positions are
+// summed side by side (the compiler's vector code; one position at a time this cost a probe as much as its
+// snippet), each position's 20 taps in order.
+static void dsss_fold(const float *zr, const float *zi, size_t n, size_t nsym, const float *tmpl, float *fold) {
+  std::fill(fold, fold + 20, 0.f);
+  for (size_t s = 0; s < nsym && 20 * s + 40 <= n; s++) {
+    float ar[20] = {}, ai[20] = {};
+    for (int k = 0; k < 20; k++)
+      for (int p = 0; p < 20; p++) {
+        ar[p] += zr[20 * s + static_cast<size_t>(p + k)] * tmpl[k];
+        ai[p] += zi[20 * s + static_cast<size_t>(p + k)] * tmpl[k];
+      }
+    for (int p = 0; p < 20; p++)
+      fold[p] += ar[p] * ar[p] + ai[p] * ai[p];
+  }
+}
+
 // 802.11b: 1 Mb/s DBPSK spread by an 11-chip Barker code (a symbol is 1 us: 20 samples at 20 MS/s).
 // The channel is the one whose matched filter shows the 1 us rhythm best; then symbol timing from it,
 // kept on the peak through the frame (early/late: the clocks differ by tens of ppm), the frequency
@@ -1219,28 +1288,20 @@ bool Decoder::dsss_at(Job &j, uint64_t end, std::vector<Frame> &out) {
   float tmpl[20];
   for (int n = 0; n < 20; n++)
     tmpl[n] = barker[std::min(10, n * 11 / 20)];
-  const uint64_t us = static_cast<uint64_t>(_fs / 1e6), probe = 60 * us + _lp.size();
-  const auto mf = [&](const std::vector<cf> &z, size_t m) { // the matched filter at m
-    cf acc = 0;
-    if (m + 20 <= z.size())
-      for (int k = 0; k < 20; k++)
-        acc += z[m + k] * tmpl[k];
-    return acc;
-  };
-  // the rhythm: the matched filter's power folded on 1 us over the first nsym symbols
-  const auto rhythm = [&](const std::vector<cf> &z, size_t nsym, int &ph) {
-    float fold[20] = {};
-    for (size_t k = 0; k < nsym && 20 * k + 40 <= z.size(); k++)
-      for (int p = 0; p < 20; p++)
-        fold[p] += std::norm(mf(z, 20 * k + static_cast<size_t>(p)));
+  // (a probe is as long as the rhythm reads: 50 symbols and the matched filter's reach past the last)
+  const uint64_t us = static_cast<uint64_t>(_fs / 1e6), probe = 1020 * static_cast<uint64_t>(_dec) + _lp.size();
+  std::vector<float> zr, zi;
+  // the rhythm of the channel `off` from the centre, from b on: the matched filter's power folded on 1 us
+  // over the first 50 symbols, its peak over its mean
+  const auto rhythm = [&](uint64_t b, double off) {
+    snippet(b, probe, off, zr, zi);
+    float fold[20];
+    dsss_fold(zr.data(), zi.data(), zr.size(), 50, tmpl, fold);
     float mx = 0, sum = 0;
-    ph = 0;
     for (int p = 0; p < 20; p++) {
       sum += fold[p];
-      if (fold[p] > mx) {
+      if (fold[p] > mx)
         mx = fold[p];
-        ph = p;
-      }
     }
     return sum > 0 ? mx / (sum / 20) : 0.f;
   };
@@ -1261,8 +1322,7 @@ bool Decoder::dsss_at(Job &j, uint64_t end, std::vector<Frame> &out) {
   for (uint64_t b = std::max(j.start, _bdone); b < j.stop + 10 * us && b + 200 * us <= end; b += 100 * us) {
     double best = 0, c = 0;
     const auto try_chan = [&](double cand) {
-      int ph;
-      const double r = rhythm(snippet(b, probe, cand - _centre), 50, ph);
+      const double r = rhythm(b, cand - _centre);
       if (r > best) {
         best = r;
         c = cand;
@@ -1294,12 +1354,14 @@ int Decoder::dsss_frame(uint64_t from, uint64_t end, double c, Job &j, std::vect
   for (int n = 0; n < 20; n++)
     tmpl[n] = barker[std::min(10, n * 11 / 20)];
   const uint64_t us = static_cast<uint64_t>(_fs / 1e6);
-  const auto mf = [&](const std::vector<cf> &z, size_t m) {
-    cf acc = 0;
-    if (m + 20 <= z.size())
-      for (int k = 0; k < 20; k++)
-        acc += z[m + k] * tmpl[k];
-    return acc;
+  const auto mf = [&](size_t m) { // the matched filter at m of the frame's snippet (_bzr + j _bzi)
+    float ar = 0, ai = 0;
+    if (m + 20 <= _bzr.size())
+      for (size_t k = 0; k < 20; k++) {
+        ar += _bzr[m + k] * tmpl[k];
+        ai += _bzi[m + k] * tmpl[k];
+      }
+    return cf(ar, ai);
   };
   int ph = 0;
   std::vector<cf> sym, d;
@@ -1313,19 +1375,23 @@ int Decoder::dsss_frame(uint64_t from, uint64_t end, double c, Job &j, std::vect
   // frame (early/late every 16 symbols: the clocks differ by tens of ppm), the frequency offset from
   // the DBPSK preamble (squared: the +-1 goes) taken out, DBPSK bits descrambled
   const auto demod = [&](uint64_t n) {
-    const auto z = snippet(from, n, c - _centre);
-    float fold[20] = {};
-    for (size_t k = 0; k < 100 && 20 * k + 40 <= z.size(); k++)
-      for (int p = 0; p < 20; p++)
-        fold[p] += std::norm(mf(z, 20 * k + static_cast<size_t>(p)));
+    // (what the snippet from here on this channel already holds is not worked out again: the whole frame
+    // goes on from its header's, a frame that waited for its samples from what it had)
+    const size_t have = from == _bzfrom && c == _bzchan ? _bzr.size() : 0;
+    _bzfrom = from;
+    _bzchan = c;
+    snippet(from, n, c - _centre, _bzr, _bzi, have);
+    const size_t nz = _bzr.size();
+    float fold[20];
+    dsss_fold(_bzr.data(), _bzi.data(), nz, 100, tmpl, fold);
     ph = static_cast<int>(std::max_element(fold, fold + 20) - fold);
     sym.clear();
     double early = 0, late = 0;
-    for (size_t m = static_cast<size_t>(ph), k = 0; m + 21 < z.size(); m += 20, k++) {
-      sym.push_back(mf(z, m));
+    for (size_t m = static_cast<size_t>(ph), k = 0; m + 21 < nz; m += 20, k++) {
+      sym.push_back(mf(m));
       if (m > 0) {
-        early += std::norm(mf(z, m - 1));
-        late += std::norm(mf(z, m + 1));
+        early += std::norm(mf(m - 1));
+        late += std::norm(mf(m + 1));
       }
       if (k % 16 == 15) {
         if (late > 1.25 * early)
