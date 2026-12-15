@@ -6,6 +6,14 @@ dongles it shows two views side by side on one axis (Two views: Extend) or stack
 channel (Two views: Compare), one dongle can sweep a whole band into a heatmap (Sweep), and a fleet
 of dongles, on this PC and on other PCs running as nodes, can share a band between them (Fleet).
 
+It can also look for signals in the samples and mark them on the waterfall (Look for): Wi-Fi frames,
+with who sent them and their constellation; Bluetooth and other narrow bursts; analog video, with its
+picture; and ExpressLRS radio-control links, with their sticks, switches and telemetry.
+
+**Latest release:** [0.4.0](https://github.com/snokvist/wsdr-studio/releases/tag/v0.4.0) (2026-12-15),
+which added Look for and the ExpressLRS view. Each release's notes on the
+[Releases](https://github.com/snokvist/wsdr-studio/releases) page say what changed.
+
 - **How it works:** it uses the receive path from [wifi-sdr](https://github.com/snokvist/wifi-sdr),
   which streams the chip's baseband sample ring (LA mode) over USB with custom on-chip code, brought
   up by [devourer](https://github.com/OpenIPC/devourer). A C++ backend owns the dongle and computes
@@ -29,6 +37,8 @@ of dongles, on this PC and on other PCs running as nodes, can share a band betwe
   - Both adapters: two antennas (A, B, or both overlaid). The 8812BU's are coherent at 20 and 40 MHz
     spans; at its narrower spans the chip only drops samples, so there they are two separate views.
   - Fixed gain or the chip's AGC, and raw IQ recording (SigMF, or lossless pk48 with both antennas).
+  - Look for, on continuous 20 and 40 MHz spans (an 8812BU on USB 3): Wi-Fi frames, Bluetooth, analog
+    video and ExpressLRS links are found in the samples and marked; see [Using it](#using-it).
 - **Receive only.** The app never transmits.
 - **Platform:** Linux, x86-64, glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+ and similar; libstdc++ is built in).
 
@@ -47,6 +57,12 @@ shaded slot at A's centre is the 8812CU's own notch.
 **Sweep:** one 8812BU sweeps all of 5 GHz, ch 68–96 included, one row per sweep.
 
 ![Sweep of 5 GHz](docs/screenshots/map.webp)
+
+**Look for: ELRS** (Two views, Extend): two 8812BUs at 2422 and 2462 MHz cover 78 of the band's 80
+hop channels. The packets of a 250 Hz ExpressLRS link are marked on the waterfall, and the panel
+shows its sticks, switches, telemetry and levels.
+
+![ExpressLRS link in Two views (Extend)](docs/screenshots/elrs.webp)
 
 ## Quick start
 
@@ -107,7 +123,10 @@ new windows and permissions are locked down), so no outside web content is ever 
 - **USB 3 on the 8812BU:** this dongle enumerates at USB 2 after a plain replug. Start switches it to
   USB 3 the way the kernel driver does (a few register writes, lost when it is unplugged; nothing is
   written to the dongle permanently). In a port or cable without USB 3 it stays at USB 2 and the app
-  says so; then 10-40 MHz spans are offered gapped. `--no-usb3` leaves it at USB 2.
+  says so; then 10-40 MHz spans are offered gapped. `--no-usb3` leaves it at USB 2. At USB 3 the
+  chip is also told to refuse USB 3 link sleep (U1/U2; again lost when it is unplugged): on a host
+  that asks for it the link kept waking and samples arrived late. A host that never asks sees no
+  change.
 - **A slow USB 2 link** (a hub on a small board): each adapter on USB 2 measures its link when it opens
   and streams continuously only what it carries (the Cardputer Zero: 2.5 MS/s, wider spans gapped).
   `--max-cont-msps X` sets a limit for a host instead.
@@ -159,7 +178,8 @@ The window needs at least 1280 × 720.
 - **Look for** (top bar; Single and Compare, 20 and 40 MHz spans): what the app searches the samples
   for. **Off**: nothing. **All**: Wi-Fi frames and the other signals below. **Wi-Fi** and **Analog**:
   that family alone (only it is searched for and marked). **ELRS**: ExpressLRS links, with a panel
-  of their own (next item). Not in Sweep or Fleet.
+  of their own (next item). Not in Sweep or Fleet. On a span that is not searched the top bar says
+  why.
   With All or Wi-Fi the app finds Wi-Fi frames in
   the samples themselves (their preamble, then the legacy header: rate, length, airtime, and whether
   it is 802.11n or ac; at 2.4 GHz also 802.11b) and marks each on the waterfall at its channel's
@@ -200,7 +220,9 @@ The window needs at least 1280 × 720.
   with level and share of packets seen, and for the one picked: the four sticks, the arm switch and
   channels 6 to 12, the transmitter's and the receiver's level, and the hop channels. Of what the
   receiver sends back it shows the link as the receiver hears it (signal, link quality, SNR) and the
-  flight controller's battery, flight mode and attitude. One adapter spans 40 of the 80 channels, so it sees about half the packets; a second one on the other half
+  flight controller's battery, flight mode and attitude. A link whose packets stop is shown as
+  lost, its last values dimmed, and leaves the list after a minute. One adapter spans 40 of the 80
+  channels, so it sees about half the packets; a second one on the other half
   (Extend, A 2422 and B 2462 MHz) covers 78. Sticks are shown for any link that decodes: the links are
   not encrypted. Enter your binding phrase to have your own link marked "yours"; the phrase stays in
   memory until the app closes and is never saved or sent anywhere. Nothing is transmitted.
@@ -278,7 +300,7 @@ cmake -S . -B build && cmake --build build -j
 (cd web && npm ci && npm run build)
 (cd desktop && npm ci && npm start)  # the app window (Electron) on build/wsdr-studiod
 build/test_core                        # unit tests (no hardware); build/test_core --bench: DSP at 40 MS/s
-(cd web && npm test)                   # the UI's unit tests (band axis, sweep plans, survey; Node 24)
+(cd web && npm test)                   # the UI's unit tests (band axis, sweep plans, survey, ELRS links; Node 24)
 node tests/e2e.mjs [--record]          # against the running app, view A open
 node tests/e2e-dual.mjs                # view B (a second 8812BU); B is put back as it was
 scripts/fpv_sim.py make --out /tmp/fpv   # a simulated analog FPV recording (SigMF; docs/FPV.md)
@@ -324,7 +346,7 @@ The backend listens on 127.0.0.1 only and checks every request's `Host` header a
 | `web/` | React + TypeScript UI (Vite): `App.tsx` shell (modes, sidebar, links), `Station.tsx` one view, `display.ts` spectrum + waterfall (also the stitched Panorama) and the signal marks, `look/` what Look for offers and the ELRS panel, `Panorama.tsx`, `Constellation.tsx` the frame inspector, `BandRuler.tsx` + `bands.ts` + `channels.ts` the channel axis, `survey.ts` its per-channel survey, `SpectralMap.tsx` the sweep, `hub.ts` the shared socket |
 | `desktop/` | Electron shell: `main.js` (starts the backend, window, lock-down; `backend.log` and `prefs.json` in `~/.config/wsdr-studio`), `preload.js` (token and preferences bridge) |
 | `external/wifi-sdr` | the receive core (submodule; brings devourer) |
-| `docs/` | design and build plan; `FPV.md`: analog FPV video (what the adapters can do, the analog video mark, the picture) |
+| `docs/` | design and build plan; `FPV.md`: analog FPV video (what the adapters can do, the analog video mark, the picture); `MULTISTATION.md`: the fleet's plan; `NODE.md`: nodes; `FUTURE-DECODERS.md`: possible future decoders |
 | `third_party/fpvdroid/` | fpvDROID's analog video decoder, vendored unchanged (its README: source commit, licence) |
 | `scripts/` | `build-appimage.sh` (the AppImage); `fpv_sim.py` (simulated analog FPV recordings, and a reference decoder for them) |
 | `tests/` | unit tests (C++), the end-to-end checks against a running app (`e2e.mjs` view A, `e2e-dual.mjs` view B); `web/tests` the UI's unit tests (`npm test`) |
