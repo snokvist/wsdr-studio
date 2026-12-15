@@ -226,18 +226,22 @@ test('telemetry: which chunks make a frame', () => {
 test('telemetry: the turn is taken from the last gaps', () => {
   const [b1, b2, b0] = chunks(battery);
   const want = { volts: 11.9, amps: 2.3, mah: 1234, percent: 56 };
-  // two copies of a packet 1 ms apart are not two turns: the frames after them still come
-  const dup = [tlm(T0, stats(-42, 0, 100, 52)), tlm(T0 + 0.001, stats(-42, 0, 100, 52)), ...turns(T0 + SLOT, [b1, b2, b0])];
-  assert.deepEqual(read(dup).battery, want);
-  // the receiver's turns go from every 2nd packet to every 64th: after 16 of the new ones the frames come again
+  // two copies of a packet 1 ms apart are not two turns: the chunks after them still come
+  assert.deepEqual(read([tlm(T0, b1), tlm(T0 + 0.001, b1), tlm(T0 + SLOT, b2), tlm(T0 + 2 * SLOT, b0)]).battery, want);
+  // the receiver's turns go from every 2nd packet to every 64th: after 6 of the new gaps the frames come again
+  const at = (from: number, step: number, list: number[][]) => list.map((c, i) => tlm(from + i * step, c));
   const r = telemetryReader();
-  telemetryOf(turns(T0, Array<number[]>(20).fill(stats(-42, 0, 100, 52))).map((p, i) => ({ ...p, tUtc: T0 + i * 0.008 })), r);
-  const slow = (from: number, list: number[][]) => list.map((c, i) => tlm(from + i * 0.256, c));
-  telemetryOf(slow(T0 + 1, [b1, b2, b0]), r);
-  assert.equal(r.out.battery, undefined);
-  telemetryOf(slow(T0 + 2, Array<number[]>(16).fill(stats(-42, 0, 100, 52))), r);
-  telemetryOf(slow(T0 + 7, [b1, b2, b0]), r);
+  telemetryOf(at(T0, 0.008, [b1, b2, b0, b1, b2, b0, b1, b2, b0]), r);
   assert.deepEqual(r.out.battery, want);
+  r.out.battery = undefined;
+  telemetryOf(at(T0 + 1, 0.256, [b1, b2, b0]), r);
+  assert.equal(r.out.battery, undefined);
+  telemetryOf(at(T0 + 2, 0.256, [b1, b2, b0, b1, b2, b0]), r);
+  assert.deepEqual(r.out.battery, want);
+  // link statistics every other turn ("Std"): the data packets are two turns apart, and a chunk sent twice
+  // whose second copy was missed leaves four
+  const ls = stats(-42, 0, 100, 52);
+  assert.deepEqual(read(turns(T0, [ls, b1, ls, b2, ls, null, ls, b0])).battery, want);
 });
 
 test('telemetry: a missed chunk gives no frame', () => {
@@ -263,6 +267,10 @@ test('telemetry: a missed chunk gives no frame', () => {
   assert.notEqual(near.attitude!.pitch.toFixed(1), '-2.0');
   const far = read([tlm(T0, a1), tlm(T0 + SLOT, a0), tlm(T0 + 2 * SLOT, o1), tlm(T0 + 5 * SLOT, a0)]);
   assert.equal(far.attitude!.pitch.toFixed(1), '-2.0');
+  // the same with the data packets two turns apart: one missed between them is near, two are far
+  const std = (last: number) => read([tlm(T0, a1), tlm(T0 + 2 * SLOT, a0), tlm(T0 + 4 * SLOT, o1), tlm(T0 + last * SLOT, a0)]).attitude!.pitch.toFixed(1);
+  assert.notEqual(std(8), '-2.0');
+  assert.equal(std(10), '-2.0');
 });
 
 test('telemetry through the store: two streams, each with half the packets', () => {

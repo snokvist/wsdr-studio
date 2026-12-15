@@ -119,11 +119,10 @@ function crsf(f: number[], into: Telemetry) {
 }
 
 // A link's telemetry as it is read: what has been read (out), and where the reading is in a frame. frame: the
-// chunks so far; want: the index due next; at: the last data packet's time; seen: the last telemetry packet's;
-// gaps: the last 6 times between two telemetry packets (more would hold on to the old turn for seconds when a
-// link's telemetry slows down).
-export type TelemetryReader = { out: Telemetry; frame: number[]; want: number; at: number; seen: number; gaps: number[] };
-export const telemetryReader = (): TelemetryReader => ({ out: { other: [] }, frame: [], want: 1, at: -Infinity, seen: -Infinity, gaps: [] });
+// chunks so far; want: the index due next; at: the last data packet's time; gaps: the last 6 times between two
+// data packets (more would hold on to the old turn for seconds when a link's telemetry slows down).
+export type TelemetryReader = { out: Telemetry; frame: number[]; want: number; at: number; gaps: number[] };
+export const telemetryReader = (): TelemetryReader => ({ out: { other: [] }, frame: [], want: 1, at: -Infinity, gaps: [] });
 
 // Reads the telemetry in one link's packets: each packet once, in time order, after those of the calls before.
 // A telemetry packet's 6 bytes: a header (bits 1..0: 1 link statistics, 2 data; the rest: a data chunk's
@@ -132,23 +131,23 @@ export const telemetryReader = (): TelemetryReader => ({ out: { other: [] }, fra
 // bytes, numbered 1, 2, ... with the last one 0 (a frame of one chunk: 1, then an empty 0); the receiver sends
 // a chunk again until the transmitter has confirmed it. With one adapter 4 packets in 10 are not seen, so a
 // frame may start and another end with nothing seen between: a chunk is the next of its frame only when it
-// comes no later than one missed turn of the receiver's could explain (a turn: the least of the last gaps),
-// and the same index again is the same chunk only with the same bytes.
+// comes no later than one missed data packet could explain (data packets are a turn apart: the least of the
+// last gaps between two; with link statistics every other turn that is two of the receiver's turns), and the
+// same index again is the same chunk only with the same bytes.
 export function telemetryOf(pk: ElrsPacket[], r: TelemetryReader) {
   for (const p of pk) {
     const b = p.tlm;
     if (!b) continue;
-    const gap = p.tUtc - r.seen;
-    r.seen = p.tUtc;
-    if (gap > 1.5 / p.rate && Number.isFinite(gap)) r.gaps = [...r.gaps.slice(-5), gap]; // (under 2 packets apart: not two turns)
     const kind = b[0] & 3, k = b[0] >> 2, data = b.slice(1);
     if (kind === 1) {
       const sign = (v: number) => (v << 24) >> 24;
       r.out.heard = { dbm: -(b[1] & 127), dbm2: b[2] & 127 ? -(b[2] & 127) : null, lq: b[3] & 127, snr: sign(b[4]) / 4, match: (b[2] & 128) !== 0 };
     }
     if (kind !== 2) continue;
-    const late = p.tUtc - r.at > 2.5 * Math.min(...r.gaps);
+    const gap = p.tUtc - r.at;
     r.at = p.tUtc;
+    if (gap > 1.5 / p.rate && Number.isFinite(gap)) r.gaps = [...r.gaps.slice(-5), gap]; // (under 2 packets apart: not two turns)
+    const late = gap > 2.5 * Math.min(...r.gaps);
     if (!late && k > 0 && k === r.want - 1 && data.every((v, i) => v === r.frame[5 * (k - 1) + i])) continue; // the same chunk again
     if (late || (k === 0 ? r.want === 1 : k !== r.want)) { // not the next of this frame: a new one's first, or nothing to go on with
       r.frame = [];

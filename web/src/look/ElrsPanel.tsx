@@ -69,7 +69,7 @@ export function ElrsPanel(p: LookPanelProps) {
   const out = cells.flatMap((inside, k) => (inside ? [] : [(2400.4 + k).toFixed(1)]));
   const outside = out.length && out.length <= 4 ? ` Outside them: ${out.join(' and ')} MHz.` : '';
   const [dot, state] = links.length
-    ? links.every((l) => l.lost) ? ['dot warn', 'no packets'] : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
+    ? links.every((l) => l.lost) ? (heard.length ? ['dot warn', 'no packets'] : ['dot', open.length ? 'not listening' : 'stopped']) : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
     : ['dot', !open.length ? 'stopped' : !on24.length ? 'not on 2.4 GHz' : !heard.length ? 'span not searched' : 'searching…'];
   const head = (
     <div className="dock-head">
@@ -159,7 +159,7 @@ export function ElrsPanel(p: LookPanelProps) {
                     <span className="swatch" aria-hidden="true" style={{ background: LINK_COLOUR[l.colour % LINK_COLOUR.length] }} />
                     {l.rate} Hz
                     {l.yours && <span className="tag">yours</span>}
-                    {l.lost && <span className="badge">LOST {l.quiet.toFixed(0)} s</span>}
+                    {l.lost && (heard.length ? <span className="badge">LOST {l.quiet.toFixed(0)} s</span> : <span className="muted">not listening</span>)}
                   </button>
                 </th>
                 <td>{l.lost || l.txDb === null ? '—' : `${l.txDb.toFixed(0)} dB`}</td>
@@ -187,11 +187,18 @@ export function ElrsPanel(p: LookPanelProps) {
       </section>
       {sel ? (
         <>
-          {lost && (
-            <div className="lostnote" role="status">
-              No packets from this link for {sel.quiet.toFixed(0)} s. Its last values stay, dimmed; it leaves the list after a minute.
-            </div>
-          )}
+          {lost &&
+            (heard.length ? (
+              <div className="lostnote" role="status">
+                No packets from this link for {sel.quiet.toFixed(0)} s. Its last values stay, dimmed; it leaves the list after a minute.
+              </div>
+            ) : (
+              // (no view listens for ELRS: the link may well be there)
+              <span className="note" role="status">
+                {open.length ? 'No view is listening for ELRS now' : 'Stopped'}: the link was last heard {sel.quiet.toFixed(0)} s ago. Its last values stay,
+                dimmed; it leaves the list after a minute.
+              </span>
+            ))}
           <section className="sbgroup">
             <h3>
               Sticks<small>{whose}</small>
@@ -334,7 +341,7 @@ export function ElrsPanel(p: LookPanelProps) {
             Listening<small>{heard.map((v) => `view ${SLOT_NAME[v.slot]} · ${spanLabel(v.fs)} span`).join(', ')}</small>
           </h3>
           <span className="note">
-            On {heard.map(edges).join(' and ')} MHz: {covered} of the 80 hop channels. Switch the transmitter on; its link appears here when the hop
+            On {[...new Set(heard.map(edges))].join(' and ')} MHz: {covered} of the 80 hop channels. Switch the transmitter on; its link appears here when the hop
             pattern is recognised.
           </span>
           <span className="note">Decoded: 50 and 250 Hz links of ExpressLRS 3.</span>
