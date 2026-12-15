@@ -220,6 +220,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMaxCfo = 150e3; // Hz: 60 ppm of 2.48 GHz between the two crystals
 constexpr int kTaps2 = 32;        // of the 13/40 resampler, each phase
+constexpr size_t kRun = 256;      // outputs of the first filter made side by side (they and their inputs stay in the cache)
 
 std::vector<float> lowpass(int len, double cutoff) { // Blackman-windowed sinc, cutoff in cycles a sample, sum 1
   std::vector<float> h(static_cast<size_t>(len));
@@ -242,7 +243,7 @@ struct Demod::Impl {
   int n, win, nfft, dec1;                // chips a symbol; samples a symbol at 2 a chip; the FFT; fs / 5 MS/s
   std::vector<float> h1, h2;             // the two low-passes (h2 for 13 phases)
   std::vector<std::complex<float>> up;   // one up-chirp of value 0, 2 samples a chip
-  std::vector<std::complex<float>> mix, y1, y;
+  std::vector<std::complex<float>> mix, y1, y, part; // (mix and y1 in rows, part a run's sums: decimate)
   fftwf_complex *in = nullptr, *out = nullptr;
   fftwf_plan plan = nullptr;
 
@@ -251,32 +252,54 @@ struct Demod::Impl {
     double sharp = 0; // the peak's share of the spectrum's sum: high when one symbol fills the window
   };
 
+  // The two filters. An output is a sum of inputs times taps, added in the taps' order; made alone it is as slow
+  // as its additions end to end, each waiting for the one before. So a run of outputs is made side by side: one
+  // tap goes into all of them before the next tap does. No sum changes by that: each still adds its own terms in
+  // the same order. The inputs of a run then have to lie in a row, so mix and y1 are kept as rows: sample i of mix
+  // in row i % dec1 (the next output's inputs are dec1 on), sample i of y1 in row i % 40.
   void decimate(const std::complex<float> *x, size_t nx, double f_off) {
-    mix.resize(nx);
+    const size_t d1 = static_cast<size_t>(dec1), q1 = nx / d1 + 1; // mix: d1 rows of q1
+    mix.resize(d1 * q1);
     const double step = -2 * kPi * f_off / fs;
     const std::complex<double> rot(std::cos(step), std::sin(step));
     std::complex<double> w(1, 0);
-    for (size_t i = 0; i < nx; i++, w *= rot)
-      mix[i] = x[i] * std::complex<float>(static_cast<float>(w.real()), static_cast<float>(w.imag()));
-    const size_t l1 = h1.size(), n1 = nx >= l1 ? (nx - l1) / static_cast<size_t>(dec1) + 1 : 0;
-    y1.resize(n1);
-    for (size_t i = 0; i < n1; i++) {
-      std::complex<float> acc = 0;
-      const std::complex<float> *p = &mix[i * static_cast<size_t>(dec1)];
-      for (size_t k = 0; k < l1; k++)
-        acc += p[k] * h1[k];
-      y1[i] = acc;
+    for (size_t i = 0, col = 0; i < nx; col++)
+      for (size_t row = 0; row < d1 && i < nx; row++, i++, w *= rot)
+        mix[row * q1 + col] = x[i] * std::complex<float>(static_cast<float>(w.real()), static_cast<float>(w.imag()));
+    // y1[i] = sum over k of mix[d1 * i + k] * h1[k]
+    const size_t l1 = h1.size(), n1 = nx >= l1 ? (nx - l1) / d1 + 1 : 0, q2 = n1 / 40 + 1; // y1: 40 rows of q2
+    y1.resize(40 * q2);
+    for (size_t i0 = 0; i0 < n1; i0 += kRun) {
+      const size_t run = std::min(kRun, n1 - i0);
+      part.assign(run, {});
+      std::complex<float> *acc = part.data();
+      for (size_t k = 0; k < l1; k++) {
+        const std::complex<float> *p = &mix[k % d1 * q1 + k / d1 + i0];
+        const float h = h1[k];
+        for (size_t u = 0; u < run; u++)
+          acc[u] += p[u] * h;
+      }
+      for (size_t u = 0; u < run; u++)
+        y1[(i0 + u) % 40 * q2 + (i0 + u) / 40] = acc[u];
     }
-    // y[j] = sum over q of h2[q] * (y1 with 12 zeros between its samples)[40 * j + last - q]
+    // y[j] = sum over q of h2[q] * (y1 with 12 zeros between its samples)[40 * j + last - q]: the outputs 13 apart
+    // have the same taps, and their inputs are 40 apart
     const long last = 13L * kTaps2 - 1;
     const long count = n1 ? (13L * (static_cast<long>(n1) - 1) - last) / 40 + 1 : 0;
     y.resize(count > 0 ? static_cast<size_t>(count) : 0);
-    for (size_t j = 0; j < y.size(); j++) {
-      const long t = 40L * static_cast<long>(j) + last, r = t % 13, i0 = t / 13;
-      std::complex<float> acc = 0;
-      for (int k = 0; k < kTaps2; k++)
-        acc += y1[static_cast<size_t>(i0 - k)] * h2[static_cast<size_t>(r + 13 * k)];
-      y[j] = acc;
+    for (size_t c = 0; c < 13 && c < y.size(); c++) {
+      const long t = 40L * static_cast<long>(c) + last, r = t % 13, i0 = t / 13;
+      part.assign((y.size() - c + 12) / 13, {});
+      std::complex<float> *acc = part.data();
+      for (int k = 0; k < kTaps2; k++) {
+        const size_t at = static_cast<size_t>(i0 - k);
+        const std::complex<float> *p = &y1[at % 40 * q2 + at / 40];
+        const float h = h2[static_cast<size_t>(r + 13 * k)];
+        for (size_t m = 0; m < part.size(); m++)
+          acc[m] += p[m] * h;
+      }
+      for (size_t m = 0; m < part.size(); m++)
+        y[c + 13 * m] = acc[m];
     }
   }
   // The window of one symbol from y[at], undone with a down-chirp (or, down = true, with an up-chirp)
@@ -358,14 +381,14 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
   long grid = 0, sync = -1;
   for (int half = 0; half < 2 && sync < 0; half++) {
     grid = static_cast<long>(half) * d.n;
+    const long whole = (static_cast<long>(d.y.size()) - grid) / d.win; // windows in y on this grid
     std::vector<Impl::Peak> pk;
-    for (long i = 0;; i++) {
-      Impl::Peak p;
-      if (!d.symbol(grid + i * d.win, false, p))
-        break;
-      pk.push_back(p);
-    }
-    for (size_t j = 4; j + 1 < pk.size() && sync < 0; j++) {
+    for (size_t j = 4; static_cast<long>(j) + 1 < whole && sync < 0; j++) {
+      while (pk.size() < j + 2) { // (a window is worked out when the search comes to it: those past the sync word never)
+        Impl::Peak p;
+        d.symbol(grid + static_cast<long>(pk.size()) * d.win, false, p);
+        pk.push_back(p);
+      }
       const double p0 = pk[j - 1].bin;
       bool steady = true;
       for (size_t b = 2; b <= 4; b++)
@@ -577,10 +600,15 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
   for (Chan &c : ch) {
     float p = 0;
     for (int k = c.k0; k <= c.k1; k++) {
-      const int i = ((k % blk) + blk) % blk;
+      const int i = k < 0 ? k + blk : k; // (a channel inside the span: k0 and k1 are within blk / 2 of 0)
       p += out[i][0] * out[i][0] + out[i][1] * out[i][1];
     }
     c.p = p;
+  }
+  // (the floors in a loop of their own: a floor's branch waits for its sum, and on a wrong guess the CPU throws
+  // away the next channels' sums, which it has begun by then)
+  for (Chan &c : ch) {
+    const float p = c.p;
     // the floor: the level 1 block in 5 is under (a burst of 10 ms lifts it by under 1 dB)
     if (c.floor <= 0)
       c.floor = p;
@@ -642,16 +670,18 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     const uint64_t s0 = c.first >= 2 ? (c.first - 2) * static_cast<uint64_t>(blk) : 0, s1 = (blocks + 1) * static_cast<uint64_t>(blk);
     if (fed - s0 > kRing)
       break;
-    burst.resize(static_cast<size_t>(s1 - s0));
-    for (uint64_t s = s0; s < s1;) {
-      const size_t at = static_cast<size_t>(s % kRing), take = static_cast<size_t>(std::min<uint64_t>(s1 - s, kRing - at));
-      std::memcpy(&burst[static_cast<size_t>(s - s0)], &ring[at], take * sizeof burst[0]);
-      s += take;
+    const size_t len = static_cast<size_t>(s1 - s0), from = static_cast<size_t>(s0 % kRing);
+    const std::complex<float> *x = &ring[from]; // where it lies in the ring, or a copy when it goes round the end
+    if (from + len > kRing) {
+      burst.resize(len);
+      std::memcpy(&burst[0], &ring[from], (kRing - from) * sizeof burst[0]);
+      std::memcpy(&burst[kRing - from], &ring[0], (len - (kRing - from)) * sizeof burst[0]);
+      x = burst.data();
     }
     Demod::Info info;
     Packet pk;
     const double p = c.sum / static_cast<double>(nblk);
-    const bool ok = demod[mi]->run(burst.data(), burst.size(), c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
+    const bool ok = demod[mi]->run(x, len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
     done.push_back({c.first, c.last, p, mi, ok});
     if (!ok)
       return;
