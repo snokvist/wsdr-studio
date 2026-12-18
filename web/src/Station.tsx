@@ -491,14 +491,16 @@ export function Station(p: {
   const sel = devices.find((d) => devKey(d) === selKey);
   const selMax = sel ? contMsps(sel) : 40;
   const selGapped = sel?.gapped_msps ?? 0;
+  const selMin = sel?.min_msps ?? 0;
   useEffect(() => {
-    const widest = Math.max(1, Math.ceil(Math.log2(80 / selMax))); // rate_sel of the widest continuous span
+    const widest = selMax >= 80 ? 0 : Math.max(1, Math.ceil(Math.log2(80 / selMax))); // rate_sel of the widest continuous span
     const widestGapped = selGapped > 0 ? Math.max(0, Math.ceil(Math.log2(80 / selGapped))) : widest; // (80 MHz gapped: 8812BU only)
+    const narrowest = selMin > 0 ? Math.floor(Math.log2(80 / selMin)) : 5; // (MT7922: 40 MS/s)
     setDraft((dr) => {
       const lo = dr.allow_gapped ? widestGapped : widest;
-      return dr.rate_sel < lo ? { ...dr, rate_sel: lo } : dr;
+      return dr.rate_sel < lo ? { ...dr, rate_sel: lo } : dr.rate_sel > narrowest ? { ...dr, rate_sel: narrowest } : dr;
     });
-  }, [selMax, selGapped]);
+  }, [selMax, selGapped, selMin]);
 
   const open = caps.open;
   const opening = status?.state === 'opening' || starting;

@@ -11,7 +11,7 @@ namespace studio {
 
 struct DeviceInfo {
   uint16_t pid = 0;
-  std::string model;      // "RTL8812BU" / "RTL8812CU" / "RTL8812EU"
+  std::string model;      // "RTL8812BU" / "RTL8812CU" / "RTL8812EU" / "MT7922"
   std::string chip;       // "RTL8822B" / "RTL8822C" / "RTL8822E"
   int bus = 0;
   std::string port;       // "1" or "1.2"
@@ -23,6 +23,7 @@ struct DeviceInfo {
   bool can_open = false;  // the device node is readable and writable by us
   double max_msps = 0;    // what the link allows continuously (40 on USB 3 for the 8812BU, else 5)
   double gapped_msps = 0; // widest gapped span: 40 (8812CU, 8812EU), 80 (8812BU)
+  double min_msps = 0;    // narrowest span it streams (MT7922: 40), 0 = any
   bool five_ghz_only = false; // 8812EU: no 2.4 GHz front end (the chip tunes there but hears nothing)
 };
 

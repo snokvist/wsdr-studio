@@ -466,7 +466,7 @@ json Engine::run(const json &c) {
     const wsdr::RxSettings s = r->settings();
     // The gain as the chip has it (its steps), which every bank of the file must carry: an 8812BU applies
     // a gain change while it streams, so banks from before it may still be on their way.
-    const double gain = s.agc ? -1 : wsdr::Receiver::gain_of(wsdr::Receiver::igi_for(s.gain_db, _caps.cu), _caps.cu);
+    const double gain = r->applied_gain_db(s); // (-1: agc)
     wsdr::RecOpts o;
     o.format = format;
     {
@@ -553,15 +553,16 @@ void Engine::stop_recording(const std::string &why) {
 }
 
 void Engine::open_adapter(uint16_t pid, const json &c) {
-  if (pid != wsdr::kPid8812bu && !wsdr::jaguar3_pid(pid))
-    throw CmdError("bad_request", "pid must be 0xb812, 0xc812 or 0xa81a");
+  if (pid != wsdr::kPid8812bu && !wsdr::jaguar3_pid(pid) && pid != wsdr::kPidMt7922)
+    throw CmdError("bad_request", "pid must be 0xb812, 0xc812, 0xa81a or 0x0616 (MT7922)");
   if (rx()) { // a second open (another window, a script): tell clients the old session is gone
     close_adapter("the view was started again (another window?)");
     _cb.event(caps());
   }
   wsdr::RxSettings s;
   s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, 6.2e9) : 5180e6;
-  s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", 0, 5) : (wsdr::jaguar3_pid(pid) ? 4 : 2);
+  s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", 0, 5)
+                                       : (wsdr::jaguar3_pid(pid) ? 4 : pid == wsdr::kPidMt7922 ? 1 : 2);
   int bus = c.contains("bus") ? integer(c, "bus", 0, 255) : -1;
   std::string port;
   if (c.contains("port")) {
@@ -870,7 +871,7 @@ json Engine::caps() const {
   json j = {{"type", "caps"}, {"open", open}};
   if (open) {
     json rates = json::array();
-    for (int r = 5; r >= std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel); r--) {
+    for (int r = _caps.max_rate_sel; r >= std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel); r--) {
       // hw_fs: what the radio captures at the view's frequency (offset tuning cuts 10/20 MHz gapped
       // views from a 40 MHz capture, on 5 GHz only)
       wsdr::RxSettings v = _view;
@@ -961,6 +962,7 @@ json Engine::devices_json(const std::vector<DeviceInfo> &d) {
     arr.push_back({{"pid", x.pid}, {"model", x.model}, {"chip", x.chip}, {"bus", x.bus}, {"port", x.port},
                    {"speed_mbps", x.speed_mbps}, {"controller", x.controller}, {"driver", x.driver},
                    {"can_open", x.can_open}, {"max_msps", x.max_msps}, {"gapped_msps", x.gapped_msps},
+                   {"min_msps", x.min_msps},
                    {"bands", x.five_ghz_only ? json::array({"5"}) : json::array({"2.4", "5"})}});
   return {{"type", "devices"}, {"devices", arr}};
 }

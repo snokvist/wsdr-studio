@@ -30,6 +30,10 @@ which added Look for and the ExpressLRS view. Each release's notes on the
     one 8192-sample slice, ships it over USB 2 (~1.5 ms), and repeats: 35 / 21 / 12 % of the time is
     sampled. Good for watching a band; short bursts can fall in the gaps, and recording needs a
     continuous span. Gapped spans are only used when picked.
+  - Experimental: a MediaTek MT7922 M.2 card (the PC's own Wi-Fi card) in SDR mode, under the separate
+    mt-wifi-sdr kernel module: 40 MHz with both antennas, or 80 MHz with one, both continuous; no narrower spans.
+    The app lists it while that module has it (its `sdr-up.sh`, which takes the PC's Wi-Fi and Bluetooth until
+    `sdr-down.sh`); the app never switches the card itself.
   - The app shows what the adapter itself sees: the 8822C notches its tuned centre (~±0.6 MHz), the
     8812BU dips at its centre on 2.4 GHz at 10 MS/s and up; both are shaded and labelled. On the
     8812CU, "Avoid the chip's centre notch" (off by default) cuts the 10 and 20 MHz views on 5 GHz
