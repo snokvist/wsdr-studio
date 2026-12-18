@@ -36,9 +36,13 @@ export const dbStep = (span: number, px: number) => {
 export const mhz = (hz: number, d = 1) => (hz / 1e6).toFixed(d);
 export const spanLabel = (fs: number) => `${fs / 1e6} MHz`;
 export const devKey = (d: Device) => `${d.bus}-${d.port}`;
-export const devLabel = (d: Device) => `${d.model} · ${d.speed_mbps >= 5000 ? 'USB 3' : 'USB 2'} · bus ${d.bus}`;
+// (the MT7922 is a PCIe card, listed with port "pci": no USB link or bus)
+export const devLabel = (d: Device) =>
+  d.port === 'pci' ? `${d.model} · PCIe` : `${d.model} · ${d.speed_mbps >= 5000 ? 'USB 3' : 'USB 2'} · bus ${d.bus}`;
 export const devTitle = (d: Device) =>
-  `${d.model} (${d.chip}), bus ${d.bus} port ${d.port}, ${d.speed_mbps} Mbit/s${d.controller ? `, host controller ${d.controller}` : ''}`;
+  d.port === 'pci'
+    ? `${d.model} (${d.chip}), PCIe card in SDR mode (mt-wifi-sdr)`
+    : `${d.model} (${d.chip}), bus ${d.bus} port ${d.port}, ${d.speed_mbps} Mbit/s${d.controller ? `, host controller ${d.controller}` : ''}`;
 export const bytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 2)} GB` : `${(n / 1e6).toFixed(0)} MB`);
 export const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 export const chanShort = (c: Channel) => `ch ${c.width === 40 ? c.ch + 2 : c.label}`;
