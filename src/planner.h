@@ -27,7 +27,13 @@ struct PlanAdapter {
   double fs = 0;          // the span it takes part on (Hz, see adapter_span); under 5 MHz it is not planned
   bool has24 = true, has5 = true; // what its front end receives
   bool gapped = false;    // fs is a gapped span (it samples part of each step: a slow link)
+  bool has6 = false;      // the MT7922: 6 GHz too, and other tuning limits (tunable, planner.cpp)
 };
+
+// A plan's range lies in one band. 5 GHz and 6 GHz meet at 5925 MHz (by the range's low end: an adapter
+// without 6 GHz still tunes a little past it).
+enum class Band { g24, g5, g6 };
+inline Band band_of(double lo) { return lo < 3.7e9 ? Band::g24 : lo < 5.925e9 ? Band::g5 : Band::g6; }
 
 // The span an adapter takes part on, from its widest continuous and gapped spans (caps): the continuous
 // one if it is a step (5 MHz) at least, else the gapped one (it samples part of each step: a link that
@@ -43,12 +49,14 @@ struct Assignment {
   bool gapped = false;         // its span is gapped (PlanAdapter::gapped)
 };
 
-// Whether an adapter can take a share of stretches in this band (g24: 2.4 GHz): it tunes the band, and its
+// Whether an adapter can take a share of stretches in this band: it tunes the band, and its
 // span is at least the 5 MHz step (a narrower one leaves gaps).
 constexpr double kMinStepFs = 5e6; // the narrowest span a plan steps with
-inline bool can_take(const PlanAdapter &a, bool g24) { return a.fs >= kMinStepFs && (g24 ? a.has24 : a.has5); }
+inline bool can_take(const PlanAdapter &a, Band b) {
+  return a.fs >= kMinStepFs && (b == Band::g24 ? a.has24 : b == Band::g5 ? a.has5 : a.has6);
+}
 
-// stretches: [lo, hi] in whole Hz, ascending, not overlapping, all in one band (2.4 or 5 GHz). Adapters that cannot tune that
+// stretches: [lo, hi] in whole Hz, ascending, not overlapping, all in one band (band_of). Adapters that cannot tune that
 // band get nothing. Empty when no adapter can.
 std::vector<Assignment> plan(const std::vector<std::pair<double, double>> &stretches, const std::vector<PlanAdapter> &adapters);
 
@@ -59,7 +67,7 @@ std::vector<Assignment> plan(const std::vector<std::pair<double, double>> &stret
 // stay in the span's flat part (ch 36 + 40 on 40 MHz, ch 36 on 20 MHz).
 std::optional<Assignment> own_share(const std::vector<std::pair<double, double>> &stretches, const PlanAdapter &a);
 
-// The steps of one adapter (span fs) over one stretch [lo, hi]: the web UI's sweepPlan for one stretch.
-std::vector<double> centres_for(double lo, double hi, double fs);
+// The steps of one adapter (span fs; mt: an MT7922) over one stretch [lo, hi]: the web UI's sweepPlan for one stretch.
+std::vector<double> centres_for(double lo, double hi, double fs, bool mt = false);
 
 } // namespace studio

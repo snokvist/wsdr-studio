@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The channel axis shared by the band ruler and the spectral map: one range at a time (2.4 GHz, all
-// of 5 GHz, or a 5 GHz section), each channel equally wide, the other gaps between the UNII groups as
+// of 5 GHz, a 5 GHz section, or 6 GHz), each channel equally wide, the other gaps between the UNII groups as
 // short breaks. Channels 68-96 (between UNII-2 and UNII-2e) are no Wi-Fi channels but the radio
 // receives there, so they get cells too, marked as outside Wi-Fi.
 import type { Device } from './protocol';
-import { centre } from './channels';
-import { snap } from './util';
+import { centre, chName, type Band } from './channels';
+import { bandsOf, snap, tuneTop } from './util';
 
-export type Range = '2.4' | '5' | 'u12' | 'u2e' | 'u3';
+export type Range = '2.4' | '5' | 'u12' | 'u2e' | 'u3' | '6';
 // half: a cell's half-width (Hz); out: no Wi-Fi channels (receive only, nothing to join there)
 export type Group = { name: string; chans: number[]; half: number; out?: boolean };
 // A piece of the axis: frequencies f0..f1 drawn over units u0..u1 (one unit = one cell).
@@ -21,16 +21,23 @@ const OUT_HI: Group = { ...OUT, chans: OUT.chans.slice(4) };
 const U2E: Group = { name: 'UNII-2e', chans: [100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144], half: 10e6 };
 const U3: Group = { name: 'UNII-3', chans: [149, 153, 157, 161, 165], half: 10e6 };
 const U59: Group = { name: '5.9 GHz', chans: [169, 173, 177], half: 10e6 };
-// edge: the frequencies the range covers (the radio tunes 2.4 GHz and 5080-6165 MHz)
+const U5: Group = { name: 'UNII-5', chans: Array.from({ length: 24 }, (_, i) => 191 + 4 * i), half: 10e6 }; // (6 GHz 1-93: channels.ts)
+// edge: the frequencies the range covers (the radio tunes 2.4 GHz and 5080-6165 MHz, the MT7922 to 6440)
 export const RANGES: Record<Range, { label: string; title: string; groups: Group[]; edge: [number, number] }> = {
   '2.4': { label: '2.4 GHz', title: 'Channels 1–13 (2400–2483.5 MHz)', groups: [{ name: '', chans: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], half: 2.5e6 }], edge: [2400e6, 2490e6] },
-  '5': { label: '5 GHz', title: 'All 5 GHz channels', groups: [U1, U2, OUT, U2E, U3, U59], edge: [5080e6, 6165e6] },
+  '5': { label: '5 GHz', title: 'All 5 GHz channels', groups: [U1, U2, OUT, U2E, U3, U59], edge: [5080e6, 5925e6] },
   u12: { label: '36–80', title: 'Channels 36–80: UNII-1, UNII-2 and 68–80 (5150–5410 MHz)', groups: [U1, U2, OUT_LO], edge: [5080e6, 5410e6] },
   u2e: { label: '84–144', title: 'Channels 84–144: 84–96 and UNII-2e (5410–5730 MHz)', groups: [OUT_HI, U2E], edge: [5410e6, 5732.5e6] },
-  u3: { label: '149–177', title: 'Channels 149–177: UNII-3 and 5.9 GHz (5735–5895 MHz)', groups: [U3, U59], edge: [5732.5e6, 6165e6] },
+  u3: { label: '149–177', title: 'Channels 149–177: UNII-3 and 5.9 GHz (5735–5895 MHz)', groups: [U3, U59], edge: [5732.5e6, 5925e6] },
+  '6': { label: '6 GHz', title: 'Channels 1–93: UNII-5 (5945–6425 MHz)', groups: [U5], edge: [5925e6, 6460e6] },
 };
+// The ranges in the order shown, for an adapter's bands (also: one shown whatever they are)
+export const rangesFor = (bands: Band[], also?: Range): Range[] =>
+  (['2.4', '5', 'u12', 'u2e', 'u3', '6'] as Range[]).filter((r) => r === also || (r !== '2.4' && r !== '6') || bands.includes(r));
+// a range the adapter does not receive (2.4 GHz on an 8812EU, 6 GHz on all but the MT7922): all of 5 GHz instead
+export const heardRange = (r: Range, d: Device | undefined): Range => (rangesFor(bandsOf(d)).includes(r) ? r : '5');
 // the section a frequency is in (5 GHz: the one around it, not the whole band)
-export const rangeOf = (f: number): Range => (f < 3.7e9 ? '2.4' : f < 5410e6 ? 'u12' : f < 5732.5e6 ? 'u2e' : 'u3');
+export const rangeOf = (f: number): Range => (f < 3.7e9 ? '2.4' : f < 5410e6 ? 'u12' : f < 5732.5e6 ? 'u2e' : f < 5925e6 ? 'u3' : '6');
 const BREAK = 0.6; // units for a gap between groups (or a range edge), whatever its MHz
 
 // The axis of a range: groups at one unit per cell, gaps and edges as short breaks.
@@ -79,7 +86,7 @@ export const chansOf = (r: Range) => RANGES[r].groups.flatMap((g) => g.chans);
 export function stretchesOfChans(chans: number[]): [number, number][] {
   const picked = new Set(chans), stretches: [number, number][] = [];
   let open = false; // (the last cell was picked)
-  for (const g of [...RANGES['2.4'].groups, ...RANGES['5'].groups])
+  for (const g of [...RANGES['2.4'].groups, ...RANGES['5'].groups, ...RANGES['6'].groups])
     for (const c of g.chans) {
       if (!picked.has(c)) {
         open = false;
@@ -94,14 +101,16 @@ export function stretchesOfChans(chans: number[]): [number, number][] {
 }
 // Picked channels as text, runs of neighbouring cells joined: "36–48, 149"
 export function chanRuns(chans: number[]) {
-  const all = [...chansOf('2.4'), ...chansOf('5')], picked = new Set(chans), runs: [number, number][] = [];
-  let open = false;
-  for (const c of all) {
-    if (picked.has(c) && open) runs[runs.length - 1][1] = c;
-    else if (picked.has(c)) runs.push([c, c]);
-    open = picked.has(c);
+  const picked = new Set(chans), runs: [number, number][] = [];
+  for (const band of ['2.4', '5', '6'] as const) {
+    let open = false;
+    for (const c of chansOf(band)) {
+      if (picked.has(c) && open) runs[runs.length - 1][1] = c;
+      else if (picked.has(c)) runs.push([c, c]);
+      open = picked.has(c);
+    }
   }
-  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(', ');
+  return runs.map(([a, b]) => (a === b ? chName(a) : `${chName(a)}–${chName(b)}`)).join(', ');
 }
 // A range's channels as stretches (the Spectral Map sweeps these)
 export const stretchesOf = (range: Range) => stretchesOfChans(chansOf(range));
@@ -122,23 +131,25 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
   const step = Math.max(5e6, Math.floor((fs * 0.875) / 5e6) * 5e6);
   const stretches = stretchesOf(range);
   // 2.4 GHz: any span centres on any channel; 5 GHz: a 40 MHz span within 5090-6155 MHz, an 80 MHz
-  // one within 5110-6135 MHz
+  // one within 5110-6135 MHz; the MT7922: any within 5150-5850 or 5925-6440 MHz
+  const top = tuneTop(dev.pid), mt = bandsOf(dev).includes('6');
   const clamp = (c: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, c));
   const tunable = (c: number) =>
-    fs < 40e6 || c < 3.7e9 ? c : fs >= 80e6 ? clamp(c, 5110e6, 6135e6) : clamp(c, 5090e6, 6155e6);
+    c < 3.7e9 ? c : mt ? (c < 5887.5e6 ? clamp(c, 5150e6, 5850e6) : clamp(c, 5925e6, 6440e6))
+    : fs < 40e6 ? c : fs >= 80e6 ? clamp(c, 5110e6, 6135e6) : clamp(c, 5090e6, 6155e6);
   const centres: number[] = [];
   for (const [lo, hi] of stretches) {
     // the outer steps first, a MHz inside the span's flat part at the stretch's ends (its edge
     // channels heard whole) and snapped towards them, then the others spread evenly between them
     const m = fs >= 20e6 ? 1e6 : 0, a = lo + fs / 2 - m, b = hi - fs / 2 + m;
-    let first = snap(a), last = snap(b);
-    if (first > a && snap(first - 5e6) < first) first = snap(first - 5e6);
-    if (last < b && snap(last + 5e6) > last) last = snap(last + 5e6);
+    let first = snap(a, top), last = snap(b, top);
+    if (first > a && snap(first - 5e6, top) < first) first = snap(first - 5e6, top);
+    if (last < b && snap(last + 5e6, top) > last) last = snap(last + 5e6, top);
     first = tunable(first);
     last = tunable(last);
     const n = last > first ? Math.ceil((last - first) / step) + 1 : 1;
     for (let i = 0; i < n; i++) {
-      const c = n === 1 ? tunable(snap((lo + hi) / 2)) : i === 0 ? first : i === n - 1 ? last : tunable(snap(first + (i * (last - first)) / (n - 1)));
+      const c = n === 1 ? tunable(snap((lo + hi) / 2, top)) : i === 0 ? first : i === n - 1 ? last : tunable(snap(first + (i * (last - first)) / (n - 1), top));
       if (!centres.includes(c)) centres.push(c);
     }
   }

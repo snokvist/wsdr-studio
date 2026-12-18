@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Formatting, the tuning grid, adapter capabilities and the viewer's preferences.
 import type { Range } from './bands';
-import { centre, type Channel } from './channels';
+import { bandOfChan, type Band, type Channel } from './channels';
 import type { Device, Look, Rate } from './protocol';
 
 export const FFTS = [1024, 2048, 4096, 8192, 16384];
@@ -45,7 +45,7 @@ export const devTitle = (d: Device) =>
     : `${d.model} (${d.chip}), bus ${d.bus} port ${d.port}, ${d.speed_mbps} Mbit/s${d.controller ? `, host controller ${d.controller}` : ''}`;
 export const bytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 2)} GB` : `${(n / 1e6).toFixed(0)} MB`);
 export const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
-export const chanShort = (c: Channel) => `ch ${c.width === 40 ? c.ch + 2 : c.label}`;
+export const chanShort = (c: Channel) => `${c.band === '6' ? '6 GHz ' : ''}ch ${c.width === 40 ? c.ch + 2 : c.label}`;
 export const fmtDur = (s: number) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 60 ? `${Math.floor(s / 60)} min` : `${Math.max(0, Math.floor(s))} s`);
 export const fmtClock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 // The radio tunes 2.4 GHz channels 1-13 (2412-2472, 5 MHz apart) and 14 (2484), and 5 GHz in 5 MHz
@@ -61,12 +61,13 @@ export const snap = (f: number, top = 6165e6) => {
 };
 // The highest centre an adapter tunes: the MT7922 goes on into 6 GHz, to 6440 MHz
 export const tuneTop = (pid: number | undefined) => (pid === 0x0616 ? 6440e6 : 6165e6);
+// (5: all above 2.4 GHz, 6 GHz too: one front end as far as tuning goes)
 export const bandOf = (f: number): '2.4' | '5' => (f < 3.7e9 ? '2.4' : '5');
-export const bandOfChans = (c: number[]) => (c.length ? bandOf(centre(c[0])) : null); // (picked channels are on one band)
+export const bandOfChans = (c: number[]) => (c.length ? bandOfChan(c[0]) : null); // (picked channels are on one band)
 // The 8822C and 8822E: the same receive path (gapped wide spans, a centre notch in them)
 export const jaguar3 = (chip: string) => /8822[CE]/.test(chip);
-// The bands an adapter's front end receives (the 8812EU has no 2.4 GHz one); no adapter: both
-export const bandsOf = (d: Device | undefined): ('2.4' | '5')[] => d?.bands ?? ['2.4', '5'];
+// The bands an adapter's front end receives (the 8812EU has no 2.4 GHz one, the MT7922 has 6 GHz too); no adapter: 2.4 and 5
+export const bandsOf = (d: Device | undefined): Band[] => d?.bands ?? ['2.4', '5'];
 export const hears = (d: Device | undefined, f: number) => bandsOf(d).includes(bandOf(f));
 // The udev rule: self-contained, so it works from the AppImage; the same lines as wifi-sdr's tools/70-wsdr.rules
 // and the README (tests/udev.test.ts checks both). Its number sorts before 73-seat-late.rules, where uaccess

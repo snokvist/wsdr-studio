@@ -652,6 +652,7 @@ export function Station(p: {
   const tuneTo = (f: number) => { // the ‹ › buttons, the ruler: same snapping as a typed frequency
     if (locked) return;
     const t = snap(f, top);
+    if (f > t + 5e6) addBanner(`${sel?.model ?? 'This adapter'} tunes up to ${mhz(top, 0)} MHz`); // (a 6 GHz channel on the ruler)
     setFreqText(mhz(t, 3));
     if (Math.abs(t - cur.freq) < 1) return;
     lastSentFreq.current = t;

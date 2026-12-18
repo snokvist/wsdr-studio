@@ -8,12 +8,12 @@
 // on the same channels, the difference A − B. The adapters sweep by the planner (Plan: the hub shares the
 // picked channels between them, planner.h; PlanDrawer.tsx sets them); otherwise each stares where it was opened or left.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { RANGES, chanRuns, chansOf, fitRange, freqAt, pos, stretchesOfChans, sweepPlan, type Range } from './bands';
+import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor, stretchesOfChans, sweepPlan, type Range } from './bands';
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
-import { bandOfChans, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
+import { bandOfChans, bandsOf, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
 import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, merged, mergedFrom, mergedPeak, newStation, stationEvent, type Fit, type Station } from './fleetdata';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
@@ -438,7 +438,7 @@ export function BandView(p: {
       while (stream < 16 && (used.has(stream) || opening.current.has(stream))) stream++;
     }
     if (stream >= 16) return setNote('The fleet holds at most 14 of this PC\'s adapters');
-    const plan = sweepPlan(p.range, d, false);
+    const plan = sweepPlan(heardRange(p.range, d), d, false);
     if (!plan) return setNote(`${devLabel(d)}: cannot tune ${RANGES[p.range].label}`);
     opening.current.set(stream, k);
     try {
@@ -524,6 +524,8 @@ export function BandView(p: {
     p.setPlan({ who: Object.fromEntries(Object.entries(next).slice(-64)) }); // (the hub takes 64)
   };
   const fleet = stations.filter((x) => x.open);
+  // the ranges offered: 6 GHz only with an adapter that hears it (here, or on a node)
+  const ranges = rangesFor([...p.devices.map(bandsOf), ...fleet.map((x) => x.bands), ['2.4' as const]].flat(), p.range);
   // What the hub would do with these settings (a dry run of the same planner), while they are shown:
   // asked 200 ms after the last change, and of the answers only the newest counts (the step time
   // changes no share: the drawer works the revisit out itself)
@@ -633,7 +635,7 @@ export function BandView(p: {
         <span className="muted chlabel">{RANGES[p.range].title.replace(/^Channels [^:]*: /, '')}</span>
         <span className="spacer" />
         <div className="seg" role="group" aria-label="Range">
-          {(['2.4', '5', 'u12', 'u2e', 'u3'] as Range[]).map((r) => (
+          {ranges.map((r) => (
             <button key={r} className={r === p.range ? 'on' : ''} aria-pressed={r === p.range} onClick={() => p.setRange(r)} title={RANGES[r].title}>
               {RANGES[r].label}
             </button>
@@ -680,7 +682,7 @@ export function BandView(p: {
         </div>
       )}
       {drawer && (
-        <PlanDrawer rows={planRows} sel={Array.isArray(who[planRow]) ? planRow : ''} setSel={setPlanRow} setChans={setChansOf}
+        <PlanDrawer rows={planRows} sel={Array.isArray(who[planRow]) ? planRow : ''} setSel={setPlanRow} setChans={setChansOf} presets={ranges}
           drop={(m) => setMode(m, 'split')} add={(m) => setMode(m, 'own')} splitN={onSplit}
           adds={fleet.filter((x) => x.mac && modeOf(x.mac) === 'split').map((x) => ({ key: x.mac, label: x.label, colour: colourOf(x) }))}
           under={under} period={p.period} setPeriod={p.setPeriod}

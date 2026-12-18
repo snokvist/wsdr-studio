@@ -7,7 +7,9 @@ test('coverage: per band, snapped out to 10 MHz, within the band', () => {
   assert.deepEqual(coverage([]), []);
   assert.deepEqual(coverage([[5150, 5490], [5470, 5850]]), [[5150, 5850]]);
   assert.deepEqual(coverage([[5153, 5847]]), [[5150, 5850]]);
-  assert.deepEqual(coverage([[2401, 2489], [5080, 6165]]), [[2400, 2490], [5080, 6165]]);
+  assert.deepEqual(coverage([[2401, 2489], [5080, 5900]]), [[2400, 2490], [5080, 5900]]);
+  assert.deepEqual(coverage([[5170, 5895], [5945, 6425]]), [[5170, 5900], [5940, 6430]]); // (6 GHz: a part of its own)
+  assert.deepEqual(coverage([[5900, 5940]]), [[5900, 5925], [5925, 5940]]); // (across the edge between them)
   assert.deepEqual(coverage([[5000, 5100]]), [[5080, 5100]]); // (below what the radio tunes: cut at the band's edge)
   assert.deepEqual(coverage([[3000, 4000]]), []); // (between the bands: nothing)
 });
@@ -35,7 +37,7 @@ test('makeAxis: two ranges, each MHz the same width, a break between', () => {
 });
 
 test('makeAxis: nothing covered shows 5 GHz', () => {
-  assert.deepEqual(makeAxis([]).parts.map((p) => [p.a, p.b]), [[5080, 6165]]);
+  assert.deepEqual(makeAxis([]).parts.map((p) => [p.a, p.b]), [[5080, 5925]]);
 });
 
 test('sameRanges', () => {

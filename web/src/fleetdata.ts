@@ -8,6 +8,7 @@
 // elsewhere). A MHz's value is the power in that MHz (its bins summed, so adapters with other bin widths
 // agree) with the adapter's fixed gain taken off: dB per MHz at the input, comparable between adapters to
 // within their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
+import type { Band } from './channels';
 import type { Row } from './protocol';
 import { chipNotchHalf, jaguar3 } from './util';
 
@@ -23,7 +24,7 @@ const ROW_MAX_MS = 100;
 export type Station = {
   stream: number; label: string; detail: string; mac: string; open: boolean;
   name: string; // short: its node's name, else the end of its MAC (two of a kind told apart)
-  bands: string[]; // what its front end receives (caps; the 8812EU: 5 GHz only)
+  bands: Band[]; // what its front end receives (caps; the 8812EU: 5 GHz only)
   key: string; // this PC's adapter: its bus-port ('' on a node)
   node: string; // the node it is on ('' on this PC)
   detached: boolean; // its adapter left (it is on no node now)

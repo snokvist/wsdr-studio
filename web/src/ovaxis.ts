@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The overview's frequency axis (Overview.tsx): it covers only what runs. Per band the radio tunes (2.4
-// GHz, 5080-6165 MHz: bands.ts), from the lowest to the highest MHz heard or planned there, each MHz the
-// same width (a part of it not swept shows as such); between the two bands a short break. All in MHz.
+// GHz, 5080-5925 and 5925-6460 MHz: bands.ts), from the lowest to the highest MHz heard or planned there, each MHz the
+// same width (a part of it not swept shows as such); between two bands a short break. All in MHz.
 import { RANGES } from './bands';
 
-export const BANDS: [number, number][] = [RANGES['2.4'].edge, RANGES['5'].edge].map(([a, b]) => [a / 1e6, b / 1e6]);
+export const BANDS: [number, number][] = [RANGES['2.4'].edge, RANGES['5'].edge, RANGES['6'].edge].map(([a, b]) => [a / 1e6, b / 1e6]);
 export const BREAK = 0.012; // the break between two parts: a share of the width
 const SNAP = 10; // an extent's ends go out to whole 10 MHz (the axis stays put while a sweep fills its range)
 

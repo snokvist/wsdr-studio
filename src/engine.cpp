@@ -72,6 +72,10 @@ int paths_from(const json &c) {
 }
 // The highest frequency a command may ask for: the MT7922 also has 6 GHz, up to 6440 MHz
 double max_freq(bool mt) { return mt ? 6.44e9 : 6.2e9; }
+// What an adapter's front end receives (caps, devices)
+json bands_json(bool five_only, bool mt) {
+  return five_only ? json::array({"5"}) : mt ? json::array({"2.4", "5", "6"}) : json::array({"2.4", "5"});
+}
 const char *paths_name(int p) { return p == 2 ? "b" : p == 3 ? "ab" : "a"; }
 // The frequency must lie in the band the radio captures around the centre it tunes for it. Outside,
 // e.g. 5.0 GHz (the radio sits at 5080 MHz) or 5182 MHz at 2.5 MS/s, the view would show another
@@ -890,7 +894,7 @@ json Engine::caps() const {
     j["adapter"] = _adapter;
     j["mac"] = _caps.mac; // the adapter's efuse MAC: who it is wherever it is plugged ("" if unread)
     j["pid"] = _caps.pid;
-    j["bands"] = _five_ghz_only ? json::array({"5"}) : json::array({"2.4", "5"}); // (what its front end receives)
+    j["bands"] = bands_json(_five_ghz_only, _mt);
     j["bus"] = _open_bus;
     j["port"] = _open_port;
     j["chip"] = _caps.chip;
@@ -971,7 +975,7 @@ json Engine::devices_json(const std::vector<DeviceInfo> &d) {
                    {"speed_mbps", x.speed_mbps}, {"controller", x.controller}, {"driver", x.driver},
                    {"can_open", x.can_open}, {"max_msps", x.max_msps}, {"gapped_msps", x.gapped_msps},
                    {"min_msps", x.min_msps},
-                   {"bands", x.five_ghz_only ? json::array({"5"}) : json::array({"2.4", "5"})}});
+                   {"bands", bands_json(x.five_ghz_only, x.pid == wsdr::kPidMt7922)}});
   return {{"type", "devices"}, {"devices", arr}};
 }
 
