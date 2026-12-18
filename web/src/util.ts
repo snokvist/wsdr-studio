@@ -12,7 +12,7 @@ export const contMsps = (d: Device) => (d.pid === 0xb812 && d.speed_mbps < 5000 
 // What an adapter offers before Start (after Start the backend's caps say it).
 export const ratesFor = (d: Device | undefined, offsetTuning: boolean): Rate[] =>
   d
-    ? RATES.filter((r) => r.fs <= contMsps(d) * 1e6 || r.fs <= (d.gapped_msps ?? 0) * 1e6).map((r) => {
+    ? RATES.filter((r) => (r.fs <= contMsps(d) * 1e6 || r.fs <= (d.gapped_msps ?? 0) * 1e6) && r.fs >= (d.min_msps ?? 0) * 1e6).map((r) => {
         const gapped = r.fs > contMsps(d) * 1e6;
         // as the backend: with offset tuning the 8812CU's 10/20 MHz gapped views come from a 40 MHz capture
         return { ...r, gapped, hw_fs: gapped && offsetTuning && jaguar3(d.chip) && r.fs <= 20e6 ? 40e6 : r.fs };
