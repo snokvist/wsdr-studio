@@ -139,7 +139,8 @@ export function stationEvent(s: Station, e: any) {
     s.node = e.node ?? '';
     s.detached = !e.open && !!e.detached;
     s.mac = e.mac ?? s.mac;
-    s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
+    // (closed, its caps say none: it keeps them, what it heard is still shown; a node of before caps had bands: the 8812EU)
+    if (e.open) s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']);
     s.cu = jaguar3(e.chip ?? '');
     s.usb3 = !!e.superspeed;
     s.shipUs = e.ship_us ?? 0;
