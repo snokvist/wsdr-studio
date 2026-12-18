@@ -58,13 +58,13 @@ struct MacFields {
   } vendor;
   bool beacon = false;   // a beacon or probe response: bssid, ssid, channel
   std::string ssid;      // as sent (UTF-8 checked; empty: hidden network)
-  int channel = 0;       // from its DS parameter set (0: none)
+  int channel = 0;       // its primary channel, as the beacon says (0: it does not; 6 GHz: 190 higher, 191 is channel 1)
 };
 
 struct Frame : MacFields {
   double t = 0;          // start (s), on the clock of the samples fed in
   double centre_hz = 0;  // the 20 MHz channel it was decoded on (40 MHz: the pair's centre)
-  int bw_mhz = 20;       // 20, or 40 when its preamble is duplicated on the paired channel (5 GHz)
+  int bw_mhz = 20;       // 20, or 40 when its preamble is duplicated on the paired channel
   char fmt = 'L';        // 'L' legacy OFDM, 'H' HT (802.11n), 'V' VHT (802.11ac), 'X' HE/EHT (802.11ax/be), 'B' 802.11b DSSS/CCK
   int rate_mbps = 0;     // L-SIG rate (HT/VHT frames carry 6 here); 802.11b: 1, 2, 5 (5.5) or 11
   int length = 0;        // L-SIG length (bytes)

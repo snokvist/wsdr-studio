@@ -391,6 +391,11 @@ void parse_mac(const std::vector<uint8_t> &by, Frame &f) {
         f.channel = by[p + 2];
       else if (id == 61 && l >= 1 && !f.channel) // HT operation: its primary channel (5 GHz beacons)
         f.channel = by[p + 2];
+      else if (id == 255 && l >= 7 && by[p + 2] == 36 && (by[p + 5] & 0x02)) { // HE operation with its 6 GHz part: the primary channel there
+        const size_t at = 7 + (by[p + 4] & 0x40 ? 3 : 0) + (by[p + 4] & 0x80 ? 1 : 0); // (after the VHT and co-hosted parts)
+        if (at < l)
+          f.channel = 190 + by[p + 2 + at];
+      }
       p += 2 + l;
     }
   }
@@ -408,10 +413,12 @@ std::vector<double> channels() {
     c.push_back((5000 + 5 * n) * 1e6);
   for (int n = 149; n <= 177; n += 4)
     c.push_back((5000 + 5 * n) * 1e6);
+  for (int n = 191; n <= 283; n += 4) // 6 GHz channels 1-93, numbered 190 higher (web channels.ts)
+    c.push_back((5000 + 5 * n) * 1e6);
   return c;
 }
 
-// The other half of a 5 GHz 40 MHz channel (0 = none).
+// The other half of a 5 or 6 GHz 40 MHz channel (0 = none; 6 GHz pairs 1 + 5, 9 + 13, ... fall in step with 149).
 double partner(double c) {
   if (c < 5e9)
     return 0;

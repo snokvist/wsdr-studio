@@ -191,7 +191,8 @@ The window needs at least 1280 × 720.
   centre (white legacy, magenta 11n, lavender 11ac, pale yellow 11b); hover the waterfall for what was
   there. Nothing is transmitted; it costs about a
   third to half of a CPU core at 40 MS/s. Very weak frames get no mark; 802.11b frames need the long
-  preamble (most beacons have it) and are read whole at 1 and 2 Mb/s.
+  preamble (most beacons have it) and are read whole at 1 and 2 Mb/s. At 6 GHz (an MT7922) it searches
+  channels 1–93.
   Frames sent at 6 Mb/s (beacons, ACKs, RTS/CTS), and 802.11b frames at 1 or 2 Mb/s, are decoded
   whole when the signal allows: the band
   ruler then names the networks heard on each channel (from their beacons), and the hover names who
