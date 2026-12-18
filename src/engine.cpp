@@ -70,18 +70,21 @@ int paths_from(const json &c) {
   if (s == "ab") return 3;
   throw CmdError("bad_request", "paths must be \"a\", \"b\" or \"ab\"");
 }
+// The highest frequency a command may ask for: the MT7922 also has 6 GHz, up to 6440 MHz
+double max_freq(bool mt) { return mt ? 6.44e9 : 6.2e9; }
 const char *paths_name(int p) { return p == 2 ? "b" : p == 3 ? "ab" : "a"; }
 // The frequency must lie in the band the radio captures around the centre it tunes for it. Outside,
 // e.g. 5.0 GHz (the radio sits at 5080 MHz) or 5182 MHz at 2.5 MS/s, the view would show another
 // frequency under this one's name. hw: the radio's settings as the Receiver takes them (normalized():
 // a rate the link does not carry is clamped first). Empty: in reach.
-std::string reach_error(const wsdr::RxSettings &hw, bool cu) {
+std::string reach_error(const wsdr::RxSettings &hw, const wsdr::RxCaps &caps) {
   using R = wsdr::Receiver;
-  if (R::in_reach(hw, cu))
+  const bool cu = caps.cu, mt = caps.pid == wsdr::kPidMt7922;
+  if (R::in_reach(hw, cu, mt))
     return {};
   char m[160];
   std::snprintf(m, sizeof m, "%.3f MHz is out of reach at this span: the radio would centre at %.0f MHz and capture "
-                "+-%.2f MHz", hw.freq / 1e6, R::centre_for(hw, cu) / 1e6, R::rate_of(hw.rate_sel) / 2e6);
+                "+-%.2f MHz", hw.freq / 1e6, R::centre_for(hw, cu, mt) / 1e6, R::rate_of(hw.rate_sel) / 2e6);
   return m;
 }
 } // namespace
@@ -261,7 +264,7 @@ json Engine::run(const json &c) {
     const wsdr::RxSettings s = parse_set(c, offset);
     const bool was_offset = offset ? _offset_tuning.exchange(*offset) : _offset_tuning.load();
     const wsdr::RxSettings hw = hw_for(s);
-    if (const std::string e = reach_error(r->normalized(hw), r->caps().cu); !e.empty()) {
+    if (const std::string e = reach_error(r->normalized(hw), r->caps()); !e.empty()) {
       _offset_tuning = was_offset; // (a refused set changes nothing)
       throw CmdError("bad_request", e);
     }
@@ -333,7 +336,7 @@ json Engine::run(const json &c) {
     for (const double f : centres) { // (each passes set's checks: range, 5 GHz-only adapters, reach)
       sc["freq"] = f;
       s = parse_set(sc, offset);
-      if (const std::string e = reach_error(r->normalized(s), r->caps().cu); !e.empty())
+      if (const std::string e = reach_error(r->normalized(s), r->caps()); !e.empty())
         throw CmdError("bad_request", e);
     }
     s.freq = centres[0];
@@ -375,13 +378,13 @@ json Engine::run(const json &c) {
     Tap *t = tap(c["kind"].get<std::string>());
     if (!t)
       throw CmdError("bad_request", "no tap of kind " + c["kind"].get<std::string>());
-    const double f = num(c, "freq", 0, 6.2e9);
+    const double f = num(c, "freq", 0, max_freq(true));
     if (f > 0) {
       const auto r = rx();
       if (!r || !r->is_open())
         throw CmdError("closed", "no adapter open");
       if (f < 2.3e9)
-        throw CmdError("bad_request", "freq must be 0 or 2.3-6.2 GHz");
+        throw CmdError("bad_request", "freq must be 0 or 2.3-6.44 GHz");
     }
     if (f == 0 && c.contains("watch")) { // stop that watch, unless another has replaced it meanwhile
       if (!c["watch"].is_number_unsigned())
@@ -560,7 +563,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
     _cb.event(caps());
   }
   wsdr::RxSettings s;
-  s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, 6.2e9) : 5180e6;
+  s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, max_freq(pid == wsdr::kPidMt7922)) : 5180e6;
   s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", 0, 5)
                                        : (wsdr::jaguar3_pid(pid) ? 4 : pid == wsdr::kPidMt7922 ? 1 : 2);
   int bus = c.contains("bus") ? integer(c, "bus", 0, 255) : -1;
@@ -670,6 +673,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   {
     std::lock_guard<std::mutex> l(_sm);
     _cu = wsdr::jaguar3_pid(pid);
+    _mt = pid == wsdr::kPidMt7922;
     _five_ghz_only = dev.five_ghz_only;
   }
   if (!_claims->take(key(bus, port), _slot)) // its bus may have changed (USB 3 switch)
@@ -684,7 +688,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
     fail("bringup", std::string("bring-up failed: ") + e.what());
   }
   // (only now: the rate the link carries, and so the span, is known once the adapter is up)
-  if (const std::string e = reach_error(r->settings(), r->caps().cu); !e.empty()) {
+  if (const std::string e = reach_error(r->settings(), r->caps()); !e.empty()) {
     r->close();
     fail("bad_request", e);
   }
@@ -755,12 +759,14 @@ void Engine::close_adapter(const std::string &why) {
 // offset_tuning goes to `offset`). Throws on a bad field; changes nothing.
 wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) const {
   wsdr::RxSettings s;
+  bool mt;
   {
     std::lock_guard<std::mutex> l(_sm);
     s = _view;
+    mt = _mt;
   }
   if (c.contains("freq")) {
-    s.freq = num(c, "freq", 2.3e9, 6.2e9);
+    s.freq = num(c, "freq", 2.3e9, max_freq(mt));
     bool five;
     {
       std::lock_guard<std::mutex> l(_sm);
@@ -832,14 +838,15 @@ void Engine::set_view(const wsdr::RxSettings &view, const wsdr::RxSettings &hw) 
     std::lock_guard<std::mutex> l(_sm);
     _view = offset ? view : hw; // not offset: the radio's own (clamped) settings are the view
   }
-  bool cu;
+  bool cu, mt;
   {
     std::lock_guard<std::mutex> l(_sm);
+    mt = _mt;
     cu = _cu; // (_caps is set once the receiver is open: after this, at a Start)
   }
   const int w = wsdr::Receiver::width_of(hw, cu);
   Crop c;
-  c.hw_centre = wsdr::Receiver::centre_of(wsdr::Receiver::channel_for(hw.freq, w));
+  c.hw_centre = wsdr::Receiver::centre_of(wsdr::Receiver::channel_for(hw.freq, w, mt));
   c.hw_fs = wsdr::Receiver::rate_of(hw.rate_sel);
   if (offset) {
     const double half = wsdr::Receiver::rate_of(view.rate_sel) / 2;
@@ -920,17 +927,18 @@ json Engine::status() const {
     if (st.step >= 0)
       j["rx"]["sweep"] = {{"step", st.step}, {"pass", st.pass}};
     wsdr::RxSettings v;
-    bool cu;
+    bool cu, mt;
     {
       std::lock_guard<std::mutex> l(_sm);
       v = _view;
+      mt = _mt;
       cu = _cu;
     }
     const wsdr::RxSettings hw = hw_for(v);
     if (hw.freq != v.freq || hw.rate_sel != v.rate_sel) { // offset-tuned: report the view, and the radio
       j["rx"]["offset"] = true;
       const int w = wsdr::Receiver::width_of(hw, cu); // the radio's settings (not the run still ending)
-      j["rx"]["hw_centre"] = wsdr::Receiver::centre_of(wsdr::Receiver::channel_for(hw.freq, w));
+      j["rx"]["hw_centre"] = wsdr::Receiver::centre_of(wsdr::Receiver::channel_for(hw.freq, w, mt));
       j["rx"]["hw_fs"] = wsdr::Receiver::rate_of(hw.rate_sel);
       j["rx"]["centre"] = v.freq;
       j["rx"]["fs"] = wsdr::Receiver::rate_of(v.rate_sel);

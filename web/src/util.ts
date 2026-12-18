@@ -51,13 +51,16 @@ export const fmtClock = (s: number) => `${String(Math.floor(s / 60)).padStart(2,
 // The radio tunes 2.4 GHz channels 1-13 (2412-2472, 5 MHz apart) and 14 (2484), and 5 GHz in 5 MHz
 // steps from 5080 to 6165 MHz. The nearest tunable centre:
 // (At a 40 MHz span a 5 GHz centre stays within 5090-6155 MHz; the request stays and is marked.)
-export const snap = (f: number) => {
+// top: the adapter's highest centre (tuneTop)
+export const snap = (f: number, top = 6165e6) => {
   if (f < 3.7e9) {
     if (f > 2478e6) return 2484e6;
     return 2412e6 + Math.min(12, Math.max(0, Math.round((f - 2412e6) / 5e6))) * 5e6;
   }
-  return Math.min(6165e6, Math.max(5080e6, Math.round(f / 5e6) * 5e6));
+  return Math.min(top, Math.max(5080e6, Math.round(f / 5e6) * 5e6));
 };
+// The highest centre an adapter tunes: the MT7922 goes on into 6 GHz, to 6440 MHz
+export const tuneTop = (pid: number | undefined) => (pid === 0x0616 ? 6440e6 : 6165e6);
 export const bandOf = (f: number): '2.4' | '5' => (f < 3.7e9 ? '2.4' : '5');
 export const bandOfChans = (c: number[]) => (c.length ? bandOf(centre(c[0])) : null); // (picked channels are on one band)
 // The 8822C and 8822E: the same receive path (gapped wide spans, a centre notch in them)

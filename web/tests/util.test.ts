@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dbStep, loadPrefs } from '../src/util';
+import { dbStep, loadPrefs, snap, tuneTop } from '../src/util';
 
 test('dB label step: 5 or 10 dB with room, coarser on a short plot, never wider than the span', () => {
   assert.equal(dbStep(55, 400), 5);   // a tall plot: 5 dB
@@ -20,4 +20,13 @@ test('preferences: the old "Mark signals" switch becomes Look for (on: All)', ()
     assert.ok(!('wifiMarks' in p));
   }
   delete g.window;
+});
+
+test('the tuning grid ends at 6165 MHz, on the MT7922 at 6440 MHz', () => {
+  assert.equal(snap(6300e6), 6165e6);
+  for (const pid of [undefined, 0xb812, 0xc812, 0xa81a]) assert.equal(snap(6500e6, tuneTop(pid)), 6165e6);
+  assert.equal(snap(6301e6, tuneTop(0x0616)), 6300e6);
+  assert.equal(snap(6500e6, tuneTop(0x0616)), 6440e6);
+  assert.equal(snap(5181e6, tuneTop(0x0616)), 5180e6); // below: the same grid
+  assert.equal(snap(2480e6, tuneTop(0x0616)), 2484e6);
 });
