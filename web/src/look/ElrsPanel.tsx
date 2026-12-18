@@ -3,7 +3,7 @@
 // sticks, switches, telemetry, link figures and hop channels; before any is found, why (stopped, not on 2.4 GHz, a span
 // that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second.
 import { Fragment, useEffect, useId, useState } from 'react';
-import { SLOT_NAME, mhz, spanLabel } from '../util';
+import { SLOT_NAME, mhz, searched, spanLabel } from '../util';
 import { LINK_COLOUR, type ElrsLink } from './elrs';
 import type { LookPanelProps, LookView } from './index';
 
@@ -63,7 +63,7 @@ export function ElrsPanel(p: LookPanelProps) {
 
   // the views that run, those on 2.4 GHz, and those searched (a continuous 20, 40 or 80 MHz span)
   const open = p.views.filter((v) => v.open), on24 = open.filter((v) => v.centre < 3.7e9);
-  const heard = on24.filter((v) => !v.gapped && [20e6, 40e6, 80e6].includes(v.fs));
+  const heard = on24.filter((v) => searched('elrs', v.fs, v.gapped));
   const cells = Array.from({ length: 80 }, (_, k) => heard.some((v) => inSpan(v, k)));
   const covered = cells.filter(Boolean).length;
   const count = (v: LookView) => cells.filter((_, k) => inSpan(v, k)).length;

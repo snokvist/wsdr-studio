@@ -180,7 +180,7 @@ The window needs at least 1280 × 720.
   "Gapped N MHz steps" (8812CU: 40 MHz; 8812BU: 80 MHz) takes fewer, wider steps:
   all of 5 GHz in 11 steps of 80 MHz (~3.2 s a sweep) instead of 21 of 40 MHz (~6 s), but only part
   of each listen is sampled.
-- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans): what the app searches the samples
+- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans; ELRS also 80): what the app searches the samples
   for. **Off**: nothing. **All**: Wi-Fi frames and the other signals below. **Wi-Fi** and **Analog**:
   that family alone (only it is searched for and marked). **ELRS**: ExpressLRS links, with a panel
   of their own (next item). Not in Sweep or Fleet. On a span that is not searched the top bar says

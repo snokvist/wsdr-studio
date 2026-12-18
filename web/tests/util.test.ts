@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dbStep, loadPrefs, snap, tuneTop } from '../src/util';
+import { dbStep, loadPrefs, searched, snap, tuneTop } from '../src/util';
 
 test('dB label step: 5 or 10 dB with room, coarser on a short plot, never wider than the span', () => {
   assert.equal(dbStep(55, 400), 5);   // a tall plot: 5 dB
@@ -29,4 +29,9 @@ test('the tuning grid ends at 6165 MHz, on the MT7922 at 6440 MHz', () => {
   assert.equal(snap(6500e6, tuneTop(0x0616)), 6440e6);
   assert.equal(snap(5181e6, tuneTop(0x0616)), 5180e6); // below: the same grid
   assert.equal(snap(2480e6, tuneTop(0x0616)), 2484e6);
+});
+
+test('spans searched: 20 and 40 MHz, for ELRS also 80, never a gapped one', () => {
+  for (const fs of [20e6, 40e6]) assert.ok(searched('wifi', fs, false) && searched('elrs', fs, false) && !searched('elrs', fs, true));
+  assert.deepEqual([searched('elrs', 80e6, false), searched('all', 80e6, false), searched('elrs', 10e6, false)], [true, false, false]);
 });
