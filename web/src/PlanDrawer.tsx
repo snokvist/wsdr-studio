@@ -7,7 +7,7 @@
 // Which adapters split, go on their own or sit out is also set in the Fleet table below.
 import { Fragment } from 'react';
 import { RANGES, chanRuns, chansOf, type Range } from './bands';
-import { chName } from './channels';
+import { centre, chName } from './channels';
 import { bandOfChans } from './util';
 import { Seg } from './ui';
 
@@ -56,7 +56,9 @@ export function PlanDrawer(p: {
     if (!v.able) return p.splitN ? `No adapter on split hears ${bandOfChans(split.chans)} GHz` : 'No adapter left on split: the shared channels are not swept';
     if (!shared.length) return 'The adapters on split cannot cover the shared channels';
     const n = shared.length, idle = v.able > n ? ` · ${v.able - n} idle` : '';
-    return `Split: ${n} adapter${n > 1 ? 's' : ''} · ${steps} step${steps > 1 ? 's' : ''} each · each MHz revisited every ${revisit(p.period)}${idle}`;
+    // (past what these adapters tune: ch 177 with only an MT7922)
+    const deaf = split.chans.filter((c) => !shared.some((a) => centre(c) >= a.lo && centre(c) <= a.hi));
+    return `Split: ${n} adapter${n > 1 ? 's' : ''} · ${steps} step${steps > 1 ? 's' : ''} each · each MHz revisited every ${revisit(p.period)}${idle}${deaf.length ? ` · ch ${chanRuns(deaf)} not heard` : ''}`;
   })();
   const groups = RANGES[band].groups;
   // the grid's columns: the row's name, then each group's cells (a narrow gap between groups), then ×

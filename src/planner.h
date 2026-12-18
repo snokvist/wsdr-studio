@@ -44,7 +44,7 @@ struct Assignment {
   int stream = 0;
   int rate_sel = 1;            // 80 MHz / 2^rate_sel = fs
   double fs = 0;
-  double lo = 0, hi = 0;       // its share of the range (Hz)
+  double lo = 0, hi = 0;       // its share of the range, as far as it hears it (Hz)
   std::vector<double> centres; // its steps, in order
   bool gapped = false;         // its span is gapped (PlanAdapter::gapped)
 };

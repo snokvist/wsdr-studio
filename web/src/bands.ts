@@ -134,8 +134,8 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
   // one within 5110-6135 MHz; the MT7922: any within 5150-5850 or 5925-6440 MHz
   const top = tuneTop(dev.pid), mt = bandsOf(dev).includes('6');
   const clamp = (c: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, c));
-  const tunable = (c: number) =>
-    c < 3.7e9 ? c : mt ? (c < 5887.5e6 ? clamp(c, 5150e6, 5850e6) : clamp(c, 5925e6, 6440e6))
+  const tunable = (c: number, lo: number) => // (lo: the stretch's, for its band)
+    c < 3.7e9 ? c : mt ? (lo < 5925e6 ? clamp(c, 5150e6, 5850e6) : clamp(c, 5925e6, 6440e6))
     : fs < 40e6 ? c : fs >= 80e6 ? clamp(c, 5110e6, 6135e6) : clamp(c, 5090e6, 6155e6);
   const centres: number[] = [];
   for (const [lo, hi] of stretches) {
@@ -145,11 +145,11 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
     let first = snap(a, top), last = snap(b, top);
     if (first > a && snap(first - 5e6, top) < first) first = snap(first - 5e6, top);
     if (last < b && snap(last + 5e6, top) > last) last = snap(last + 5e6, top);
-    first = tunable(first);
-    last = tunable(last);
+    first = tunable(first, lo);
+    last = tunable(last, lo);
     const n = last > first ? Math.ceil((last - first) / step) + 1 : 1;
     for (let i = 0; i < n; i++) {
-      const c = n === 1 ? tunable(snap((lo + hi) / 2, top)) : i === 0 ? first : i === n - 1 ? last : tunable(snap(first + (i * (last - first)) / (n - 1), top));
+      const c = n === 1 ? tunable(snap((lo + hi) / 2, top), lo) : i === 0 ? first : i === n - 1 ? last : tunable(snap(first + (i * (last - first)) / (n - 1), top), lo);
       if (!centres.includes(c)) centres.push(c);
     }
   }
