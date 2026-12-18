@@ -62,7 +62,7 @@ public:
     double cfo_hz = 0;       // the burst's carrier against f_off_hz
     float sharp = 0;         // the weakest payload symbol's peak, as its share of that symbol's spectrum
   };
-  Demod(const Mode &m, double fs); // fs: 20 or 40 MS/s (a multiple of 5); throws std::invalid_argument
+  Demod(const Mode &m, double fs); // fs: 20, 40 or 80 MS/s (a multiple of 5); throws std::invalid_argument
   ~Demod();
   Demod(const Demod &) = delete;
   Demod &operator=(const Demod &) = delete;
@@ -101,7 +101,7 @@ public:
   ~Scanner();
   Scanner(const Scanner &) = delete;
   Scanner &operator=(const Scanner &) = delete;
-  // fs: 20 or 40 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
+  // fs: 20, 40 or 80 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
   void reset(double fs, double centre_hz);
   // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
   void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out);

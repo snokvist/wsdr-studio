@@ -2814,7 +2814,7 @@ static void test_elrs() {
   }
 }
 
-// The scanner (elrs.h): two made links hopping in one 40 MHz span, a 250 Hz one and a 50 Hz one, in noise and
+// The scanner (elrs.h): two made links hopping in one span, a 250 Hz one and a 50 Hz one, in noise and
 // under a wideband burst
 static void elrs_packet(uint8_t b[studio::elrs::kBytes], int type, const int ch[4], uint8_t sw, uint16_t seed) {
   using namespace studio::elrs;
@@ -2829,17 +2829,18 @@ static void elrs_packet(uint8_t b[studio::elrs::kBytes], int type, const int ch[
   set_crc(b, seed);
 }
 
-static void test_elrs_scanner() {
+static void test_elrs_scanner(double fs, double centre, int channels) {
   using namespace studio::elrs;
-  const double fs = 40e6, centre = 2440e6, secs = 0.45;
+  const double secs = 0.45;
   std::vector<std::complex<float>> x(static_cast<size_t>(secs * fs));
   {
     std::mt19937 rng(3);
-    std::normal_distribution<float> g(0, 0.2f); // a burst of amplitude 1: 28 dB over the noise in its channel
+    const float per = static_cast<float>(std::sqrt(fs / 40e6)); // (the same noise in a channel at any rate)
+    std::normal_distribution<float> g(0, 0.2f * per); // a burst of amplitude 1: 28 dB over the noise in its channel
     for (auto &v : x)
       v = {g(rng), g(rng)};
-    // a 20 MHz wide burst, 10 dB over a link's bursts, for 3 ms (a Wi-Fi frame: what is under it is lost)
-    std::normal_distribution<float> wide(0, 2.2f);
+    // a burst over the whole span, 10 dB over a link's bursts, for 3 ms (a Wi-Fi frame: what is under it is lost)
+    std::normal_distribution<float> wide(0, 2.2f * per);
     for (size_t i = static_cast<size_t>(0.2 * fs); i < static_cast<size_t>(0.203 * fs); i++)
       x[i] += std::complex<float>(wide(rng), wide(rng));
   }
@@ -2856,7 +2857,7 @@ static void test_elrs_scanner() {
     double mhz = 0;
     for (int k = 0; t0 + k / static_cast<double>(rate) + m.burst_s() + 1e-3 < secs; k++) {
       if (k % m.hop_every == 0)
-        mhz = 2400.4 + static_cast<int>(hop() % 80); // (about half of them outside this span)
+        mhz = 2400.4 + static_cast<int>(hop() % 80); // (at 40 MHz about half of them outside this span)
       const double t = t0 + k / static_cast<double>(rate), off = mhz * 1e6 - centre;
       if (std::abs(off) > fs / 2 - 1e6)
         continue;
@@ -2878,7 +2879,7 @@ static void test_elrs_scanner() {
   link(50, seedB, 0.0123, 0.7f);
   Scanner sc;
   sc.reset(fs, centre);
-  CHECK(sc.channels() == 40); // 2420.4 .. 2459.4
+  CHECK(sc.channels() == channels);
   std::vector<studio::elrs::Packet> got;
   for (size_t i = 0; i < x.size(); i += 8192) {
     const size_t n = std::min<size_t>(8192, x.size() - i);
@@ -2907,7 +2908,7 @@ static void test_elrs_scanner() {
   // all of them but each link's first two (a link from its third packet), what the wide burst and the other
   // link's bursts on the same or the next channel cover, and what starts before the floors have settled
   CHECK(sentA > 40 && nA >= sentA - 8);
-  CHECK(sentB > 8 && nB >= sentB - 3);
+  CHECK(sentB > 8 && nB >= sentB - (channels > 40 ? 4 : 3));
   CHECK(sc.missed(250) >= 2 && sc.missed(250) <= 10 && sc.missed(50) >= 2 && sc.missed(50) <= 5 && sc.missed(150) == 0);
   // a hole in the samples: the links stay known, the next packet counts at once
   {
@@ -2989,7 +2990,8 @@ int main(int argc, char **argv) {
     return bench();
   test_channels();
   test_elrs();
-  test_elrs_scanner();
+  test_elrs_scanner(40e6, 2440e6, 40); // 2420.4 .. 2459.4
+  test_elrs_scanner(80e6, 2442e6, 78); // 2402.4 .. 2479.4: an MT7922
   test_spectrum_tone(true);
   test_spectrum_tone(false);
   test_offgrid();

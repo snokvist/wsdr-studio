@@ -1346,15 +1346,16 @@ void Engine::dsp_loop() {
       // rows' clock (a row is stamped when its last samples are processed, here, so a frame lands in
       // the row that holds it).
       {
-        const bool wifi = _look != Look::off && !b->meta.gapped && continuous_rate(b->meta.fs);
+        const bool wifi = _look != Look::off && !b->meta.gapped &&
+                          (continuous_rate(b->meta.fs) || (_look == Look::elrs && std::abs(b->meta.fs - 80e6) < 1e3)); // (80: an MT7922)
         bool tapping = false;
         for (const auto &t : _taps)
           tapping = tapping || t->accepts(b->meta);
         bool room = false;
         if (wifi) {
           std::lock_guard<std::mutex> l(_wm);
-          room = _wq.size() < 1024; // ~200 ms at 40 MS/s: a burst of traffic is decoded after it, not dropped
-          // (an ELRS packet is 16 to 53 banks in a row: once behind, a stretch is dropped, not every other bank)
+          room = _wq.size() < 1024; // ~200 ms at 40 MS/s, 100 at 80: a burst of traffic is decoded after it, not dropped
+          // (an ELRS packet is 16 to 106 banks in a row: once behind, a stretch is dropped, not every other bank)
           if (_look == Look::elrs) {
             if (!room)
               catching_up = true;

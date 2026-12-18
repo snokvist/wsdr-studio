@@ -219,7 +219,7 @@ The window needs at least 1280 × 720.
   signals at the very edge of the span are missed.
   Analog video is only marked when its carrier is within about ±13 MHz of the centre at 40 MS/s, or
   ±5 MHz at 20 MS/s: tune closer to it.
-- **Look for: ELRS** (2.4 GHz, 20 and 40 MHz spans; also in Two views › Extend): ExpressLRS
+- **Look for: ELRS** (2.4 GHz, 20, 40 and continuous 80 MHz spans; also in Two views › Extend): ExpressLRS
   radio-control links. The app finds a link's packets on the band's 80 hop channels (2400.4 to
   2479.4 MHz), demodulates them (LoRa, 50 Hz and 250 Hz packet rates) and checks their checksum. Each
   packet is marked on the waterfall in its link's colour, and the panel at the right lists the links
@@ -227,9 +227,9 @@ The window needs at least 1280 × 720.
   channels 6 to 12, the transmitter's and the receiver's level, and the hop channels. Of what the
   receiver sends back it shows the link as the receiver hears it (signal, link quality, SNR) and the
   flight controller's battery, flight mode and attitude. A link whose packets stop is shown as
-  lost, its last values dimmed, and leaves the list after a minute. One adapter spans 40 of the 80
+  lost, its last values dimmed, and leaves the list after a minute. One adapter at 40 MHz spans 40 of the 80
   channels, so it sees about half the packets; a second one on the other half
-  (Extend, A 2422 and B 2462 MHz) covers 78. Sticks are shown for any link that decodes: the links are
+  (Extend, A 2422 and B 2462 MHz) covers 78, and so does one MT7922 with an 80 MHz span at 2442 MHz. Sticks are shown for any link that decodes: the links are
   not encrypted. Enter your binding phrase to have your own link marked "yours"; the phrase stays in
   memory until the app closes and is never saved or sent anywhere. Nothing is transmitted.
   Limits: ExpressLRS 3 with "hybrid" switches only. With "wide" switches the checksum of a stick

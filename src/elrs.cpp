@@ -457,7 +457,7 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
 
 // ---- a span to packets ------------------------------------------------------------------------------------------
 namespace {
-constexpr size_t kRing = 1u << 20; // samples kept: 26 ms at 40 MS/s, more than the longest burst twice
+constexpr size_t kRing = 1u << 20; // samples kept: 13 ms at 80 MS/s (the longest burst is 10.8)
 constexpr int kBridge = 3;         // blocks a burst may dip for (77 us)
 constexpr float kOver = 8;         // a channel is on from 9 dB over its floor ...
 constexpr float kNarrow = 4;       // ... and 6 dB over the channels 2 MHz away
@@ -545,7 +545,7 @@ void Scanner::reset(double fs, double centre_hz) {
   if (!same) {
     d.release();
     d.demod.clear();
-    d.blk = std::abs(fs - 40e6) < 1e3 ? 1024 : std::abs(fs - 20e6) < 1e3 ? 512 : 0;
+    d.blk = std::abs(fs - 80e6) < 1e3 ? 2048 : std::abs(fs - 40e6) < 1e3 ? 1024 : std::abs(fs - 20e6) < 1e3 ? 512 : 0;
     if (!d.blk)
       return;
     d.ring.assign(kRing, {});

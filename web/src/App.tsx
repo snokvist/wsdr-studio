@@ -683,7 +683,7 @@ export default function App() {
             value={prefs.look}
             options={LOOKS.map((l) => [l.id, l.label, l.title])}
             off={lookOff}
-            title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans) and marks each on the waterfall"
+            title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans; ELRS also 80) and marks each on the waterfall"
             onChange={(l) => updatePrefs({ look: l })}
           />
         </div>
