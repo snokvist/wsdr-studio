@@ -2568,6 +2568,10 @@ static void test_planner() {
   // beside an 8812BU, what the MT7922 cannot hear goes to that one: below 5130 MHz, and across 5925 MHz
   const auto low5 = plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}, mt});
   CHECK(low5.size() == 1 && low5[0].stream == 0 && low5[0].hi == 5100e6);
+  const auto from5 = plan({{5000e6, 5200e6}}, {{0, 40e6, true, true}, mt}); // (the 8812BU hears from 5070 MHz)
+  CHECK(!from5.empty() && from5[0].stream == 0 && from5[0].lo == 5070e6 && from5.back().hi == 5200e6);
+  for (size_t i = 1; i < from5.size(); i++)
+    CHECK(from5[i].lo == from5[i - 1].hi);
   const auto cross = plan({{5900e6, 6200e6}}, {{0, 40e6, true, true}, mt});
   CHECK(cross.size() == 2 && cross[0].stream == 0 && cross[0].lo == 5900e6 && cross[0].hi == cross[1].lo && cross[1].hi == 6200e6);
   // an MT7922's steps stay within what it tunes, in the stretch's own band, at any span

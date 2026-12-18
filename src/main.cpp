@@ -642,7 +642,7 @@ int main(int argc, char **argv) {
           add(*x, true);
       } else {
         ad.push_back(a);
-        if (!stretches.empty() && can_take(a, stretches))
+        if (stretches.empty() || can_take(a, stretches)) // (nothing shared: it stops)
           b.shares[a.stream] = "", b.able++;
       }
     }

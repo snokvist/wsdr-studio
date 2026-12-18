@@ -102,12 +102,16 @@ std::vector<Assignment> fill(const Stretches &st, const std::vector<Pos> &ends, 
   size_t next = 0; // the first end past at
   std::vector<PlanAdapter> left = able; // (widest first; one passed over may take a later share)
   while (!left.empty()) {
-    size_t i = 0; // the first of those left that can take the next share
+    size_t i = 0, lo = next; // of those left, the first that hears the next share from its start, else from the lowest
     std::vector<double> best;
-    size_t lo = next;
-    for (; i < left.size(); i++) {
-      lo = furthest(st, ends, at, next, left[i], k, whole, best);
-      if (!best.empty())
+    for (size_t j = 0; j < left.size(); j++) {
+      std::vector<double> c;
+      const size_t e = furthest(st, ends, at, next, left[j], k, whole, c);
+      const auto from = [&](const std::vector<double> &x, size_t n) { return std::max(at.f, x.front() - left[n].fs / 2); };
+      if (c.empty() || (!best.empty() && from(c, j) >= from(best, i)))
+        continue;
+      i = j, lo = e, best = std::move(c);
+      if (whole || from(best, i) <= at.f)
         break;
     }
     if (best.empty())
