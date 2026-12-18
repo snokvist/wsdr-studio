@@ -301,7 +301,7 @@ json Engine::run(const json &c) {
   // every row of that run carries its run byte. When a step ends, its held rows follow (step_hold.h).
   // "period_ms" (and "t0", s since the Unix epoch; default: the second after next) puts the steps on a
   // shared clock instead (wsdr::SweepGrid): slot n is step n mod centres, and dwell_ms is not used.
-  // Adapters given the same t0 and period step together (not the MT7922: below).
+  // Adapters given the same t0 and period step together.
   if (cmd == "sweep") {
     const auto r = rx();
     if (!r || !r->is_open())
@@ -321,7 +321,7 @@ json Engine::run(const json &c) {
         throw CmdError("bad_request", "centres must be numbers (Hz)");
       centres.push_back(f.get<double>());
     }
-    double dwell_ms = c.contains("dwell_ms") ? num(c, "dwell_ms", kSweepDwellMs[0], kSweepDwellMs[1]) : 150.0;
+    const double dwell_ms = c.contains("dwell_ms") ? num(c, "dwell_ms", kSweepDwellMs[0], kSweepDwellMs[1]) : 150.0;
     // idle between steps. MEASURED (8812BU, 40 MS/s): on one host port (a known bad one) 5 RX-DMA stalls
     // in 5 min with no gap, 2 with 30 ms (0.17 % of runs); on a good port, with the receiver's FastRetune
     // steps, 1000 steps without a gap and no fault (wifi-sdr evidence/fast-retune/). 0 by default: a step
@@ -331,11 +331,6 @@ json Engine::run(const json &c) {
     if (c.contains("period_ms")) {
       grid.period_s = num(c, "period_ms", gap_ms + 51, 60000) / 1e3;
       grid.t0_utc = c.contains("t0") ? num(c, "t0", 0, 1e11) : wsdr::SweepGrid::default_t0();
-      // the pinned wifi-sdr refuses a grid on the MT7922: it dwells the period on each step, off the shared clock
-      if (_mt) {
-        dwell_ms = grid.period_s * 1e3;
-        grid = {};
-      }
     } else if (c.contains("t0")) {
       throw CmdError("bad_request", "t0 needs period_ms");
     }
