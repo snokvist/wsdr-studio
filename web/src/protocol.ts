@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Client side of protocol v1 (src/protocol.h): JSON commands with ids, JSON events, binary rows, and
 // the taps' binary frames (taps/index.ts).
+import type { Band } from './channels';
 import { tapFrame, type TapFrame } from './taps/index';
 
 // gapped: a wide span the link cannot carry continuously (8812CU on USB 2): one 8192-sample capture,
@@ -11,7 +12,7 @@ export type Device = {
   controller: string; driver: string; can_open: boolean; max_msps: number;
   gapped_msps?: number; // widest span in gapped mode (40 on the 8812CU / 8812EU, 80 on the 8812BU), 0 = none
   min_msps?: number; // narrowest span it streams (40 on the MT7922), missing / 0 = any
-  bands?: ('2.4' | '5')[]; // what its front end receives (the 8812EU: 5 GHz only); missing = both
+  bands?: Band[]; // what its front end receives (the 8812EU: 5 GHz only; the MT7922: 6 GHz too); missing = 2.4 and 5
 };
 export type Caps = {
   open: boolean; adapter?: string; pid?: number; bus?: number; port?: string; chip?: string; superspeed?: boolean; ship_us?: number; paths?: number;

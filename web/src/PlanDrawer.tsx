@@ -7,16 +7,16 @@
 // Which adapters split, go on their own or sit out is also set in the Fleet table below.
 import { Fragment } from 'react';
 import { RANGES, chanRuns, chansOf, type Range } from './bands';
+import { chName } from './channels';
 import { bandOfChans } from './util';
 import { Seg } from './ui';
 
 export type PlanShare = { stream: number; lo: number; hi: number; fs: number; centres: number[]; own: boolean; gapped?: boolean };
-// a dry run's answer: every assignment, and how many adapters could share the split
-export type PlanPreview = { able: number; assignments: PlanShare[]; error?: string };
+// a dry run's answer: every assignment, and how many adapters could share the split (key: what was asked)
+export type PlanPreview = { able: number; assignments: PlanShare[]; error?: string; key: string };
 // key: '' the split, else the adapter's MAC; sub: what it gives (warn: why it gives nothing)
 export type PlanRow = { key: string; label: string; colour?: string; chans: number[]; sub: string; warn?: boolean };
 const PERIODS = [150, 300, 500, 1000];
-const PRESETS: Range[] = ['2.4', '5', 'u12', 'u2e', 'u3'];
 
 export function PlanDrawer(p: {
   rows: PlanRow[]; // the split first, then each adapter on its own channels
@@ -24,18 +24,20 @@ export function PlanDrawer(p: {
   setChans: (key: string, c: number[]) => void;
   drop: (key: string) => void; // an adapter back to split
   adds: { key: string; label: string; colour: string }[]; add: (key: string) => void; // adapters that can go on their own
+  presets: Range[];                // the ranges offered (6 GHz: only with an adapter that hears it)
   splitN: number;                  // adapters on split
   under: (ch: number) => string | undefined; // the colour of the split adapter whose share holds this channel
   period: number; setPeriod: (ms: number) => void;
   why: string | null;              // why it cannot start
   preview: PlanPreview | null;     // null: not known yet
+  deaf: number[];                  // the split's channels no share hears
   fleet: number;                   // adapters in the fleet
   running: { version?: number; revisit_s?: number } | null;
   changed: boolean;                // the settings differ from the running plan's
   start: () => void; stop: () => void; revert: () => void; close: () => void;
 }) {
   const split = p.rows[0], sel = p.rows.find((r) => r.key === p.sel) ?? split;
-  // the band shown: the picked row's (an empty one: the split's; a preset of the other band moves it there)
+  // the band shown: the picked row's (an empty one: the split's; a preset of another band moves it there)
   const band = bandOfChans(sel.chans) ?? bandOfChans(split.chans) ?? '5';
   const toggle = (r: PlanRow, cs: number[]) => {
     const picked = new Set(r.chans), all = cs.every((c) => picked.has(c));
@@ -55,7 +57,7 @@ export function PlanDrawer(p: {
     if (!v.able) return p.splitN ? `No adapter on split hears ${bandOfChans(split.chans)} GHz` : 'No adapter left on split: the shared channels are not swept';
     if (!shared.length) return 'The adapters on split cannot cover the shared channels';
     const n = shared.length, idle = v.able > n ? ` · ${v.able - n} idle` : '';
-    return `Split: ${n} adapter${n > 1 ? 's' : ''} · ${steps} step${steps > 1 ? 's' : ''} each · each MHz revisited every ${revisit(p.period)}${idle}`;
+    return `Split: ${n} adapter${n > 1 ? 's' : ''} · ${steps} step${steps > 1 ? 's' : ''} each · each MHz revisited every ${revisit(p.period)}${idle}${p.deaf.length ? ` · ch ${chanRuns(p.deaf)} not heard` : ''}`;
   })();
   const groups = RANGES[band].groups;
   // the grid's columns: the row's name, then each group's cells (a narrow gap between groups), then ×
@@ -66,7 +68,7 @@ export function PlanDrawer(p: {
     <section className="plan-drawer" aria-label="Plan">
       <div className="plan-row">
         <span className="muted ctl-lbl plan-presets-for" title={presetsFor}>{presetsFor}</span>
-        {PRESETS.map((r) => (
+        {p.presets.map((r) => (
           <button key={r} onClick={() => p.setChans(sel.key, chansOf(r))} title={`Pick ${RANGES[r].title}`}>
             {RANGES[r].label}
           </button>
@@ -109,9 +111,9 @@ export function PlanDrawer(p: {
                     {g.chans.map((c) => {
                       const on = r.chans.includes(c), u = !r.key && on ? p.under(c) : undefined;
                       return (
-                        <button key={c} className={`plan-cell${on ? ' on' : ''}${g.out ? ' out' : ''}`} aria-pressed={on} aria-label={`${r.key ? r.label : 'split'}: channel ${c}`}
+                        <button key={c} className={`plan-cell${on ? ' on' : ''}${g.out ? ' out' : ''}`} aria-pressed={on} aria-label={`${r.key ? r.label : 'split'}: channel ${chName(c)}`}
                           style={u ? { boxShadow: `inset 0 -3px ${u}` } : undefined} onClick={() => toggle(r, [c])}>
-                          {c}
+                          {chName(c)}
                         </button>
                       );
                     })}

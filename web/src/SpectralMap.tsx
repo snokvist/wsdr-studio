@@ -8,7 +8,7 @@ import { RANGES, freqAt, pos, sweepPlan, type Range } from './bands';
 import { TURBO } from './colormap';
 import type { Hub } from './hub';
 import type { Device } from './protocol';
-import { centre } from './channels';
+import { centre, chName } from './channels';
 import { dbStep, gappedDuty, mhz, type Prefs, type Scale } from './util';
 
 const MAX_SWEEPS = 150;
@@ -347,7 +347,7 @@ export function SpectralMap(p: {
     }
     // n x 40 MHz in this MHz: the adapter's own spur, as the views mark it (gone only where a step is centred on it)
     const n40 = Math.ceil(fk / 40e6), spur = n40 * 40e6 < fk + 1e6 ? ` · likely adapter spur (${n40} × 40 MHz)` : '';
-    return { ch, text: `ch ${ch} · ${mhz(fk, 0)} MHz${what ? ` · ${what}` : ''}${spur} · click: open this channel` };
+    return { ch, text: `ch ${chName(ch)} · ${mhz(fk, 0)} MHz${what ? ` · ${what}` : ''}${spur} · click: open this channel` };
   };
   const onMove = (e: MouseEvent<HTMLCanvasElement>, heat: boolean) => {
     const a = at(e, heat);
@@ -442,7 +442,7 @@ export function SpectralMap(p: {
         {!p.dev && <div className="vcard">No adapter for the sweep. Plug in an RTL8812BU, RTL8812CU or RTL8812EU.</div>}
         {p.dev && !p.running && !info.sweeps && (
           <div className="vcard">
-            <h2>Sweep the {RANGES[p.range].label === '2.4 GHz' ? '2.4 GHz band' : `5 GHz ${p.range === '5' ? 'band' : `channels ${RANGES[p.range].label}`}`}</h2>
+            <h2>Sweep the {p.range === '2.4' || p.range === '6' ? `${p.range} GHz band` : `5 GHz ${p.range === '5' ? 'band' : `channels ${RANGES[p.range].label}`}`}</h2>
             <p>
               ▶ Start sweeps it with the {p.dev.model}. Each sweep adds a row, newest on top; a click on a channel opens it in the
               views.

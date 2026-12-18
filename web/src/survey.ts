@@ -9,6 +9,7 @@ import type { Row } from './protocol';
 const SEGS = [
   { chans: RANGES['2.4'].groups.flatMap((g) => g.chans), half: 2.5e6 },
   { chans: RANGES['5'].groups.flatMap((g) => g.chans), half: 9e6 },
+  { chans: RANGES['6'].groups.flatMap((g) => g.chans), half: 9e6 },
 ];
 
 export type Survey = Map<number, number>;

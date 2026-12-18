@@ -215,7 +215,8 @@ unless noted.
        applied plan, so the Plan drawer's preview is what runs.
      - `"chans"` (the UI's picked channels, the split's and each own adapter's) are only echoed in the
        event, for the drawer's Revert.
-     - An adapter's bands come from its caps (`bands`; the 8812EU: 5 GHz only).
+     - An adapter's bands come from its caps (`bands`; the 8812EU: 5 GHz only; the MT7922: 6 GHz too, and it steps by itself, not
+       on the plan's clock: each step takes the period and its retune).
      - `{"cmd":"plan","stop":true}` stops the sweeps.
    - **Checked**, with the BU at the hub and the CU on a node over 36–80:
      - v1 gave the BU 5170–5380 MHz and the CU 5380–5410 MHz, 7 steps each.

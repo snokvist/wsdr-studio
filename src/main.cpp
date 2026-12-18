@@ -567,6 +567,7 @@ int main(int argc, char **argv) {
         const json bands = c.value("bands", c.value("pid", 0) == 0xa81a ? json::array({"5"}) : json::array({"2.4", "5"}));
         const auto has = [&](const char *b) { return std::find(bands.begin(), bands.end(), b) != bands.end(); };
         PlanAdapter pa{s, 0, has("2.4"), has("5")};
+        pa.has6 = has("6");
         adapter_span(pa, cont, gapped);
         if (pa.fs < 1e6)
           return;
@@ -631,7 +632,6 @@ int main(int argc, char **argv) {
       b.shares[x.stream] = a.dump();
       b.list.push_back(std::move(a));
     };
-    const bool g24 = !stretches.empty() && stretches.front().first < 3.7e9;
     std::vector<PlanAdapter> ad;
     for (const auto &[a, mac, part] : plan_adapters(out)) {
       b.sig += part + ";";
@@ -642,7 +642,7 @@ int main(int argc, char **argv) {
           add(*x, true);
       } else {
         ad.push_back(a);
-        if (can_take(a, g24))
+        if (stretches.empty() || can_take(a, stretches)) // (nothing shared: it stops)
           b.shares[a.stream] = "", b.able++;
       }
     }
@@ -923,7 +923,7 @@ int main(int argc, char **argv) {
           stop_plan();
           return reply(r);
         }
-        // stretches: whole Hz, each within 2.3-2.6 GHz or 5.0-6.2 GHz (all in the same one), at least 1 MHz;
+        // stretches: whole Hz, each within 2.3-2.6, 5.0-6.2 or 5.925-6.46 GHz (all in one band: band_of), at least 1 MHz;
         // sorted, and ones that overlap merged. The shared ones may be none when some adapter has its own.
         const auto parse = [](const json &x, Stretches &out) {
           Stretches st;
@@ -933,8 +933,9 @@ int main(int argc, char **argv) {
             if (!y.is_array() || y.size() != 2 || !y[0].is_number() || !y[1].is_number())
               return false;
             const double lo = std::round(y[0].get<double>()), hi = std::round(y[1].get<double>());
-            const bool g24 = lo >= 2.3e9 && hi <= 2.6e9, g5 = lo >= 5.0e9 && hi <= 6.2e9;
-            if (!(g24 || g5) || hi - lo < 1e6 || (!st.empty() && (st.front().first < 3.7e9) != g24))
+            const Band b = band_of(lo);
+            const bool in = b == Band::g24 ? lo >= 2.3e9 && hi <= 2.6e9 : b == Band::g5 ? lo >= 5.0e9 && hi <= 6.2e9 : hi <= 6.46e9;
+            if (!in || hi - lo < 1e6 || (!st.empty() && band_of(st.front().first) != b))
               return false;
             st.emplace_back(lo, hi);
           }
@@ -971,7 +972,7 @@ int main(int argc, char **argv) {
           return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs, chans}");
         Stretches st;
         if (!cmd.contains("stretches") || !parse(cmd["stretches"], st) || (st.empty() && own.empty()))
-          return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6 or 5.0-6.2 GHz");
+          return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6, 5.0-6.2 or 5.925-6.46 GHz");
         const double period = cmd.contains("period_ms") && cmd["period_ms"].is_number() ? cmd["period_ms"].get<double>() : 300;
         if (period < 100 || period > 60000)
           return refuse("bad_request", "period_ms must be 100..60000");

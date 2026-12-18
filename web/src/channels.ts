@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Channel tables for the header and the spectrum markers: the Wi-Fi channels, plus 68-96 between
 // UNII-2 and UNII-2e (no Wi-Fi there, but the radio receives and the band ruler has cells for them).
+// 6 GHz channel numbers (1, 5, 9, ...) repeat 2.4 GHz ones, so inside the app those channels go by the number
+// the 5 GHz formula gives them, 190 higher: 191 is 6 GHz channel 1 (5955 MHz). chName is what is shown.
 
-export type Channel = { label: string; ch: number; width: 20 | 40; centre: number; band: '2.4' | '5' };
+export type Band = '2.4' | '5' | '6';
+export type Channel = { label: string; ch: number; width: 20 | 40; centre: number; band: Band };
+const SIX = 190;
+export const bandOfChan = (ch: number): Band => (ch <= 14 ? '2.4' : ch > SIX ? '6' : '5');
+export const chName = (ch: number) => `${ch > SIX ? ch - SIX : ch}`;
 
 // a channel's centre frequency (Hz)
 export const centre = (ch: number) => (ch <= 14 ? (ch === 14 ? 2484 : 2407 + 5 * ch) : 5000 + 5 * ch) * 1e6;
@@ -14,11 +20,13 @@ const five20 = [
   ...[100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144],
   ...[149, 153, 157, 161, 165, 169, 173, 177],
 ];
+export const six20 = Array.from({ length: 24 }, (_, i) => SIX + 1 + 4 * i); // 6 GHz 1-93: UNII-5, what the MT7922 hears whole
 const five40 = [36, 44, 52, 60, 68, 76, 84, 92, 100, 108, 116, 124, 132, 140, 149, 157, 165, 173];
 
 export const CHANNELS: Channel[] = [
   ...Array.from({ length: 13 }, (_, i) => ({ label: `${i + 1}`, ch: i + 1, width: 20 as const, centre: mhz(i + 1), band: '2.4' as const })),
   ...five20.map((c) => ({ label: `${c}`, ch: c, width: 20 as const, centre: mhz(c), band: '5' as const })),
+  ...six20.map((c) => ({ label: chName(c), ch: c, width: 20 as const, centre: mhz(c), band: '6' as const })),
   ...five40.map((c) => ({ label: `${c}+${c + 4}`, ch: c, width: 40 as const, centre: mhz(c) + 10e6, band: '5' as const })),
 ];
 

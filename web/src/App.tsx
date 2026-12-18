@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Hub } from './hub';
 import type { Device, RxSettings, WifiFrame } from './protocol';
 import { Station, type Link, type StationHandle, type ViewInfo } from './Station';
-import { RANGES, planId, sweepPlan, type Range } from './bands';
+import { RANGES, heardRange, planId, rangesFor, sweepPlan, type Range } from './bands';
 import { BandRuler } from './BandRuler';
 import { OTHER_COLOUR, WIFI_COLOUR } from './display';
 import { Panorama } from './Panorama';
@@ -465,8 +465,7 @@ export default function App() {
 
   // Map: the sweeping view's adapter; Start opens it (when stopped) and sweeps, Stop ends both
   const mapDev = inMap ? devices.find((d) => devKey(d) === views[mapSlot]?.selKey) : undefined;
-  // a remembered 2.4 GHz sweep on an adapter without that band (8812EU): all of 5 GHz instead
-  const mapRange: Range = prefs.mapRange === '2.4' && !bandsOf(mapDev).includes('2.4') ? '5' : prefs.mapRange;
+  const mapRange: Range = heardRange(prefs.mapRange, mapDev); // (a remembered one may be of another adapter)
   const mapPlan = inMap ? sweepPlan(mapRange, mapDev, prefs.mapGapped) : null;
   const selDev = devices.find((d) => devKey(d) === views[sel]?.selKey); // the band ruler's bands
   // Start opens the adapter on the sweep's first step (not on a draft of an earlier sweep), after a
@@ -763,7 +762,7 @@ export default function App() {
                 <section className="sbgroup" aria-label="Sweep">
                   <h3>Sweep</h3>
                   <div className="rbands" role="group" aria-label="Channels swept">
-                    {(['2.4', '5', 'u12', 'u2e', 'u3'] as Range[]).filter((r) => r !== '2.4' || bandsOf(mapDev).includes('2.4')).map((r) => (
+                    {rangesFor(bandsOf(mapDev)).map((r) => (
                       <button key={r} className={r === mapRange ? 'on' : ''} aria-pressed={r === mapRange} onClick={() => updatePrefs({ mapRange: r })} title={RANGES[r].title}>
                         {RANGES[r].label}
                       </button>

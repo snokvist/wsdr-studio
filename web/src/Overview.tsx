@@ -15,7 +15,7 @@
 // while something runs.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { RANGES } from './bands';
-import { centre } from './channels';
+import { bandOfChan, centre, chName } from './channels';
 import { diffPx, fadePx, heatPx } from './colormap';
 import { COLOURS, fitScale, ingestRow, merged, newStation, stationEvent, type Fit, type Station } from './fleetdata';
 import { Client } from './protocol';
@@ -23,7 +23,7 @@ import { Hub, VIEWS } from './hub';
 import { BANDS, coverage, makeAxis, sameRanges, type Axis } from './ovaxis';
 import { gappedPct } from './util';
 
-const LO = BANDS[0][0], N = BANDS[1][1] - LO; // cell k: LO + k .. LO + k + 1 MHz (both bands, one array)
+const LO = BANDS[0][0], N = BANDS[BANDS.length - 1][1] - LO; // cell k: LO + k .. LO + k + 1 MHz (all bands, one array)
 const SMOOTH = 0.7; // the average's smoothing (the app's default)
 const WIN_S = 300; // the waterfall's time
 const HEARD_MS = 60_000; // lines and lanes: what was heard within this; the lanes fade over it
@@ -33,7 +33,7 @@ const IDLE_MS = 3000; // the pointer and the tools hide after this without a mov
 const STALL_MS = 3000; // an adapter open and no row for this long: "no data for N s"
 const BUSY_TAU_MS = 60_000; // a channel's busy share: over about this long
 const BUSY_DB = 6; // busy: this far over the adapter's floor (its quietest fifth)
-const CH5 = RANGES['5'].groups.filter((g) => !g.out).flatMap((g) => g.chans); // Wi-Fi channels (68-96 are none)
+const CH5 = [...RANGES['5'].groups, ...RANGES['6'].groups].filter((g) => !g.out).flatMap((g) => g.chans); // 5 and 6 GHz Wi-Fi channels (68-96 are none)
 const CH24_ALL = RANGES['2.4'].groups[0].chans;
 const CH24 = [1, 6, 11]; // (2.4 GHz channels overlap: the three that do not)
 const mhzOf = (c: number) => centre(c) / 1e6;
@@ -213,7 +213,7 @@ export function Overview() {
       const spans: [number, number][] = [...t.plan];
       for (const s of t.stations.values()) {
         if (now - s.last > WIN_S * 1000) continue;
-        for (const [ba, bb] of BANDS) { // (per band: one heard in both does not stretch either to its edge)
+        for (const [ba, bb] of BANDS) { // (per band: one heard in two does not stretch either to its edge)
           let a = -1, b = -1;
           for (let k = ba - LO; k < bb - LO; k++)
             if (now - s.at[k] < WIN_S * 1000) {
@@ -252,9 +252,9 @@ export function Overview() {
       // the busy shares: each MHz heard since it was last counted, busy if an adapter that heard it there
       // heard it BUSY_DB over its own floor (adapters' floors differ: gain, calibration, a gapped capture)
       // (per band too: 2.4 GHz is far louder than 5 GHz, one floor over both made all of 2.4 GHz busy)
-      const band = (f: number) => (f < 3000 ? 0 : 1);
+      const band = (f: number) => BANDS.findIndex(([a, b]) => f >= a && f < b);
       const floors = list.map((s) =>
-        [0, 1].map((b) => {
+        BANDS.map((_, b) => {
           const own: number[] = [];
           for (const f of cells) if (band(f) === b && now - s.at[f - LO] < HEARD_MS && Number.isFinite(s.val[f - LO])) own.push(s.val[f - LO]);
           return own.length > 10 ? own.sort((x, y) => x - y)[Math.floor(own.length * 0.2)] : NaN;
@@ -588,7 +588,7 @@ export function Overview() {
     const g = list.find((s) => s.gapped && now - s.at[k] < HEARD_MS);
     readout = {
       x: geo.off + ax.X(hover + 0.5) * plotW, // (the cell's centre, as the spectrum's line)
-      head: `${hover} MHz${ch ? ` · ch ${ch}` : ''}`,
+      head: `${hover} MHz${ch ? ` · ch ${chName(ch)}` : ''}`,
       rows: [
         ...list.map((s): [string, string, string] => [nameOf(s), fmt(now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(s)]),
         ['max', fmt(t.peak[k]), '#8d99a8'],
@@ -663,7 +663,7 @@ export function Overview() {
           <div className="ov-row ov-chans">
             <span />
             <div>
-              {chs.map((c) => <span key={c} style={{ left: `${ax.X(mhzOf(c)) * 100}%` }}>{c}</span>)}
+              {chs.map((c) => <span key={c} style={{ left: `${ax.X(mhzOf(c)) * 100}%` }}>{chName(c)}</span>)}
               {ch24.map((c) => <span key={`2-${c}`} style={{ left: `${ax.X(mhzOf(c)) * 100}%` }}>{c}</span>)}
             </div>
             <span />
@@ -733,7 +733,7 @@ export function Overview() {
         )}
       </main>
       <footer className="ov-foot">
-        {busiest.map((b) => <span key={b.f}>{b.f < 3000 ? '2.4 GHz ' : ''}ch {b.c} <span className="ov-dim">{Math.round(b.p * 100)} % busy</span></span>)}
+        {busiest.map((b) => <span key={b.f}>{bandOfChan(b.c) === '5' ? '' : `${bandOfChan(b.c)} GHz `}ch {chName(b.c)} <span className="ov-dim">{Math.round(b.p * 100)} % busy</span></span>)}
       </footer>
     </div>
   );

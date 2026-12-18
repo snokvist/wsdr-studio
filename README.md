@@ -32,6 +32,7 @@ which added Look for and the ExpressLRS view. Each release's notes on the
     continuous span. Gapped spans are only used when picked.
   - Experimental: a MediaTek MT7922 M.2 card (the PC's own Wi-Fi card) in SDR mode, under the separate
     mt-wifi-sdr kernel module: 40 MHz with both antennas, or 80 MHz with one, both continuous; no narrower spans.
+    It also receives 6 GHz (5925–6440 MHz); at 5 GHz it centres within 5150–5850 MHz.
     The app lists it while that module has it (its `sdr-up.sh`, which takes the PC's Wi-Fi and Bluetooth until
     `sdr-down.sh`); the app never switches the card itself.
   - The app shows what the adapter itself sees: the 8822C notches its tuned centre (~±0.6 MHz), the
@@ -167,8 +168,8 @@ The window needs at least 1280 × 720.
   the heatmap or Fleet's lanes): max or mean.
 - **Each view's header**: ‹ frequency › (type a value, Enter), channel and span, a note when the
   radio centres elsewhere than asked ("requested … · tuned …"), Start / Stop and Rec.
-- **Band ruler** (above the plots): one range at a time (2.4 GHz, 5 GHz, or the 5 GHz sections
-  36–80, 84–144, 149–177), a cell per channel (click: tune there), a bracket per view; the bar under
+- **Band ruler** (above the plots): one range at a time (2.4 GHz, 5 GHz, the 5 GHz sections
+  36–80, 84–144, 149–177, or 6 GHz on an MT7922: channels 1–93), a cell per channel (click: tune there), a bracket per view; the bar under
   a cell is the strongest signal seen on that channel this session. Channels 68–96 (between UNII-2
   and UNII-2e) are no Wi-Fi channels; their cells are hatched, and the radio receives there.
 - **Sidebar** (Ctrl+B): Editing A | B (two views), the view's adapter, span and gain (AGC), the links

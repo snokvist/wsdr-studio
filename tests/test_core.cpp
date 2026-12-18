@@ -2511,8 +2511,9 @@ static void test_planner() {
   const auto spare = plan({{5171e6, 5209e6}}, {{0, 40e6, true, true}, {1, 40e6, true, true}}); // (centre 5190)
   CHECK(spare.size() == 1 && spare[0].centres.size() == 1);
   // the 5 GHz tuning limits: a 40 MHz span cannot centre below 5090 MHz, so a 20 MHz adapter takes what it
-  // cannot hear; every MHz is heard (the review's case: the 20 MHz one sat idle and 5000-5070 went unheard)
-  for (const auto &rng : {std::vector<std::pair<double, double>>{{5000e6, 5100e6}}, std::vector<std::pair<double, double>>{{6100e6, 6200e6}}}) {
+  // cannot hear; every MHz is heard (the review's case: the 20 MHz one sat idle and 5000-5070 went unheard).
+  // Neither hears past 6174 MHz (they tune to 6155 and 6165)
+  for (const auto &rng : {std::vector<std::pair<double, double>>{{5000e6, 5100e6}}, std::vector<std::pair<double, double>>{{5900e6, 6174e6}}}) {
     const auto edge = plan(rng, {{0, 40e6, true, true}, {1, 20e6, true, true}});
     double at = rng[0].first;
     for (const auto &x : edge) {
@@ -2556,6 +2557,59 @@ static void test_planner() {
   CHECK(sp.fs == 40e6 && sp.gapped);
   adapter_span(sp, 2.5e6, 0);
   CHECK(sp.fs == 2.5e6 && !sp.gapped && plan(u12, {sp}).empty());
+  // 6 GHz: only an adapter that has it (the MT7922), within 5925-6440 MHz, every MHz heard
+  const std::vector<std::pair<double, double>> g6{{5945e6, 6425e6}};
+  const PlanAdapter mt{2, 40e6, true, true, false, true};
+  CHECK(band_of(5895e6) == Band::g5 && band_of(5945e6) == Band::g6 && band_of(2401e6) == Band::g24);
+  CHECK(plan(g6, {{0, 40e6, true, true}}).empty());
+  // an adapter without 6 GHz takes what it tunes there (up to 6175 MHz), one without 5 GHz nothing
+  const auto low6 = plan({{6100e6, 6170e6}}, {{0, 40e6, true, true}});
+  CHECK(low6.size() == 1 && low6[0].lo == 6100e6 && low6[0].hi == 6170e6 && low6[0].centres.back() <= 6155e6);
+  CHECK(plan({{6100e6, 6200e6}}, {{0, 40e6, true, true}}).empty() && plan({{6100e6, 6170e6}}, {{0, 40e6, true, false}}).empty());
+  for (double fs : {5e6, 10e6, 20e6, 40e6}) // (the steps it is given are ones it tunes: a sweep with another is refused whole)
+    for (double hi = 6150e6; hi <= 6174e6; hi += 1e6)
+      for (const auto &x : plan({{5945e6, hi}}, {{0, fs, true, true}}))
+        CHECK(x.centres.back() <= (fs < 40e6 ? 6165e6 : 6155e6));
+  // and the two share what both hear
+  CHECK(plan({{5945e6, 6174e6}}, {{0, 40e6, true, true}, mt}).size() == 2);
+  // beside an 8812BU, what the MT7922 cannot hear goes to that one: below 5130 MHz, and across 5925 MHz
+  const auto low5 = plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}, mt});
+  CHECK(low5.size() == 1 && low5[0].stream == 0 && low5[0].hi == 5100e6);
+  const auto from5 = plan({{5000e6, 5200e6}}, {{0, 40e6, true, true}, mt}); // (the 8812BU hears from 5070 MHz)
+  CHECK(!from5.empty() && from5[0].stream == 0 && from5[0].lo == 5070e6 && from5.back().hi == 5200e6);
+  for (size_t i = 1; i < from5.size(); i++)
+    CHECK(from5[i].lo == from5[i - 1].hi);
+  const auto cross = plan({{5900e6, 6200e6}}, {{0, 40e6, true, true}, mt});
+  CHECK(cross.size() == 2 && cross[0].stream == 0 && cross[0].lo == 5900e6 && cross[0].hi == cross[1].lo && cross[1].hi == 6200e6);
+  // an MT7922's steps stay within what it tunes, in the stretch's own band, at any span
+  for (double fs : {5e6, 10e6, 20e6, 40e6})
+    for (const auto &[b0, b1, t0, t1] : {std::array{5150e6, 5895e6, 5150e6, 5850e6}, std::array{5925e6, 6460e6, 5925e6, 6440e6}})
+      for (double lo = b0; lo < b1; lo += 7e6)
+        for (double hi = lo + 1e6; hi <= b1; hi += 3e6)
+          for (double c : centres_for(lo, hi, fs, true))
+            CHECK(c >= t0 && c <= t1);
+  const auto six1 = plan(g6, {{0, 40e6, true, true}, mt});
+  CHECK(six1.size() == 1 && six1[0].stream == 2 && six1[0].centres.size() == 14);
+  CHECK(six1[0].centres.front() - 19e6 <= 5945e6 && six1[0].centres.back() + 19e6 >= 6425e6 && six1[0].centres.back() <= 6440e6);
+  for (size_t i = 1; i < six1[0].centres.size(); i++)
+    CHECK(six1[0].centres[i] - six1[0].centres[i - 1] <= 38e6);
+  // at 5 GHz it centres up to 5850 MHz: alone as far as it goes, and beside an 8812BU that one takes the top
+  const auto mt5 = plan(g5, {mt});
+  CHECK(mt5.size() == 1 && mt5[0].centres.back() == 5850e6 && mt5[0].hi == 5870e6); // (hi: what it hears)
+  const auto two5 = plan(g5, {{3, 40e6, true, true}, mt});
+  CHECK(two5.size() == 2 && two5[0].stream == 2 && two5[1].stream == 3 && two5[1].hi == 5895e6 && two5[1].centres.back() + 19e6 >= 5895e6);
+  CHECK(two5.size() == 2 && two5[0].centres.back() <= 5850e6 && two5[0].centres.back() + 19e6 >= two5[0].hi);
+  // (whichever came first: the 8812BU on the lower stream left the MT7922 idle)
+  const auto two5b = plan(g5, {{1, 40e6, true, true}, mt});
+  CHECK(two5b.size() == 2 && two5b[0].centres == two5[0].centres && two5b[1].centres == two5[1].centres && two5b[0].stream == 2);
+  // ch 36 and 177: a stare on 36, no step for 177 (it went to 5925 MHz, in 6 GHz)
+  const auto far = own_share({{5170e6, 5190e6}, {5875e6, 5895e6}}, mt);
+  CHECK(far && far->hi < 5875e6 && !far->centres.empty());
+  for (double c : far->centres)
+    CHECK(c + 20e6 > 5170e6 && c - 20e6 < 5190e6);
+  // ch 177 alone (5875-5895 MHz): it would hear none of it at 5850 MHz, so it takes nothing
+  CHECK(!own_share({{5875e6, 5895e6}}, mt) && own_share({{5875e6, 5895e6}}, {3, 40e6, true, true}));
+  CHECK(own_share({{5945e6, 5965e6}}, mt)->centres == std::vector<double>{5955e6}); // 6 GHz ch 1: a stare
   // only 40 MHz adapters there: as well as the radio tunes, not nothing
   CHECK(!plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}}).empty());
   // under 5 MHz: not planned (its steps would be wider than its span)

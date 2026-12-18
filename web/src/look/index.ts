@@ -4,6 +4,7 @@
 // one may add a panel, docked at the right of the plots, for what it found (ELRS: its links). A new family
 // adds its row here, and its marks and events where ELRS has them.
 import type { ComponentType } from 'react';
+import type { Band } from '../channels';
 import type { Look } from '../protocol';
 import type { Mode } from '../util';
 import type { ElrsStore } from './elrs';
@@ -11,7 +12,7 @@ import { ElrsPanel } from './ElrsPanel';
 
 // A view as a panel knows it: where its span is centred (Hz), the span, whether it runs, whether the span is a
 // gapped one, and the bands its adapter receives
-export type LookView = { slot: number; centre: number; fs: number; open: boolean; gapped: boolean; bands: ('2.4' | '5')[] };
+export type LookView = { slot: number; centre: number; fs: number; open: boolean; gapped: boolean; bands: Band[] };
 
 // What a family's panel gets: the views shown (A; A and B in the two-view modes), whether they are Extend's
 // (B continues where A ends), and a way to retune view A. ELRS's own: its links' store, and the user's
