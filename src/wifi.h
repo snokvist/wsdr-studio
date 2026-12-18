@@ -58,7 +58,7 @@ struct MacFields {
   } vendor;
   bool beacon = false;   // a beacon or probe response: bssid, ssid, channel
   std::string ssid;      // as sent (UTF-8 checked; empty: hidden network)
-  int channel = 0;       // from its DS parameter set (0: none)
+  int channel = 0;       // its primary channel, as the beacon says (0: it does not; 6 GHz: 190 higher, 191 is channel 1)
 };
 
 struct Frame : MacFields {

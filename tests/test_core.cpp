@@ -545,9 +545,10 @@ static const int kPolT[127] = {1, 1, 1, 1, -1, -1, -1, 1, -1, -1, -1, -1, 1, 1, 
 
 // `extra` data symbols follow L-SIG: random BPSK (the first two rotated to QBPSK when ht), or with
 // qam_bits 2/4/6 random QPSK/16-QAM/64-QAM points at 802.11's scale (unit mean power), appended to
-// *sent (48 a symbol, by subcarrier from -26 up) when given.
+// *sent (48 a symbol, by subcarrier from -26 up) when given. psdu: these bytes at 6 Mb/s instead.
 static std::vector<std::complex<float>> ofdm_frame(int rate_code, int length, double off_hz, bool ht, int extra, std::mt19937 &rng,
-                                                   int qam_bits = 1, std::vector<std::complex<float>> *sent = nullptr) {
+                                                   int qam_bits = 1, std::vector<std::complex<float>> *sent = nullptr,
+                                                   const std::vector<uint8_t> *psdu = nullptr) {
   using C = std::complex<float>;
   const int shift = static_cast<int>(std::lround(off_hz / 312.5e3));
   auto sym = [&](const std::array<C, 64> &sc, int cp) { // sc by subcarrier -32..31 (index s + 32)
@@ -626,10 +627,24 @@ static std::vector<std::complex<float>> ofdm_frame(int rate_code, int length, do
   auto sg = data_sym(coded, kPolT[0], 1);
   x.insert(x.end(), sg.begin(), sg.end());
   std::uniform_int_distribution<int> bit(0, 1);
+  std::vector<int> payload; // psdu's coded bits: SERVICE, the bytes, tail, padding; scrambled (not the tail)
+  if (psdu) {
+    const size_t used = 16 + 8 * psdu->size();
+    extra = static_cast<int>((used + 6 + 23) / 24);
+    int s = 0x5d, r7 = 0;
+    for (size_t i = 0; i < static_cast<size_t>(extra) * 24; i++) {
+      const int fb = ((s >> 6) ^ (s >> 3)) & 1, d = i >= 16 && i < used ? ((*psdu)[(i - 16) / 8] >> ((i - 16) % 8)) & 1 : 0;
+      s = ((s << 1) | fb) & 0x7f;
+      const int r = ((i >= used && i < used + 6 ? 0 : d ^ fb) << 6) | r7;
+      payload.push_back(__builtin_parity(r & 0133));
+      payload.push_back(__builtin_parity(r & 0171));
+      r7 = r >> 1;
+    }
+  }
   for (int e = 0; e < extra; e++) {
     int cb[48];
-    for (int &b : cb)
-      b = bit(rng);
+    for (int k = 0; k < 48; k++)
+      cb[k] = psdu ? payload[48 * static_cast<size_t>(e) + k] : bit(rng);
     const int p = kPolT[(e + 1) % 127];
     auto d = data_sym(cb, p, ht && e < 2 ? C(0, 1) : C(1, 0), qam_bits > 1 && !ht);
     x.insert(x.end(), d.begin(), d.end());
@@ -685,6 +700,57 @@ static void test_wifi_frames() {
     CHECK(f.snr_db > 15);
     if (w.len == 14)
       CHECK(std::abs(f.dur_us - (20 + 4 * 6)) < 1e-9); // an ACK at 6 Mb/s: 44 us
+  }
+}
+
+// A 6 GHz access point's beacon (6 Mb/s, no DS parameter or HT operation element: its channel is in the HE
+// operation element): on channel 5, then the same on 1 + 5 at once (a duplicate) with the element's optional parts.
+static void test_wifi_6ghz() {
+  std::mt19937 rng(11);
+  std::normal_distribution<float> g(0, 1);
+  const double fs = 40e6, centre = 5965e6;
+  for (const bool dup : {false, true}) {
+    std::vector<uint8_t> m = {0x80, 0, 0, 0, 255, 255, 255, 255, 255, 255, 2, 0x11, 0x22, 0x33, 0x44, 0x55, 2, 0x11, 0x22, 0x33, 0x44, 0x55, 0x10, 0};
+    m.insert(m.end(), 12, 0); // timestamp, interval, capabilities
+    for (int b : std::initializer_list<int>{0, 4, 's', 'i', 'x', 'e'})
+      m.push_back(static_cast<uint8_t>(b));
+    std::vector<uint8_t> he = {36, 0, static_cast<uint8_t>(dup ? 0xc0 : 0), 2, 7, 0xfc, 0xff};
+    if (dup)
+      he.insert(he.end(), {1, 42, 0, 3});
+    he.insert(he.end(), {static_cast<uint8_t>(dup ? 1 : 5), 1, 3, 0, 6});
+    m.push_back(255);
+    m.push_back(static_cast<uint8_t>(he.size()));
+    m.insert(m.end(), he.begin(), he.end());
+    uint32_t c = 0xFFFFFFFFu;
+    for (uint8_t b : m) {
+      c ^= b;
+      for (int k = 0; k < 8; k++)
+        c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    }
+    c ^= 0xFFFFFFFFu;
+    for (int k = 0; k < 4; k++)
+      m.push_back(static_cast<uint8_t>(c >> (8 * k)));
+    auto f = ofdm_frame(0b1101, static_cast<int>(m.size()), 10e6, false, 0, rng, 1, nullptr, &m);
+    if (dup) {
+      const auto low = ofdm_frame(0b1101, static_cast<int>(m.size()), -10e6, false, 0, rng, 1, nullptr, &m);
+      for (size_t i = 0; i < f.size(); i++)
+        f[i] += low[i];
+    }
+    std::vector<std::complex<float>> x;
+    for (size_t i = 0; i < 30000 + f.size() + 20000; i++)
+      x.push_back((i >= 30000 && i < 30000 + f.size() ? f[i - 30000] * 8.9f : std::complex<float>(0)) + std::complex<float>(0.05f * g(rng), 0.05f * g(rng)));
+    wifi::Decoder dec;
+    dec.reset(fs, centre);
+    std::vector<wifi::Frame> got;
+    for (size_t i = 0; i < x.size(); i += 8192) {
+      const size_t n = std::min<size_t>(8192, x.size() - i);
+      dec.feed(&x[i], n, static_cast<double>(i + n) / fs, got);
+    }
+    CHECK(got.size() == 1 && got[0].mac && got[0].beacon && got[0].ssid == "sixe");
+    if (got.size() != 1)
+      continue;
+    CHECK(got[0].channel == (dup ? 191 : 195) && got[0].bw_mhz == (dup ? 40 : 20));
+    CHECK(std::abs(got[0].centre_hz - (dup ? 5965e6 : 5975e6)) < 1);
   }
 }
 
@@ -2947,6 +3013,7 @@ int main(int argc, char **argv) {
   test_gapped();
   test_crop();
   test_wifi_frames();
+  test_wifi_6ghz();
   test_wifi_points();
   test_ht_points();
   test_ssid_text();
