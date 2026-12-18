@@ -543,6 +543,31 @@ static void test_crop() {
 // The pilot polarity sequence p_0..p_126 (802.11 17.3.5.10)
 static const int kPolT[127] = {1, 1, 1, 1, -1, -1, -1, 1, -1, -1, -1, -1, 1, 1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1, 1, 1, 1, 1, 1, -1, 1, 1, 1, -1, 1, 1, -1, -1, 1, 1, 1, -1, 1, -1, -1, -1, 1, -1, 1, -1, -1, 1, -1, -1, 1, 1, 1, 1, 1, -1, -1, 1, 1, -1, -1, 1, -1, 1, -1, 1, 1, -1, -1, -1, 1, 1, -1, -1, -1, -1, 1, -1, -1, 1, -1, 1, 1, 1, 1, -1, 1, -1, 1, -1, 1, -1, -1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1};
 
+// The MAC frame's FCS (CRC-32) appended
+static void add_fcs(std::vector<uint8_t> &m) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (uint8_t b : m) {
+    c ^= b;
+    for (int k = 0; k < 8; k++)
+      c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+  }
+  for (int k = 0; k < 4; k++)
+    m.push_back(static_cast<uint8_t>(~c >> (8 * k)));
+}
+
+// 802.11's convolutional code, rate 1/2
+static std::vector<int> conv_code(const std::vector<int> &bits) {
+  std::vector<int> out;
+  int reg = 0;
+  for (int b : bits) {
+    const int r = (b << 6) | reg;
+    out.push_back(__builtin_parity(r & 0133));
+    out.push_back(__builtin_parity(r & 0171));
+    reg = r >> 1;
+  }
+  return out;
+}
+
 // `extra` data symbols follow L-SIG: random BPSK (the first two rotated to QBPSK when ht), or with
 // qam_bits 2/4/6 random QPSK/16-QAM/64-QAM points at 802.11's scale (unit mean power), appended to
 // *sent (48 a symbol, by subcarrier from -26 up) when given. psdu: these bytes at 6 Mb/s instead.
@@ -587,7 +612,7 @@ static std::vector<std::complex<float>> ofdm_frame(int rate_code, int length, do
   x.insert(x.end(), lt.begin(), lt.end());
   x.insert(x.end(), lt.begin(), lt.end());
   // L-SIG bits, convolutional code, interleaver, BPSK
-  int bits[24] = {};
+  std::vector<int> bits(24);
   for (int i = 0; i < 4; i++)
     bits[i] = (rate_code >> (3 - i)) & 1;
   for (int i = 0; i < 12; i++)
@@ -596,13 +621,6 @@ static std::vector<std::complex<float>> ofdm_frame(int rate_code, int length, do
   for (int i = 0; i < 17; i++)
     par ^= bits[i];
   bits[17] = par;
-  int coded[48], reg = 0;
-  for (int i = 0; i < 24; i++) {
-    const int r = (bits[i] << 6) | reg;
-    coded[2 * i] = __builtin_parity(r & 0133);
-    coded[2 * i + 1] = __builtin_parity(r & 0171);
-    reg = r >> 1;
-  }
   std::vector<int> dsc;
   for (int s = -26; s <= 26; s++)
     if (s != 0 && s != -21 && s != -7 && s != 7 && s != 21)
@@ -624,22 +642,24 @@ static std::vector<std::complex<float>> ofdm_frame(int rate_code, int length, do
       sc[ps[i] + 32] = static_cast<float>(pv[i] * p);
     return sym(sc, 32);
   };
-  auto sg = data_sym(coded, kPolT[0], 1);
+  auto sg = data_sym(conv_code(bits).data(), kPolT[0], 1);
   x.insert(x.end(), sg.begin(), sg.end());
   std::uniform_int_distribution<int> bit(0, 1);
-  std::vector<int> payload; // psdu's coded bits: SERVICE, the bytes, tail, padding; scrambled (not the tail)
+  std::vector<int> payload; // psdu's coded bits
   if (psdu) {
-    const size_t used = 16 + 8 * psdu->size();
-    extra = static_cast<int>((used + 6 + 23) / 24);
-    int s = 0x5d, r7 = 0;
-    for (size_t i = 0; i < static_cast<size_t>(extra) * 24; i++) {
-      const int fb = ((s >> 6) ^ (s >> 3)) & 1, d = i >= 16 && i < used ? ((*psdu)[(i - 16) / 8] >> ((i - 16) % 8)) & 1 : 0;
+    const size_t tail = 16 + 8 * psdu->size();
+    extra = static_cast<int>((tail + 6 + 23) / 24);
+    std::vector<int> b(24 * static_cast<size_t>(extra)); // SERVICE, the bytes, tail, padding
+    for (size_t i = 16; i < tail; i++)
+      b[i] = ((*psdu)[(i - 16) / 8] >> (i % 8)) & 1;
+    int s = 0x5d;
+    for (int &v : b) { // scrambled, but for the tail
+      const int fb = ((s >> 6) ^ (s >> 3)) & 1;
       s = ((s << 1) | fb) & 0x7f;
-      const int r = ((i >= used && i < used + 6 ? 0 : d ^ fb) << 6) | r7;
-      payload.push_back(__builtin_parity(r & 0133));
-      payload.push_back(__builtin_parity(r & 0171));
-      r7 = r >> 1;
+      v ^= fb;
     }
+    std::fill_n(b.begin() + static_cast<long>(tail), 6, 0);
+    payload = conv_code(b);
   }
   for (int e = 0; e < extra; e++) {
     int cb[48];
@@ -709,36 +729,29 @@ static void test_wifi_6ghz() {
   std::mt19937 rng(11);
   std::normal_distribution<float> g(0, 1);
   const double fs = 40e6, centre = 5965e6;
-  for (const bool dup : {false, true}) {
+  struct Case { std::vector<uint8_t> he; int channel, bw; double centre; };
+  const Case cases[] = {
+      {{36, 0, 0, 2, 7, 0xfc, 0xff, 5, 1, 3, 0, 6}, 195, 20, 5975e6},
+      {{36, 0, 0xc0, 2, 7, 0xfc, 0xff, 1, 42, 0, 3, 1, 1, 3, 0, 6}, 191, 40, 5965e6},
+  };
+  for (const auto &cs : cases) {
     std::vector<uint8_t> m = {0x80, 0, 0, 0, 255, 255, 255, 255, 255, 255, 2, 0x11, 0x22, 0x33, 0x44, 0x55, 2, 0x11, 0x22, 0x33, 0x44, 0x55, 0x10, 0};
     m.insert(m.end(), 12, 0); // timestamp, interval, capabilities
-    for (int b : std::initializer_list<int>{0, 4, 's', 'i', 'x', 'e'})
-      m.push_back(static_cast<uint8_t>(b));
-    std::vector<uint8_t> he = {36, 0, static_cast<uint8_t>(dup ? 0xc0 : 0), 2, 7, 0xfc, 0xff};
-    if (dup)
-      he.insert(he.end(), {1, 42, 0, 3});
-    he.insert(he.end(), {static_cast<uint8_t>(dup ? 1 : 5), 1, 3, 0, 6});
-    m.push_back(255);
-    m.push_back(static_cast<uint8_t>(he.size()));
-    m.insert(m.end(), he.begin(), he.end());
-    uint32_t c = 0xFFFFFFFFu;
-    for (uint8_t b : m) {
-      c ^= b;
-      for (int k = 0; k < 8; k++)
-        c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-    }
-    c ^= 0xFFFFFFFFu;
-    for (int k = 0; k < 4; k++)
-      m.push_back(static_cast<uint8_t>(c >> (8 * k)));
-    auto f = ofdm_frame(0b1101, static_cast<int>(m.size()), 10e6, false, 0, rng, 1, nullptr, &m);
-    if (dup) {
-      const auto low = ofdm_frame(0b1101, static_cast<int>(m.size()), -10e6, false, 0, rng, 1, nullptr, &m);
+    m.insert(m.end(), {0, 4, 's', 'i', 'x', 'e', 255, static_cast<uint8_t>(cs.he.size())});
+    m.insert(m.end(), cs.he.begin(), cs.he.end());
+    add_fcs(m);
+    const auto on = [&](double off) { return ofdm_frame(0b1101, static_cast<int>(m.size()), off, false, 0, rng, 1, nullptr, &m); };
+    auto f = on(10e6);
+    if (cs.bw == 40) {
+      const auto low = on(-10e6);
       for (size_t i = 0; i < f.size(); i++)
         f[i] += low[i];
     }
-    std::vector<std::complex<float>> x;
-    for (size_t i = 0; i < 30000 + f.size() + 20000; i++)
-      x.push_back((i >= 30000 && i < 30000 + f.size() ? f[i - 30000] * 8.9f : std::complex<float>(0)) + std::complex<float>(0.05f * g(rng), 0.05f * g(rng)));
+    std::vector<std::complex<float>> x(30000 + f.size() + 20000);
+    for (auto &v : x)
+      v = {0.05f * g(rng), 0.05f * g(rng)};
+    for (size_t i = 0; i < f.size(); i++)
+      x[30000 + i] += f[i] * 8.9f;
     wifi::Decoder dec;
     dec.reset(fs, centre);
     std::vector<wifi::Frame> got;
@@ -749,8 +762,7 @@ static void test_wifi_6ghz() {
     CHECK(got.size() == 1 && got[0].mac && got[0].beacon && got[0].ssid == "sixe");
     if (got.size() != 1)
       continue;
-    CHECK(got[0].channel == (dup ? 191 : 195) && got[0].bw_mhz == (dup ? 40 : 20));
-    CHECK(std::abs(got[0].centre_hz - (dup ? 5965e6 : 5975e6)) < 1);
+    CHECK(got[0].channel == cs.channel && got[0].bw_mhz == cs.bw && std::abs(got[0].centre_hz - cs.centre) < 1);
   }
 }
 
@@ -822,13 +834,7 @@ static std::vector<std::complex<float>> ht_frame(const HtSpec &h, double off_hz,
     b[34 + i] = static_cast<uint8_t>((c >> (7 - i)) & 1);
   if (h.bad_crc)
     b[5] ^= 1;
-  int coded[96], reg = 0;
-  for (int i = 0; i < 48; i++) {
-    const int r = (b[i] << 6) | reg;
-    coded[2 * i] = __builtin_parity(r & 0133);
-    coded[2 * i + 1] = __builtin_parity(r & 0171);
-    reg = r >> 1;
-  }
+  const std::vector<int> coded = conv_code(std::vector<int>(b, b + 48));
   std::vector<int> dsc, d52;
   for (int s = -28; s <= 28; s++)
     if (s != 0 && s != -21 && s != -7 && s != 7 && s != 21) {
@@ -1068,15 +1074,7 @@ static std::vector<std::complex<float>> dsss_frame(int rate, size_t pad, double 
       mac.push_back(static_cast<uint8_t>(i * 7));
     pad -= l;
   }
-  uint32_t c = 0xFFFFFFFFu;
-  for (uint8_t b : mac) {
-    c ^= b;
-    for (int k = 0; k < 8; k++)
-      c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-  }
-  c ^= 0xFFFFFFFFu;
-  for (int k = 0; k < 4; k++)
-    mac.push_back(static_cast<uint8_t>(c >> (8 * k)));
+  add_fcs(mac);
   nbytes = mac.size();
   // the PHY: phases, one per symbol (1 us)
   const auto ppdu = [](const std::vector<uint8_t> &mac, int rate) {
@@ -1168,15 +1166,7 @@ static std::vector<std::complex<float>> dsss_frame(int rate, size_t pad, double 
     for (int i = 0; i < 400; i++)
       x.push_back(noise() + (on ? other(x.size()) : std::complex<float>(0)));
     std::vector<uint8_t> a = {0xd4, 0, 0, 0, 2, 0x11, 0x22, 0x33, 0x44, 0x55};
-    uint32_t ca = 0xFFFFFFFFu;
-    for (uint8_t b : a) {
-      ca ^= b;
-      for (int k = 0; k < 8; k++)
-        ca = ca & 1 ? 0xEDB88320u ^ (ca >> 1) : ca >> 1;
-    }
-    ca ^= 0xFFFFFFFFu;
-    for (int k = 0; k < 4; k++)
-      a.push_back(static_cast<uint8_t>(ca >> (8 * k)));
+    add_fcs(a);
     put(ppdu(a, 1));
   }
   for (int i = 0; i < 40000; i++)

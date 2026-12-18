@@ -139,11 +139,12 @@ export function stationEvent(s: Station, e: any) {
     s.node = e.node ?? '';
     s.detached = !e.open && !!e.detached;
     s.mac = e.mac ?? s.mac;
-    // (closed, its caps say none: it keeps them, what it heard is still shown; a node of before caps had bands: the 8812EU)
-    if (e.open) s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']);
-    s.cu = jaguar3(e.chip ?? '');
-    s.usb3 = !!e.superspeed;
-    s.shipUs = e.ship_us ?? 0;
+    if (e.open) { // (closed caps say nothing of the adapter: it keeps these, what it heard is still shown)
+      s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
+      s.cu = jaguar3(e.chip ?? '');
+      s.usb3 = !!e.superspeed;
+      s.shipUs = e.ship_us ?? 0;
+    }
     // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
     const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
     s.label = `${e.node_name ?? e.node ?? 'this PC'} · ${who}`;
