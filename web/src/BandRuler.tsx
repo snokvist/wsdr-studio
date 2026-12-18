@@ -52,8 +52,11 @@ export function BandRuler(p: {
   // moves to another section)
   const selRange = selView ? rangeOf((selView.lo + selView.hi) / 2) : 'u12';
   const [picked, setPicked] = useState<Range | null>(null);
+  // (an MT7922 view at 6 GHz is past every range: a tab with its frequency, no bracket)
+  const above = (v: RulerView) => (v.lo + v.hi) / 2 > RANGES['5'].edge[1];
   const inRange = (r: Range, v: RulerView) => {
     const c = (v.lo + v.hi) / 2;
+    if (above(v)) return false;
     return r === '5' ? bandOf(c) === '5' : rangeOf(c) === r;
   };
   // forgotten when another view is selected, or when the selected view moves where the pick does not
@@ -196,10 +199,19 @@ export function BandRuler(p: {
             );
           })}
       </div>
-      {/* a view on the other band: a tab that shows that band */}
+      {/* a view on the other band: a tab that shows that band (at 6 GHz, with no channels here: selects the view) */}
       {others.length > 0 && (
         <div className="rothers">
-          {others.map((v) => (
+          {others.map((v) => above(v) ? (
+            <button
+              key={v.slot}
+              className={`rtab s${v.slot}${v.slot === p.sel ? ' sel' : ''}`}
+              title={`View ${SLOT_NAME[v.slot]} is at ${mhz((v.lo + v.hi) / 2, 0)} MHz, above the channels shown here`}
+              onClick={() => p.onSelect(v.slot)}
+            >
+              {SLOT_NAME[v.slot]} · {mhz((v.lo + v.hi) / 2, 0)} MHz
+            </button>
+          ) : (
             <button
               key={v.slot}
               className={`rtab s${v.slot}${v.slot === p.sel ? ' sel' : ''}`}

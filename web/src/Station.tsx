@@ -502,6 +502,13 @@ export function Station(p: {
       return dr.rate_sel < lo ? { ...dr, rate_sel: lo } : dr.rate_sel > narrowest ? { ...dr, rate_sel: narrowest } : dr;
     });
   }, [selMax, selGapped, selMin]);
+  // (and a 6 GHz draft left by an MT7922, on an adapter that stops below it)
+  const selPid = sel?.pid;
+  useEffect(() => {
+    if (selPid === undefined || draft.freq <= tuneTop(selPid)) return;
+    setDraft((dr) => ({ ...dr, freq: tuneTop(selPid) }));
+    setFreqText(mhz(tuneTop(selPid), 3));
+  }, [selPid, draft.freq]);
 
   const open = caps.open;
   const opening = status?.state === 'opening' || starting;
