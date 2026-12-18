@@ -749,6 +749,11 @@ export function BandView(p: {
                     {' · '}gain settings differ ({cmp.a.gainSet} / {cmp.b.gainSet}): levels do not compare
                   </span>
                 )}
+                {cmp.a.bands.includes('6') !== cmp.b.bands.includes('6') && (
+                  <span className="amber" title="Each receiver's gain counts from its own lowest gain: at the same setting an MT7922 read 5 to 25 dB lower than an 8812BU, by band and gain (docs/MULTISTATION.md)">
+                    {' · '}an MT7922 and another receiver: levels do not compare
+                  </span>
+                )}
               </>
             )}
           </div>
