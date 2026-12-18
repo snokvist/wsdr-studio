@@ -2561,6 +2561,17 @@ static void test_planner() {
   const PlanAdapter mt{2, 40e6, true, true, false, true};
   CHECK(band_of(5895e6) == Band::g5 && band_of(5945e6) == Band::g6 && band_of(2401e6) == Band::g24);
   CHECK(plan(g6, {{0, 40e6, true, true}}).empty());
+  // an adapter without 6 GHz takes what it tunes there (up to 6175 MHz), one without 5 GHz nothing
+  const auto low6 = plan({{6100e6, 6170e6}}, {{0, 40e6, true, true}});
+  CHECK(low6.size() == 1 && low6[0].lo == 6100e6 && low6[0].hi == 6170e6 && low6[0].centres.back() <= 6155e6);
+  CHECK(plan({{6100e6, 6200e6}}, {{0, 40e6, true, true}}).empty() && plan({{6100e6, 6170e6}}, {{0, 40e6, true, false}}).empty());
+  // an MT7922's steps stay within what it tunes, in the stretch's own band, at any span
+  for (double fs : {5e6, 10e6, 20e6, 40e6})
+    for (const auto &[b0, b1, t0, t1] : {std::array{5150e6, 5895e6, 5150e6, 5850e6}, std::array{5925e6, 6460e6, 5925e6, 6440e6}})
+      for (double lo = b0; lo < b1; lo += 7e6)
+        for (double hi = lo + 1e6; hi <= b1; hi += 3e6)
+          for (double c : centres_for(lo, hi, fs, true))
+            CHECK(c >= t0 && c <= t1);
   const auto six1 = plan(g6, {{0, 40e6, true, true}, mt});
   CHECK(six1.size() == 1 && six1[0].stream == 2 && six1[0].centres.size() == 14);
   CHECK(six1[0].centres.front() - 19e6 <= 5945e6 && six1[0].centres.back() + 19e6 >= 6425e6 && six1[0].centres.back() <= 6440e6);

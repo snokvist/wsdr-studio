@@ -7,13 +7,13 @@
 // Which adapters split, go on their own or sit out is also set in the Fleet table below.
 import { Fragment } from 'react';
 import { RANGES, chanRuns, chansOf, type Range } from './bands';
-import { centre, chName } from './channels';
+import { chName } from './channels';
 import { bandOfChans } from './util';
 import { Seg } from './ui';
 
 export type PlanShare = { stream: number; lo: number; hi: number; fs: number; centres: number[]; own: boolean; gapped?: boolean };
-// a dry run's answer: every assignment, and how many adapters could share the split
-export type PlanPreview = { able: number; assignments: PlanShare[]; error?: string };
+// a dry run's answer: every assignment, and how many adapters could share the split (key: what was asked)
+export type PlanPreview = { able: number; assignments: PlanShare[]; error?: string; key: string };
 // key: '' the split, else the adapter's MAC; sub: what it gives (warn: why it gives nothing)
 export type PlanRow = { key: string; label: string; colour?: string; chans: number[]; sub: string; warn?: boolean };
 const PERIODS = [150, 300, 500, 1000];
@@ -30,6 +30,7 @@ export function PlanDrawer(p: {
   period: number; setPeriod: (ms: number) => void;
   why: string | null;              // why it cannot start
   preview: PlanPreview | null;     // null: not known yet
+  deaf: number[];                  // the split's channels no share hears
   fleet: number;                   // adapters in the fleet
   running: { version?: number; revisit_s?: number } | null;
   changed: boolean;                // the settings differ from the running plan's
@@ -56,9 +57,7 @@ export function PlanDrawer(p: {
     if (!v.able) return p.splitN ? `No adapter on split hears ${bandOfChans(split.chans)} GHz` : 'No adapter left on split: the shared channels are not swept';
     if (!shared.length) return 'The adapters on split cannot cover the shared channels';
     const n = shared.length, idle = v.able > n ? ` · ${v.able - n} idle` : '';
-    // (past what these adapters tune: ch 177 with only an MT7922)
-    const deaf = split.chans.filter((c) => !shared.some((a) => centre(c) >= a.lo && centre(c) <= a.hi));
-    return `Split: ${n} adapter${n > 1 ? 's' : ''} · ${steps} step${steps > 1 ? 's' : ''} each · each MHz revisited every ${revisit(p.period)}${idle}${deaf.length ? ` · ch ${chanRuns(deaf)} not heard` : ''}`;
+    return `Split: ${n} adapter${n > 1 ? 's' : ''} · ${steps} step${steps > 1 ? 's' : ''} each · each MHz revisited every ${revisit(p.period)}${idle}${p.deaf.length ? ` · ch ${chanRuns(p.deaf)} not heard` : ''}`;
   })();
   const groups = RANGES[band].groups;
   // the grid's columns: the row's name, then each group's cells (a narrow gap between groups), then ×

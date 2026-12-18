@@ -30,8 +30,7 @@ struct PlanAdapter {
   bool has6 = false;      // the MT7922: 6 GHz too, and other tuning limits (tunable, planner.cpp)
 };
 
-// A plan's range lies in one band. 5 GHz and 6 GHz meet at 5925 MHz (by the range's low end: an adapter
-// without 6 GHz still tunes a little past it).
+// A plan's range lies in one band (by its low end). 5 GHz and 6 GHz meet at 5925 MHz.
 enum class Band { g24, g5, g6 };
 inline Band band_of(double lo) { return lo < 3.7e9 ? Band::g24 : lo < 5.925e9 ? Band::g5 : Band::g6; }
 
@@ -49,11 +48,13 @@ struct Assignment {
   bool gapped = false;         // its span is gapped (PlanAdapter::gapped)
 };
 
-// Whether an adapter can take a share of stretches in this band: it tunes the band, and its
-// span is at least the 5 MHz step (a narrower one leaves gaps).
+// Whether an adapter can take a share of these stretches: it tunes their band, and its span is at least
+// the 5 MHz step (a narrower one leaves gaps). An adapter without 6 GHz still hears up to 6175 MHz (it
+// tunes to 6155 on 40 MHz): it takes stretches that end there.
 constexpr double kMinStepFs = 5e6; // the narrowest span a plan steps with
-inline bool can_take(const PlanAdapter &a, Band b) {
-  return a.fs >= kMinStepFs && (b == Band::g24 ? a.has24 : b == Band::g5 ? a.has5 : a.has6);
+inline bool can_take(const PlanAdapter &a, const std::vector<std::pair<double, double>> &stretches) {
+  const Band b = band_of(stretches.front().first);
+  return a.fs >= kMinStepFs && (b == Band::g24 ? a.has24 : b == Band::g5 ? a.has5 : a.has6 || (a.has5 && stretches.back().second <= 6175e6));
 }
 
 // stretches: [lo, hi] in whole Hz, ascending, not overlapping, all in one band (band_of). Adapters that cannot tune that

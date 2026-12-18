@@ -15,7 +15,7 @@
 // while something runs.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { RANGES } from './bands';
-import { centre, chName } from './channels';
+import { bandOfChan, centre, chName } from './channels';
 import { diffPx, fadePx, heatPx } from './colormap';
 import { COLOURS, fitScale, ingestRow, merged, newStation, stationEvent, type Fit, type Station } from './fleetdata';
 import { Client } from './protocol';
@@ -733,7 +733,7 @@ export function Overview() {
         )}
       </main>
       <footer className="ov-foot">
-        {busiest.map((b) => <span key={b.f}>{b.f < 3000 ? '2.4 GHz ' : b.f > 5925 ? '6 GHz ' : ''}ch {chName(b.c)} <span className="ov-dim">{Math.round(b.p * 100)} % busy</span></span>)}
+        {busiest.map((b) => <span key={b.f}>{bandOfChan(b.c) === '5' ? '' : `${bandOfChan(b.c)} GHz `}ch {chName(b.c)} <span className="ov-dim">{Math.round(b.p * 100)} % busy</span></span>)}
       </footer>
     </div>
   );

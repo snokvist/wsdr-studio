@@ -4,7 +4,7 @@
 // short breaks. Channels 68-96 (between UNII-2 and UNII-2e) are no Wi-Fi channels but the radio
 // receives there, so they get cells too, marked as outside Wi-Fi.
 import type { Device } from './protocol';
-import { centre, chName, type Band } from './channels';
+import { centre, chName, six20, type Band } from './channels';
 import { bandsOf, snap, tuneTop } from './util';
 
 export type Range = '2.4' | '5' | 'u12' | 'u2e' | 'u3' | '6';
@@ -21,7 +21,7 @@ const OUT_HI: Group = { ...OUT, chans: OUT.chans.slice(4) };
 const U2E: Group = { name: 'UNII-2e', chans: [100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144], half: 10e6 };
 const U3: Group = { name: 'UNII-3', chans: [149, 153, 157, 161, 165], half: 10e6 };
 const U59: Group = { name: '5.9 GHz', chans: [169, 173, 177], half: 10e6 };
-const U5: Group = { name: 'UNII-5', chans: Array.from({ length: 24 }, (_, i) => 191 + 4 * i), half: 10e6 }; // (6 GHz 1-93: channels.ts)
+const U5: Group = { name: 'UNII-5', chans: six20, half: 10e6 };
 // edge: the frequencies the range covers (the radio tunes 2.4 GHz and 5080-6165 MHz, the MT7922 to 6440)
 export const RANGES: Record<Range, { label: string; title: string; groups: Group[]; edge: [number, number] }> = {
   '2.4': { label: '2.4 GHz', title: 'Channels 1–13 (2400–2483.5 MHz)', groups: [{ name: '', chans: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], half: 2.5e6 }], edge: [2400e6, 2490e6] },
@@ -102,13 +102,11 @@ export function stretchesOfChans(chans: number[]): [number, number][] {
 // Picked channels as text, runs of neighbouring cells joined: "36–48, 149"
 export function chanRuns(chans: number[]) {
   const picked = new Set(chans), runs: [number, number][] = [];
-  for (const band of ['2.4', '5', '6'] as const) {
-    let open = false;
-    for (const c of chansOf(band)) {
-      if (picked.has(c) && open) runs[runs.length - 1][1] = c;
-      else if (picked.has(c)) runs.push([c, c]);
-      open = picked.has(c);
-    }
+  let open = false;
+  for (const c of (['2.4', '5', '6'] as const).flatMap(chansOf)) {
+    if (picked.has(c) && open) runs[runs.length - 1][1] = c;
+    else if (picked.has(c)) runs.push([c, c]);
+    open = picked.has(c);
   }
   return runs.map(([a, b]) => (a === b ? chName(a) : `${chName(a)}–${chName(b)}`)).join(', ');
 }
@@ -134,8 +132,8 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
   // one within 5110-6135 MHz; the MT7922: any within 5150-5850 or 5925-6440 MHz
   const top = tuneTop(dev.pid), mt = bandsOf(dev).includes('6');
   const clamp = (c: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, c));
-  const tunable = (c: number, lo: number) => // (lo: the stretch's, for its band)
-    c < 3.7e9 ? c : mt ? (lo < 5925e6 ? clamp(c, 5150e6, 5850e6) : clamp(c, 5925e6, 6440e6))
+  const tunable = (c: number) =>
+    c < 3.7e9 ? c : mt ? (c < 5925e6 ? clamp(c, 5150e6, 5850e6) : clamp(c, 5925e6, 6440e6))
     : fs < 40e6 ? c : fs >= 80e6 ? clamp(c, 5110e6, 6135e6) : clamp(c, 5090e6, 6155e6);
   const centres: number[] = [];
   for (const [lo, hi] of stretches) {
@@ -145,11 +143,11 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
     let first = snap(a, top), last = snap(b, top);
     if (first > a && snap(first - 5e6, top) < first) first = snap(first - 5e6, top);
     if (last < b && snap(last + 5e6, top) > last) last = snap(last + 5e6, top);
-    first = tunable(first, lo);
-    last = tunable(last, lo);
+    first = tunable(first);
+    last = tunable(last);
     const n = last > first ? Math.ceil((last - first) / step) + 1 : 1;
     for (let i = 0; i < n; i++) {
-      const c = n === 1 ? tunable(snap((lo + hi) / 2, top), lo) : i === 0 ? first : i === n - 1 ? last : tunable(snap(first + (i * (last - first)) / (n - 1), top), lo);
+      const c = n === 1 ? tunable(snap((lo + hi) / 2, top)) : i === 0 ? first : i === n - 1 ? last : tunable(snap(first + (i * (last - first)) / (n - 1), top));
       if (!centres.includes(c)) centres.push(c);
     }
   }

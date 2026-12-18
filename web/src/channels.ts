@@ -20,7 +20,7 @@ const five20 = [
   ...[100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144],
   ...[149, 153, 157, 161, 165, 169, 173, 177],
 ];
-const six20 = Array.from({ length: 24 }, (_, i) => SIX + 1 + 4 * i); // 6 GHz 1-93: UNII-5, what the MT7922 hears whole
+export const six20 = Array.from({ length: 24 }, (_, i) => SIX + 1 + 4 * i); // 6 GHz 1-93: UNII-5, what the MT7922 hears whole
 const five40 = [36, 44, 52, 60, 68, 76, 84, 92, 100, 108, 116, 124, 132, 140, 149, 157, 165, 173];
 
 export const CHANNELS: Channel[] = [

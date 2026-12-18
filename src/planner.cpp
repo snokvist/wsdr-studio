@@ -10,12 +10,12 @@ namespace {
 double snap(double f) { return std::round(f / 5e6) * 5e6; } // the 5 MHz grid (web util.snap)
 double step_of(double fs) { return std::max(5e6, std::floor(fs * 0.875 / 5e6) * 5e6); }
 // what the radio tunes: at 5 GHz a 40 MHz span centres within 5090-6155 MHz; the MT7922 (mt) centres any span
-// within 5150-5850 or 5925-6440 MHz, for the band of the stretch from lo (web bands.ts)
-double tunable(double c, double fs, bool mt, double lo) {
+// within 5150-5850 or 5925-6440 MHz (web bands.ts)
+double tunable(double c, double fs, bool mt) {
   if (c < 3.7e9 || (fs < 40e6 && !mt))
     return c;
   if (mt)
-    return band_of(lo) == Band::g5 ? std::clamp(c, 5150e6, 5850e6) : std::clamp(c, 5925e6, 6440e6);
+    return band_of(c) == Band::g5 ? std::clamp(c, 5150e6, 5850e6) : std::clamp(c, 5925e6, 6440e6);
   return std::clamp(c, 5090e6, 6155e6);
 }
 } // namespace
@@ -27,18 +27,18 @@ std::vector<double> centres_for(double lo, double hi, double fs, bool mt) {
     first = snap(first - 5e6);
   if (last < b && snap(last + 5e6) > last)
     last = snap(last + 5e6);
-  first = tunable(first, fs, mt, lo);
-  last = tunable(last, fs, mt, lo);
+  first = tunable(first, fs, mt);
+  last = tunable(last, fs, mt);
   // a stretch no wider than the span's flat part (b <= a): one step covers it if a grid centre lies in
   // [b, a] (the web sweepPlan takes two there, which a planner's narrow shares would hit often)
-  const double mid = tunable(snap((lo + hi) / 2), fs, mt, lo);
+  const double mid = tunable(snap((lo + hi) / 2), fs, mt);
   if (b <= a && mid >= b && mid <= a)
     return {mid};
   // first <= a and last >= b cover both ends (only the 5 GHz tuning limit can bring them together)
   const int n = std::max(1, static_cast<int>(std::ceil((last - first) / step)) + 1);
   std::vector<double> c;
   for (int i = 0; i < n; i++) {
-    const double v = i == 0 ? first : i == n - 1 ? last : tunable(snap(first + i * (last - first) / (n - 1)), fs, mt, lo);
+    const double v = i == 0 ? first : i == n - 1 ? last : tunable(snap(first + i * (last - first) / (n - 1)), fs, mt);
     if (std::find(c.begin(), c.end(), v) == c.end())
       c.push_back(v);
   }
@@ -51,16 +51,16 @@ struct Pos {
   size_t si; // stretch
   double f;
 };
-// The steps an adapter of span fs takes over the range from a to b (stretch by stretch, no repeats).
+// The steps an adapter takes over the range from a to b (stretch by stretch, no repeats).
 // heard: cleared if they leave part of it unheard (a 40 MHz span past what the radio tunes at 5 GHz). A step
 // moved so far back into what it tunes that it misses its stretch is left out (ch 177 on an MT7922).
-std::vector<double> steps(const Stretches &st, Pos a, Pos b, double fs, bool mt, bool &heard) {
-  const double flat = fs / 2 - (fs >= 20e6 ? 1e6 : 0); // (centres_for's flat part, each side)
+std::vector<double> steps(const Stretches &st, Pos a, Pos b, const PlanAdapter &ad, bool &heard) {
+  const double fs = ad.fs, flat = fs / 2 - (fs >= 20e6 ? 1e6 : 0); // (centres_for's flat part, each side)
   std::vector<double> out;
   heard = true;
   for (size_t s = a.si; s <= b.si; s++) {
     const double lo = s == a.si ? a.f : st[s].first, hi = s == b.si ? b.f : st[s].second;
-    const auto c = centres_for(lo, hi, fs, mt);
+    const auto c = centres_for(lo, hi, fs, ad.has6);
     heard = heard && c.front() - flat <= lo + 0.5 && c.back() + flat >= hi - 0.5;
     for (double x : c)
       if (x + fs / 2 > lo && x - fs / 2 < hi && std::find(out.begin(), out.end(), x) == out.end())
@@ -68,15 +68,15 @@ std::vector<double> steps(const Stretches &st, Pos a, Pos b, double fs, bool mt,
   }
   return out;
 }
-// The index past the furthest end that an adapter (span fs, mt: an MT7922) reaches from at in k steps (next: none), and
+// The index past the furthest end that an adapter reaches from at in k steps (next: none), and
 // best its steps there. whole: only ends it hears all the way to.
-size_t furthest(const Stretches &st, const std::vector<Pos> &ends, Pos at, size_t next, double fs, bool mt, size_t k, bool whole,
+size_t furthest(const Stretches &st, const std::vector<Pos> &ends, Pos at, size_t next, const PlanAdapter &ad, size_t k, bool whole,
                 std::vector<double> &best) {
   size_t lo = next, hi = ends.size(); // (steps only grow with the end)
   while (lo < hi) {
     const size_t mid = (lo + hi) / 2;
     bool heard = true;
-    if (auto c = steps(st, at, ends[mid], fs, mt, heard); c.size() <= k && (heard || !whole)) {
+    if (auto c = steps(st, at, ends[mid], ad, heard); c.size() <= k && (heard || !whole)) {
       best = std::move(c);
       lo = mid + 1;
     } else {
@@ -101,17 +101,15 @@ std::vector<Assignment> fill(const Stretches &st, const std::vector<Pos> &ends, 
     std::vector<double> best;
     size_t lo = next;
     for (; i < left.size(); i++) {
-      lo = furthest(st, ends, at, next, std::min(left[i].fs, 40e6), left[i].has6, k, whole, best);
+      lo = furthest(st, ends, at, next, left[i], k, whole, best);
       if (lo > next || !whole)
         break;
     }
-    if (i == left.size() || lo == next)
-      return {}; // no one can take the next part
     if (best.empty())
-      return {}; // it would hear none of it
+      return {}; // no one can take the next part, or it would hear none of it
     const PlanAdapter ad = left[i];
     left.erase(left.begin() + static_cast<std::ptrdiff_t>(i));
-    const double fs = std::min(ad.fs, 40e6);
+    const double fs = ad.fs;
     const Pos end = ends[lo - 1];
     Assignment as;
     as.stream = ad.stream;
@@ -139,10 +137,9 @@ void adapter_span(PlanAdapter &a, double cont, double gapped) {
 std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanAdapter> &adapters) {
   if (stretches.empty())
     return {};
-  const Band band = band_of(stretches.front().first);
   std::vector<PlanAdapter> able;
   for (const auto &a : adapters)
-    if (can_take(a, band))
+    if (can_take(a, stretches))
       able.push_back(a);
   if (able.empty())
     return {};
@@ -165,7 +162,7 @@ std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanA
   size_t most = 0;
   for (const auto &a : able) {
     bool heard = true;
-    most = std::max(most, steps(stretches, {0, stretches[0].first}, ends.back(), std::min(a.fs, 40e6), a.has6, heard).size());
+    most = std::max(most, steps(stretches, {0, stretches[0].first}, ends.back(), a, heard).size());
   }
   for (const bool whole : {true, false}) {
     std::vector<Assignment> best = fill(stretches, ends, able, most, whole);
@@ -193,7 +190,7 @@ std::optional<Assignment> own_share(const Stretches &stretches, const PlanAdapte
   // channels that fit in its span (ch 36 + 40 on 40 MHz): it stares at them, one step at their centre,
   // their guard bands on its span's edges (a share keeps a margin there and would take two steps)
   Assignment &as = v.front();
-  const double lo = stretches.front().first, hi = stretches.back().second, mid = tunable(snap((lo + hi) / 2), as.fs, a.has6, lo);
+  const double lo = stretches.front().first, hi = stretches.back().second, mid = tunable(snap((lo + hi) / 2), as.fs, a.has6);
   if (hi - lo <= as.fs && mid - as.fs / 2 <= lo && mid + as.fs / 2 >= hi)
     as.centres = {mid};
   return as;

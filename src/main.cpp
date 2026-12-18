@@ -632,7 +632,6 @@ int main(int argc, char **argv) {
       b.shares[x.stream] = a.dump();
       b.list.push_back(std::move(a));
     };
-    const Band band = stretches.empty() ? Band::g5 : band_of(stretches.front().first);
     std::vector<PlanAdapter> ad;
     for (const auto &[a, mac, part] : plan_adapters(out)) {
       b.sig += part + ";";
@@ -643,7 +642,7 @@ int main(int argc, char **argv) {
           add(*x, true);
       } else {
         ad.push_back(a);
-        if (can_take(a, band))
+        if (!stretches.empty() && can_take(a, stretches))
           b.shares[a.stream] = "", b.able++;
       }
     }

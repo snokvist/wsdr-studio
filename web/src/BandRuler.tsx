@@ -5,7 +5,7 @@
 // each channel this session. 5 GHz channels are equally wide, laid out by channel, not by MHz: the gaps
 // between the UNII groups shrink to short breaks, except 68-96 (cells marked outside Wi-Fi).
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type WheelEvent } from 'react';
-import { AXES, RANGES, freqAt, pos, rangeOf, rangesFor, type Range } from './bands';
+import { AXES, RANGES, chansOf, freqAt, pos, rangeOf, rangesFor, type Range } from './bands';
 import { centre, chName, type Band } from './channels';
 import { level, type Survey } from './survey';
 import { SLOT_NAME, VIEW_COLOUR, mhz } from './util';
@@ -24,7 +24,7 @@ export function BandRuler(p: {
   nets: Map<number, string[]>; // network names heard on each channel (from beacons)
   onTune: (f: number) => void; onStep: (steps: number) => void; onSelect: (slot: number) => void;
   range?: Range; // Map: the range swept (its buttons are in the sidebar; the cells line up with the map)
-  bands?: Band[]; // what the selected view's adapter receives (the 8812EU: 5 GHz only); missing = 2.4 and 5
+  bands: Band[]; // what the selected view's adapter receives (the 8812EU: 5 GHz only)
 }) {
   const wheel = useRef({ px: 0, t: 0 });
   const track = useRef<HTMLDivElement>(null);
@@ -107,7 +107,7 @@ export function BandRuler(p: {
         <div className="rgutter" />
       ) : (
         <div className="rbands" role="group" aria-label="Channels shown">
-          {rangesFor(p.bands ?? ['2.4', '5'], band).map((b) => (
+          {rangesFor(p.bands, band).map((b) => (
             <button key={b} className={b === band ? 'on' : ''} aria-pressed={b === band} onClick={() => showBand(b)} title={RANGES[b].title}>
               {RANGES[b].label}
             </button>
@@ -132,8 +132,8 @@ export function BandRuler(p: {
             const db = p.survey.get(c);
             const names = p.nets.get(c);
             const a = pos(band, centre(c) - g.half), b = pos(band, centre(c) + g.half);
-            // which channels are numbered when there is no room for all: 1, 6, 11 / every 2nd or 4th from 36 (6 GHz: from 1)
-            const shown = band === '2.4' ? every === 1 || [1, 6, 11].includes(c) : ((c - (c > 190 ? 191 : c > 144 ? 149 : 36)) / 4) % every === 0;
+            // which channels are numbered when there is no room for all: 1, 6, 11 / every 2nd or 4th from the range's first
+            const shown = band === '2.4' ? every === 1 || [1, 6, 11].includes(c) : chansOf(band).indexOf(c) % every === 0;
             return (
               <button
                 key={c}

@@ -524,8 +524,9 @@ export function BandView(p: {
     p.setPlan({ who: Object.fromEntries(Object.entries(next).slice(-64)) }); // (the hub takes 64)
   };
   const fleet = stations.filter((x) => x.open);
-  // the ranges offered: 6 GHz only with an adapter that hears it (here, or on a node)
-  const ranges = rangesFor([...p.devices.map(bandsOf), ...fleet.map((x) => x.bands), ['2.4' as const]].flat(), p.range);
+  // the ranges offered: 6 GHz only with an adapter that hears it (here, or on a node), or one tuned there
+  const at6 = fleet.some((x) => x.spanLo + x.spanHi > 2 * RANGES['6'].edge[0]);
+  const ranges = rangesFor([...p.devices.map(bandsOf), ...fleet.map((x) => x.bands), ['2.4' as const]].flat(), at6 ? '6' : p.range);
   // What the hub would do with these settings (a dry run of the same planner), while they are shown:
   // asked 200 ms after the last change, and of the answers only the newest counts (the step time
   // changes no share: the drawer works the revisit out itself)
@@ -536,12 +537,17 @@ export function BandView(p: {
     const seq = ++previewSeq.current;
     const t = window.setTimeout(() => {
       p.hub.request('plan', { ...planArgs, dry_run: true }).then(
-        (r: PlanPreview) => seq === previewSeq.current && setPreview({ able: r.able, assignments: r.assignments }),
-        (e: Error) => seq === previewSeq.current && setPreview({ able: 0, assignments: [], error: e.message }),
+        (r: PlanPreview) => seq === previewSeq.current && setPreview({ able: r.able, assignments: r.assignments, key: previewKey }),
+        (e: Error) => seq === previewSeq.current && setPreview({ able: 0, assignments: [], error: e.message, key: previewKey }),
       );
     }, 200);
     return () => window.clearTimeout(t);
   }, [drawer, previewKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Channels none of these shares hears (past what they tune: ch 177 on an MT7922); as text, '' for none.
+  // Not from an older answer: its shares are of other channels.
+  const deafOf = (cs: number[], shares: PlanShare[]) => cs.filter((c) => !shares.some((a) => centre(c) >= a.lo && centre(c) <= a.hi));
+  const deafText = (cs: number[], a: PlanShare) => (deafOf(cs, [a]).length ? ` · ch ${chanRuns(deafOf(cs, [a]))} not heard` : '');
+  const fresh = preview?.key === previewKey;
   // The drawer's rows: the split, then each adapter on its own channels with what it gives (the preview's)
   const steps = (k: number) => (k === 1 ? 'stares' : `${k} steps · every ${((k * p.period) / 1e3).toFixed(1)} s`);
   const onSplit = fleet.filter((x) => !x.mac || modeOf(x.mac) === 'split').length; // (one without a MAC is always on split)
@@ -557,7 +563,7 @@ export function BandView(p: {
         : !s?.open ? 'not in the fleet now'
         : !preview ? 'planning…'
         : !a ? (b && !s.bands.includes(b) ? `cannot hear these: it receives ${s.bands.join(' and ')} GHz only` : 'cannot take these channels')
-        : `${steps(a.centres.length)}${a.gapped ? ` · ${gappedText(s, a)}` : ''}${twinName ? ` · same steps as ${twinName}` : ''}`;
+        : `${steps(a.centres.length)}${a.gapped ? ` · ${gappedText(s, a)}` : ''}${twinName ? ` · same steps as ${twinName}` : ''}${fresh ? deafText(c, a) : ''}`;
       return { key: m, label: s?.label ?? m, colour: s && colourOf(s), chans: c, sub, warn: !c.length || !s?.open || (!!preview && !a) };
     }),
   ];
@@ -686,7 +692,7 @@ export function BandView(p: {
           drop={(m) => setMode(m, 'split')} add={(m) => setMode(m, 'own')} splitN={onSplit}
           adds={fleet.filter((x) => x.mac && modeOf(x.mac) === 'split').map((x) => ({ key: x.mac, label: x.label, colour: colourOf(x) }))}
           under={under} period={p.period} setPeriod={p.setPeriod}
-          why={planWhy} preview={preview} fleet={fleet.length} running={planEv.on ? planEv : null} changed={changed}
+          why={planWhy} preview={preview} deaf={fresh ? deafOf(chans, preview.assignments.filter((a) => !a.own)) : []} fleet={fleet.length} running={planEv.on ? planEv : null} changed={changed}
           start={planStart} stop={() => void planCmd({ stop: true })} revert={planRevert} close={() => setDrawer(false)} />
       )}
       <div className="smap-plots band-plots">
@@ -791,7 +797,8 @@ export function BandView(p: {
                     if (!a)
                       return mode === 'split' && band && !s.bands.includes(band)
                         ? <span className="muted" title={`Its front end receives ${s.bands.join(' and ')} GHz only: give it channels of its own`}>no {band} GHz</span> : '—';
-                    const what = a.own ? `own · ch ${chanRuns(Array.isArray(evWho[s.mac]) ? (evWho[s.mac] as number[]) : [])}` : `${mhz(a.lo, 0)}–${mhz(a.hi, 0)} MHz`;
+                    const own = Array.isArray(evWho[s.mac]) ? (evWho[s.mac] as number[]) : [];
+                    const what = a.own ? `own · ch ${chanRuns(own)}${deafText(own, a)}` : `${mhz(a.lo, 0)}–${mhz(a.hi, 0)} MHz`;
                     const text = `${what} · ${a.centres.length} step${a.centres.length > 1 ? 's' : ''} of ${a.fs / 1e6} MHz`;
                     return a.gapped ? <span title={GAPPED_TITLE}>{text} · {gappedText(s, a)}</span> : text;
                   })()}
