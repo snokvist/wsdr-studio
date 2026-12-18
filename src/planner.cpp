@@ -9,14 +9,14 @@ namespace studio {
 namespace {
 double snap(double f) { return std::round(f / 5e6) * 5e6; } // the 5 MHz grid (web util.snap)
 double step_of(double fs) { return std::max(5e6, std::floor(fs * 0.875 / 5e6) * 5e6); }
-// what the radio tunes: at 5 GHz a 40 MHz span centres within 5090-6155 MHz; the MT7922 (mt) centres any span
+// what the radio tunes: at 5 GHz a 40 MHz span centres within 5090-6155 MHz, a narrower one up to 6165; the MT7922 (mt) centres any span
 // within 5150-5850 or 5925-6440 MHz (web bands.ts)
 double tunable(double c, double fs, bool mt) {
-  if (c < 3.7e9 || (fs < 40e6 && !mt))
+  if (c < 3.7e9)
     return c;
   if (mt)
     return band_of(c) == Band::g5 ? std::clamp(c, 5150e6, 5850e6) : std::clamp(c, 5925e6, 6440e6);
-  return std::clamp(c, 5090e6, 6155e6);
+  return fs < 40e6 ? std::min(c, 6165e6) : std::clamp(c, 5090e6, 6155e6);
 }
 } // namespace
 

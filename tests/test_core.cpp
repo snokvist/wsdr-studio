@@ -2511,8 +2511,9 @@ static void test_planner() {
   const auto spare = plan({{5171e6, 5209e6}}, {{0, 40e6, true, true}, {1, 40e6, true, true}}); // (centre 5190)
   CHECK(spare.size() == 1 && spare[0].centres.size() == 1);
   // the 5 GHz tuning limits: a 40 MHz span cannot centre below 5090 MHz, so a 20 MHz adapter takes what it
-  // cannot hear; every MHz is heard (the review's case: the 20 MHz one sat idle and 5000-5070 went unheard)
-  for (const auto &rng : {std::vector<std::pair<double, double>>{{5000e6, 5100e6}}, std::vector<std::pair<double, double>>{{5900e6, 6200e6}}}) {
+  // cannot hear; every MHz is heard (the review's case: the 20 MHz one sat idle and 5000-5070 went unheard).
+  // Neither hears past 6174 MHz (they tune to 6155 and 6165)
+  for (const auto &rng : {std::vector<std::pair<double, double>>{{5000e6, 5100e6}}, std::vector<std::pair<double, double>>{{5900e6, 6174e6}}}) {
     const auto edge = plan(rng, {{0, 40e6, true, true}, {1, 20e6, true, true}});
     double at = rng[0].first;
     for (const auto &x : edge) {
@@ -2565,6 +2566,12 @@ static void test_planner() {
   const auto low6 = plan({{6100e6, 6170e6}}, {{0, 40e6, true, true}});
   CHECK(low6.size() == 1 && low6[0].lo == 6100e6 && low6[0].hi == 6170e6 && low6[0].centres.back() <= 6155e6);
   CHECK(plan({{6100e6, 6200e6}}, {{0, 40e6, true, true}}).empty() && plan({{6100e6, 6170e6}}, {{0, 40e6, true, false}}).empty());
+  for (double fs : {5e6, 10e6, 20e6, 40e6}) // (the steps it is given are ones it tunes: a sweep with another is refused whole)
+    for (double hi = 6150e6; hi <= 6174e6; hi += 1e6)
+      for (const auto &x : plan({{5945e6, hi}}, {{0, fs, true, true}}))
+        CHECK(x.centres.back() <= (fs < 40e6 ? 6165e6 : 6155e6));
+  // and the two share what both hear
+  CHECK(plan({{5945e6, 6174e6}}, {{0, 40e6, true, true}, mt}).size() == 2);
   // beside an 8812BU, what the MT7922 cannot hear goes to that one: below 5130 MHz, and across 5925 MHz
   const auto low5 = plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}, mt});
   CHECK(low5.size() == 1 && low5[0].stream == 0 && low5[0].hi == 5100e6);

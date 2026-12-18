@@ -49,12 +49,12 @@ struct Assignment {
 };
 
 // Whether an adapter can take a share of these stretches: it tunes their band, and its span is at least
-// the 5 MHz step (a narrower one leaves gaps). An adapter without 6 GHz still hears up to 6175 MHz (it
-// tunes to 6155 on 40 MHz): it takes stretches that end there.
+// the 5 MHz step (a narrower one leaves gaps). An adapter without 6 GHz still hears up to 6174 MHz (it
+// tunes to 6155 on 40 MHz, less the span's edge): it takes stretches that end there.
 constexpr double kMinStepFs = 5e6; // the narrowest span a plan steps with
 inline bool can_take(const PlanAdapter &a, const std::vector<std::pair<double, double>> &stretches) {
   const Band b = band_of(stretches.front().first);
-  return a.fs >= kMinStepFs && (b == Band::g24 ? a.has24 : b == Band::g5 ? a.has5 : a.has6 || (a.has5 && stretches.back().second <= 6175e6));
+  return a.fs >= kMinStepFs && (b == Band::g24 ? a.has24 : b == Band::g5 ? a.has5 : a.has6 || (a.has5 && stretches.back().second <= 6174e6));
 }
 
 // stretches: [lo, hi] in whole Hz, ascending, not overlapping, all in one band (band_of). Adapters that cannot tune that
