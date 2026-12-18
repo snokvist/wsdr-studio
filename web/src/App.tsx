@@ -20,7 +20,7 @@ import { ElrsStore, seedOfPhrase } from './look/elrs';
 import { LOOKS, lookIn } from './look/index';
 import type { Look } from './protocol';
 import {
-  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedPct, isDual, loadPrefs, savePrefs, snap, spanLabel, type DualMode, type Locks, type Mode, type Prefs, type Scale,
+  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedPct, isDual, loadPrefs, savePrefs, snap, spanLabel, tuneTop, type DualMode, type Locks, type Mode, type Prefs, type Scale,
 } from './util';
 
 // [keys, what, the modes it acts in]
@@ -190,7 +190,7 @@ export default function App() {
     const a: Partial<RxSettings> = {};
     if (use.freq && args.freq !== undefined) {
       const want = args.freq + (other.freq() - me.freq());
-      const f = snap(want);
+      const f = snap(want, other.top());
       if (Math.abs(f - want) > 2.5e6 || bandOf(want) !== bandOf(other.freq()))
         me.notice(`View ${name} cannot follow: ${(want / 1e6).toFixed(0)} MHz is outside its band`);
       else a.freq = f;
@@ -308,7 +308,7 @@ export default function App() {
     // (from where the radio centres A: at 40 MHz on 2.4 GHz that may not be the asked frequency)
     const want = (mode === 'panorama' ? va.centre : va.freq) + (mode === 'panorama' ? (va.fsNow + (sameSpan ? va.fsNow : b.fs())) / 2 : 0);
     // (and in B's own band: an 8812EU in B cannot follow A to 2.4 GHz)
-    if (Math.abs(snap(want) - want) <= 2.5e6 && bandOf(want) === bandOf(va.freq) && bandOf(want) === bandOf(b.freq())) args.freq = snap(want);
+    if (Math.abs(snap(want, b.top()) - want) <= 2.5e6 && bandOf(want) === bandOf(va.freq) && bandOf(want) === bandOf(b.freq())) args.freq = snap(want, b.top());
     else a.notice(`View B stays: ${(want / 1e6).toFixed(0)} MHz is outside the band`);
     if (Object.keys(args).length) {
       // say what moved (Compare also takes A's gain: easy to miss with B stopped), from B as it was
@@ -371,7 +371,7 @@ export default function App() {
     setMapOther(null);
     const dev = devices.find((d) => devKey(d) === views[slot]?.selKey);
     const rate_sel = r?.rate_sel ?? (dev ? Math.max(1, Math.ceil(Math.log2(80 / contMsps(dev)))) : 4); // else the widest continuous
-    const args = { freq: f !== null ? snap(f) : r ? r.freq : views[slot]?.freq ?? 5180e6, rate_sel, wide: true };
+    const args = { freq: f !== null ? snap(f, tuneTop(dev?.pid)) : r ? r.freq : views[slot]?.freq ?? 5180e6, rate_sel, wide: true };
     const shownAfter = (i: number) => (isDual(to) ? true : i === 0);
     const key = views[slot]?.selKey ?? null;
     const pidOf = (k: string | null) => devices.find((d) => devKey(d) === k)?.pid ?? null;
@@ -451,7 +451,7 @@ export default function App() {
     let f = h.freq();
     for (let i = 0; i < Math.abs(n); i++) {
       let next = f;
-      for (let d = 5e6; next === f && d <= 15e6; d += 5e6) next = snap(f + Math.sign(n) * d);
+      for (let d = 5e6; next === f && d <= 15e6; d += 5e6) next = snap(f + Math.sign(n) * d, h.top());
       f = next;
     }
     h.tune(f);

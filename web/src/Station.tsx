@@ -15,7 +15,7 @@ import { lookIn } from './look/index';
 import { Seg } from './ui';
 import {
   ANT_COLOUR, LOCKED, SLOT_NAME, UDEV_CMD, isDual, VIEW_COLOUR, bandOf, baseName, bytes, chanShort, contMsps, devKey, devLabel, devTitle, fmtClock,
-  fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, ratesFor, recBytesPerSample, snap, spanLabel, type Mode, type Prefs,
+  fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, ratesFor, recBytesPerSample, snap, spanLabel, tuneTop, type Mode, type Prefs,
   type RecFormat, type Scale, type Tuning,
 } from './util';
 
@@ -29,6 +29,7 @@ export type StationHandle = {
   tune: (f: number) => void;                      // a user tune (the band ruler, keys): forwarded like one made here
   req: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
   freq: () => number;
+  top: () => number;                              // the highest centre its adapter tunes (Hz)
   rateOk: (rate_sel: number) => boolean;          // a continuous span on this adapter (a lock never makes one gapped)
   fs: () => number;                               // the span it shows (Hz)
   suggest: (wfMode?: 'max' | 'avg') => Scale | null; // Auto scale from this view's picture
@@ -84,7 +85,7 @@ export function Station(p: {
   // so quick changes in a row keep the views' distance)
   // rates: the open adapter's (caps), set as events arrive, so a handle used in the same commit is current
   const live = useRef({
-    open: false, recording: false, opening: false, freq: 5180e6, rateSel: 4, want: null as number | null, wantId: 0, rates: null as Rate[] | null,
+    open: false, recording: false, opening: false, freq: 5180e6, top: tuneTop(undefined), rateSel: 4, want: null as number | null, wantId: 0, rates: null as Rate[] | null,
     look: 'off' as Look, // what the backend searches this view's samples for
   });
   const autoOn = useRef(loadPrefs().scale === null); // Auto scale on (mirrors prefs.scale === null; storage may be blocked)
@@ -296,7 +297,7 @@ export function Station(p: {
         if (live.current.recording) addBanner(LOCKED);
         return;
       }
-      const t = snap(f); // the request stays; at a 40 MHz span the radio centres as near as it can
+      const t = snap(f, live.current.top); // the request stays; at a 40 MHz span the radio centres as near as it can
       if (Math.abs(t - live.current.freq) < 1) addBanner(`Already at the nearest step (${mhz(t, 0)} MHz). The radio tunes in 5 MHz steps.`);
       else setRef.current({ freq: t }); // live retune, or the draft for the next Start when stopped
       updatePrefs({ retuned: true });
@@ -505,6 +506,7 @@ export function Station(p: {
   const open = caps.open;
   const opening = status?.state === 'opening' || starting;
   const cur = rx ?? draft; // what the controls show
+  const top = tuneTop(caps.pid ?? sel?.pid);
   const rxState = open ? status?.rx?.state ?? 'starting' : 'stopped';
   const recording = status?.record.active ?? false;
   const locked = (open && recording) || opening; // recording: a change would end the file; opening: it would be lost
@@ -529,8 +531,9 @@ export function Station(p: {
   useEffect(() => {
     live.current.opening = opening;
     live.current.freq = cur.freq;
+    live.current.top = top;
     live.current.rateSel = cur.rate_sel;
-  }, [opening, cur.freq, cur.rate_sel]);
+  }, [opening, cur.freq, cur.rate_sel, top]);
   // stopped on an adapter the other view has just opened: take a free one
   useEffect(() => {
     if (open || opening || !p.otherOpen || selKey !== p.otherOpen) return;
@@ -641,7 +644,7 @@ export function Station(p: {
   };
   const tuneTo = (f: number) => { // the ‹ › buttons, the ruler: same snapping as a typed frequency
     if (locked) return;
-    const t = snap(f);
+    const t = snap(f, top);
     setFreqText(mhz(t, 3));
     if (Math.abs(t - cur.freq) < 1) return;
     lastSentFreq.current = t;
@@ -654,6 +657,7 @@ export function Station(p: {
     if (!ghost) display.current?.setGhost(null);
     link.register(slot, {
       linkedSet: set, tune: tuneTo, req, freq: () => live.current.want ?? live.current.freq,
+      top: () => live.current.top,
       rateOk: (r) => (live.current.rates ?? rates).some((x) => x.rate_sel === r && !x.gapped),
       fs: () => 80e6 / (1 << live.current.rateSel),
       suggest: (wfMode) => {
@@ -722,8 +726,10 @@ export function Station(p: {
     window.clearTimeout(gainTimer.current); // a gain change still waiting goes with the open
     const gain = gainUi ?? draft.gain_db;
     // an adapter without a 2.4 GHz front end (8812EU) starts on 5 GHz channel 36 instead of a 2.4 GHz draft
-    const band = hears(dev, extra.freq ?? draft.freq) ? {} : { freq: 5180e6 };
-    if (band.freq) addBanner(`${dev.model} receives 5 GHz only: starting on channel 36`);
+    // (and one that stops below the draft, left by an MT7922 at 6 GHz, at its highest centre)
+    const want = extra.freq ?? draft.freq, most = tuneTop(dev.pid);
+    const band = !hears(dev, want) ? { freq: 5180e6 } : want > most ? { freq: most } : {};
+    if (band.freq) addBanner(want > most ? `${dev.model} tunes up to ${mhz(most, 0)} MHz: starting there` : `${dev.model} receives 5 GHz only: starting on channel 36`);
     try {
       await req('open', {
         pid: dev.pid, bus: dev.bus, port: dev.port, ...draft, ...extra, ...band, gain_db: gain, offset_tuning: prefs.offsetTuning, ...(auto ? { allow_gapped: false } : {}),
@@ -770,16 +776,16 @@ export function Station(p: {
   }, [devices, lost, p.otherWaiting]); // eslint-disable-line react-hooks/exhaustive-deps
   const commitFreq = () => {
     const f = Math.round(parseFloat(freqText) * 1e6);
-    if (!Number.isFinite(f) || f < 2.3e9 || f > 6.2e9) {
+    if (!Number.isFinite(f) || f < 2.3e9 || f > Math.max(6.2e9, top)) {
       setFreqText(mhz(cur.freq, 3));
-      if (freqText.trim()) addBanner('Frequency must be between 2300 and 6200 MHz'); // (a slip: not a lasting error)
+      if (freqText.trim()) addBanner(`Frequency must be between 2300 and ${mhz(Math.max(6.2e9, top), 0)} MHz`); // (a slip: not a lasting error)
       return;
     }
-    const t = snap(f); // the radio tunes in 5 MHz steps, within its bands
+    const t = snap(f, top); // the radio tunes in 5 MHz steps, within its bands
     if (f > 2472e6 + 3e6 && f < 2484e6 - 3e6)
       addBanner(`The radio tunes 2.4 GHz up to 2472 MHz, then 2484 MHz (channel 14); tuned to ${mhz(t, 3)} MHz`);
     else if (Math.abs(t - f) > 3e6)
-      addBanner(`${mhz(f, 3)} MHz is outside what the radio tunes; tuned to ${mhz(t, 3)} MHz (2.4 GHz: 2412-2484, 5 GHz: 5080-6165 MHz)`);
+      addBanner(`${mhz(f, 3)} MHz is outside what the radio tunes; tuned to ${mhz(t, 3)} MHz (2.4 GHz: 2412-2484, 5 GHz and up: 5080-${mhz(top, 0)} MHz)`);
     else if (t !== f) addBanner(`Tuned to ${mhz(t, 3)} MHz (the radio tunes in 5 MHz steps)`);
     setFreqText(mhz(t, 3));
     if (t === lastSentFreq.current || Math.abs(t - cur.freq) < 1) return; // Enter then blur: send once
