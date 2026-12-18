@@ -60,11 +60,16 @@ std::vector<double> steps(const Stretches &st, Pos a, Pos b, const PlanAdapter &
   heard = true;
   for (size_t s = a.si; s <= b.si; s++) {
     const double lo = s == a.si ? a.f : st[s].first, hi = s == b.si ? b.f : st[s].second;
-    const auto c = centres_for(lo, hi, fs, ad.has6);
-    heard = heard && c.front() - flat <= lo + 0.5 && c.back() + flat >= hi - 0.5;
-    for (double x : c)
-      if (x + fs / 2 > lo && x - fs / 2 < hi && std::find(out.begin(), out.end(), x) == out.end())
+    double at = lo; // (heard up to here)
+    for (double x : centres_for(lo, hi, fs, ad.has6)) {
+      if (x + fs / 2 <= lo || x - fs / 2 >= hi)
+        continue;
+      heard = heard && x - flat <= at + 0.5;
+      at = std::max(at, x + flat);
+      if (std::find(out.begin(), out.end(), x) == out.end())
         out.push_back(x);
+    }
+    heard = heard && at >= hi - 0.5;
   }
   return out;
 }
@@ -102,7 +107,7 @@ std::vector<Assignment> fill(const Stretches &st, const std::vector<Pos> &ends, 
     size_t lo = next;
     for (; i < left.size(); i++) {
       lo = furthest(st, ends, at, next, left[i], k, whole, best);
-      if (lo > next || !whole)
+      if (!best.empty())
         break;
     }
     if (best.empty())
