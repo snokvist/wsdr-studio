@@ -71,7 +71,7 @@ export function ElrsPanel(p: LookPanelProps) {
   // (Compare: both views on one span: one bracket under the strip, not two on top of each other)
   const sameSpan = heard.length > 1 && heard.every((v) => v.centre === heard[0].centre && v.fs === heard[0].fs);
   const out = cells.flatMap((inside, k) => (inside ? [] : [(2400.4 + k).toFixed(1)]));
-  const outside = out.length && out.length <= 4 ? ` Outside them: ${out.join(' and ')} MHz.` : '';
+  const outside = out.length && out.length <= 4 ? ` Outside ${heard.length > 1 ? 'them' : 'it'}: ${out.join(' and ')} MHz.` : '';
   const [dot, state] = links.length
     ? links.every((l) => l.lost) ? (heard.length ? ['dot warn', 'no packets'] : ['dot', open.length ? 'not listening' : 'stopped']) : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
     : ['dot', !open.length ? 'stopped' : !on24.length ? 'not on 2.4 GHz' : !heard.length ? 'span not searched' : 'searching…'];
