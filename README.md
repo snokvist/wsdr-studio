@@ -284,9 +284,10 @@ then has a **Transmit…** button. Without that nothing in the app can transmit.
   time set repeats.
 - **Where and how strong:** 5805 MHz, fixed by the module. The power slider starts at the card's lowest, adds up to 9.5 dB, and
   goes back to the lowest after each start.
-- **Copies:** the card doesn't filter its output, so weaker copies go out on both sides, one every sample rate (every 5 MHz
-  at 5 MS/s). By calculation the strongest is 34 dB below the test tone, but only 12 dB below what a recording has 1 MHz off
-  its centre, and as strong as what it has at its edges.
+- **Copies:** the card doesn't filter its output, so weaker copies of the signal go out on both sides of it, spaced by the
+  sample rate (at 5 MS/s: around 5800, 5810, 5795 MHz and so on). Measured on an 8812BU, the test tone's strongest copy is
+  34 dB below it. A recording's are stronger: at 5 MS/s, 12 dB down for what lies 1 MHz off its centre, and by calculation
+  not weaker at all at its edges. Many fainter lines, from about 35 dB down, go out between them.
 - **How long:** 2 to 60 s. It ends earlier with Stop, when the view is stopped, or when the app's window closes.
 - The card can't receive meanwhile: its view pauses and then goes on. A second adapter in view B shows what is sent.
 - Only a view on this PC transmits: no Fleet adapter, no node. Check that you are allowed to transmit there.

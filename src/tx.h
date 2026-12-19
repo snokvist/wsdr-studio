@@ -21,8 +21,8 @@ std::vector<TxFile> tx_files(const std::string &dir);
 
 class TxSignal {
 public:
-  // The tone: 0.1 MHz above the centre (a carrier leak would be at it), at 5 MS/s. The card holds each sample until the next:
-  // copies of the signal go out around every multiple of the rate (sinc), this close to the centre 34 dB down and more
+  // The tone, at 5 MS/s: 0.1 MHz above the centre, where a carrier leak would be. No further off: the card holds each sample
+  // until the next, so copies go out around every multiple of the rate (sinc), 34 dB down here but only 12 dB at 1 MHz
   TxSignal();
   // One of tx_files(dir), scaled so that the strongest sample of its first `seconds` is kTxPeak. Throws std::runtime_error.
   TxSignal(const std::string &dir, const std::string &name, double seconds);
