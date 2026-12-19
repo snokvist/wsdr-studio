@@ -1143,7 +1143,7 @@ export function Station(p: {
 
       <main className="plots">
         <div className="strips">
-          {open && caps.tx && (txOpen || onAir) && (
+          {open && caps.tx && (onAir || (txOpen && mode !== 'map' && mode !== 'band')) && (
             <Transmit tx={caps.tx} onAir={status?.tx} blocked={rxState !== 'streaming' ? 'Wait until it receives' : recording ? 'End the recording first' : null}
               ask={(args) => req('tx', args)} />
           )}

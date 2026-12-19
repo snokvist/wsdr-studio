@@ -607,7 +607,7 @@ void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
   if (from.expired() || stop_waiting()) {
     start_rx(*r);
-    throw CmdError("closed", "stopped before it started");
+    throw CmdError("busy", "stopped before it started");
   }
   _tx_quit = false;
   _tx_seconds = seconds;
@@ -617,9 +617,7 @@ void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
     _tx = std::thread(&Engine::tx_loop, this, r, std::move(signal), seconds, from, ++_tx_id);
   } catch (const std::exception &e) { // (tx_start doesn't say whether the transmitter is off again)
     _tx_failed = true;
-    close_adapter("");
-    _cb.event(Engine::caps()); // (caps: the receiver's, here)
-    _cb.event(status());
+    resume_rx(); // (closes the adapter)
     throw CmdError("other", std::string(kTxMayBeOn) + " (" + e.what() + ")");
   }
   _tx_on = true;

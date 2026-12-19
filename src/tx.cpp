@@ -32,7 +32,7 @@ std::vector<TxFile> tx_files(const std::string &dir) {
       if (g.at("core:datatype") != "ci16_le" || g.value("core:num_channels", 1) != 1)
         continue;
       rate = g.at("core:sample_rate").get<double>();
-    } catch (const nlohmann::json::exception &) { // (not a SigMF file we can read)
+    } catch (const std::exception &) { // (not a SigMF file we can read)
       continue;
     }
     if (rate >= kTxMinFileRate && rate <= wsdr::Receiver::kTxMaxRate)

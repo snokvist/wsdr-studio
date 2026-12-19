@@ -279,7 +279,7 @@ The window needs at least 1280 × 720.
 Experimental, MT7922 only, and only when its SDR mode was started with `SDR_TX=1` (mt-wifi-sdr's `sdr-up.sh`): the view
 then has a **Transmit…** button. Without that nothing in the app can transmit.
 
-- **What:** a test tone (1 MHz above the centre), or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
+- **What:** a test tone at 5806 MHz, or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
   8812BU's 5 MHz span records one), scaled so that its strongest sample is as strong as the tone; one shorter than the
   time set repeats.
 - **Where and how strong:** 5805 MHz, fixed by the module. The power slider starts at the card's lowest, adds up to 9.5 dB, and

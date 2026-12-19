@@ -136,7 +136,7 @@ private:
   void tx_loop(std::shared_ptr<wsdr::Receiver> r, TxSignal signal, double seconds, std::weak_ptr<void> from, uint64_t id);
   bool stop_waiting();
   void end_tx(); // returns with the transmitter off
-  void resume_rx();
+  void resume_rx(); // end_tx, then receiving again; after a failure the adapter is closed instead
   double disk_free() const;
   void stop_recording(const std::string &why);
   json rec_json(const wsdr::RecInfo &ri) const;

@@ -1214,6 +1214,8 @@ int main(int argc, char **argv) {
   remove_instance_if_ours(so.token);
   if (!so.pair_token.empty())
     ::unlink(a.pair_token.c_str());
+  for (auto &kv : engs) // (all at once: closing one may wait for its recording to be saved)
+    kv.second->submit({{"cmd", "tx"}, {"action", "stop"}}, nullptr);
   for (auto &kv : engs)
     kv.second.reset(); // closes the adapters before the server goes away
   link.reset();
