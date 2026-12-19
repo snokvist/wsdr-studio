@@ -32,6 +32,7 @@ which added Look for and the ExpressLRS view. Each release's notes on the
     continuous span. Gapped spans are only used when picked.
   - Experimental: a MediaTek MT7922 M.2 card (the PC's own Wi-Fi card) in SDR mode, under the separate
     mt-wifi-sdr kernel module: 40 MHz with both antennas, or 80 MHz with one, both continuous; no narrower spans.
+    Also 160 MHz with one antenna, gapped: ~57 % of the time is sampled, in pieces of about 0.5 ms.
     It also receives 6 GHz (5925–6440 MHz); at 5 GHz it centres within 5150–5850 MHz.
     The app lists it while that module has it (its `sdr-up.sh`, which takes the PC's Wi-Fi and Bluetooth until
     `sdr-down.sh`); the app never switches the card itself.

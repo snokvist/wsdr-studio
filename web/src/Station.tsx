@@ -15,7 +15,7 @@ import { lookIn } from './look/index';
 import { Seg } from './ui';
 import {
   ANT_COLOUR, LOCKED, SLOT_NAME, UDEV_CMD, isDual, VIEW_COLOUR, bandOf, baseName, bytes, chanShort, contMsps, devKey, devLabel, devTitle, fmtClock,
-  fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, ratesFor, recBytesPerSample, snap, spanLabel, tuneTop, type Mode, type Prefs,
+  fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, rateOf, ratesFor, recBytesPerSample, snap, spanLabel, tuneTop, type Mode, type Prefs,
   type RecFormat, type Scale, type Tuning,
 } from './util';
 
@@ -495,7 +495,7 @@ export function Station(p: {
   const selMin = sel?.min_msps ?? 0;
   useEffect(() => {
     const widest = selMax >= 80 ? 0 : Math.max(1, Math.ceil(Math.log2(80 / selMax))); // rate_sel of the widest continuous span
-    const widestGapped = selGapped > 0 ? Math.max(0, Math.ceil(Math.log2(80 / selGapped))) : widest; // (80 MHz gapped: 8812BU only)
+    const widestGapped = selGapped > 0 ? Math.ceil(Math.log2(80 / selGapped)) : widest; // (80 MHz: 8812BU, 160: MT7922)
     const narrowest = selMin > 0 ? Math.floor(Math.log2(80 / selMin)) : 5; // (MT7922: 40 MS/s)
     setDraft((dr) => {
       const lo = dr.allow_gapped ? widestGapped : widest;
@@ -519,7 +519,7 @@ export function Station(p: {
   const locked = (open && recording) || opening; // recording: a change would end the file; opening: it would be lost
   const lockedWhy = opening && !recording ? 'Starting… wait a moment' : LOCKED;
 
-  const fsNow = 80e6 / (1 << cur.rate_sel);
+  const fsNow = rateOf(cur.rate_sel);
   const chan = channelAt(cur.freq, 20); // by centre frequency only (the span does not pick a channel)
   const rates: Rate[] = caps.rates ?? ratesFor(sel, prefs.offsetTuning && cur.freq > 3.7e9); // offset tuning: 5 GHz only
   const usb3 = caps.superspeed ?? (sel?.speed_mbps ?? 0) >= 5000; // a gapped bank ships ~7x faster
@@ -667,7 +667,7 @@ export function Station(p: {
       linkedSet: set, tune: tuneTo, req, freq: () => live.current.want ?? live.current.freq,
       top: () => live.current.top,
       rateOk: (r) => (live.current.rates ?? rates).some((x) => x.rate_sel === r && !x.gapped),
-      fs: () => 80e6 / (1 << live.current.rateSel),
+      fs: () => rateOf(live.current.rateSel),
       suggest: (wfMode) => {
         if (wfMode) display.current?.setOpts({ wfMode });
         return display.current?.suggestRange() ?? null;
@@ -946,7 +946,7 @@ export function Station(p: {
             }}
             title={`Bandwidth shown = sample rate (complex IQ). This adapter: up to ${spanLabel(Math.max(...rates.map((r) => r.fs)))}${
               rates.some((r) => r.gapped)
-                ? '. "gapped": wider than the USB link can carry continuously; the adapter captures short slices (spectrum and waterfall, no recording)'
+                ? '. "gapped": wider than the adapter’s link can carry continuously; the adapter captures short slices (spectrum and waterfall, no recording)'
                 : ''
             }`}
           >
@@ -958,7 +958,7 @@ export function Station(p: {
           </select>
           {gapped && (
             <span className="note">
-              Gapped: the adapter captures short slices of this span and ships each over USB, so only part of the time is
+              Gapped: the adapter captures short slices of this span and ships each over {sel?.port === 'pci' ? 'PCIe' : 'USB'}, so only part of the time is
               seen. Spectrum and waterfall, no recording.
             </span>
           )}

@@ -568,7 +568,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   }
   wsdr::RxSettings s;
   s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, max_freq(pid == wsdr::kPidMt7922)) : 5180e6;
-  s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", 0, 5)
+  s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", pid == wsdr::kPidMt7922 ? -1 : 0, 5)
                                        : (wsdr::jaguar3_pid(pid) ? 4 : pid == wsdr::kPidMt7922 ? 1 : 2);
   int bus = c.contains("bus") ? integer(c, "bus", 0, 255) : -1;
   std::string port;
@@ -780,7 +780,7 @@ wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) c
       throw CmdError("bad_request", "this adapter receives 5 GHz only");
   }
   if (c.contains("rate_sel"))
-    s.rate_sel = integer(c, "rate_sel", 0, 5); // 0: 80 MS/s, gapped only (the Receiver clamps to its caps)
+    s.rate_sel = integer(c, "rate_sel", mt ? -1 : 0, 5); // 0: 80 MS/s, -1: 160 (the Receiver clamps to its caps)
   // a gapped span only when asked for: a span change without it is a continuous one (the widest the
   // adapter carries, if it asks for more); a change of anything else keeps what the view has
   if (c.contains("allow_gapped"))

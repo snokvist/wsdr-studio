@@ -5,7 +5,8 @@ import { bandOfChan, type Band, type Channel } from './channels';
 import type { Device, Look, Rate } from './protocol';
 
 export const FFTS = [1024, 2048, 4096, 8192, 16384];
-export const RATES: Rate[] = [5, 4, 3, 2, 1, 0].map((r) => ({ rate_sel: r, fs: 80e6 / (1 << r) }));
+export const rateOf = (rate_sel: number) => 80e6 / 2 ** rate_sel; // (-1: 160 MS/s, the MT7922)
+export const RATES: Rate[] = [5, 4, 3, 2, 1, 0, -1].map((r) => ({ rate_sel: r, fs: rateOf(r) }));
 // What an adapter carries continuously before Start (MS/s). An 8812BU plugged in at USB 2 counts as
 // USB 3: Start switches it (and should that fail, the backend opens the widest continuous span).
 export const contMsps = (d: Device) => (d.pid === 0xb812 && d.speed_mbps < 5000 ? 40 : d.max_msps);
@@ -17,11 +18,12 @@ export const ratesFor = (d: Device | undefined, offsetTuning: boolean): Rate[] =
         // as the backend: with offset tuning the 8812CU's 10/20 MHz gapped views come from a 40 MHz capture
         return { ...r, gapped, hw_fs: gapped && offsetTuning && jaguar3(d.chip) && r.fs <= 20e6 ? 40e6 : r.fs };
       })
-    : RATES;
+    : RATES.filter((r) => r.rate_sel >= 0);
 // Share of the time a gapped span samples: one 8192-sample bank, then shipping it: ~1.48 ms over USB 2,
 // ~205 us over USB 3 (measured at 80 MS/s: 33 %), or what the adapter measured when it opened (shipUs, caps).
+// The MT7922 at 160 MS/s sends pieces of ten banks, not one: 57 %, measured.
 export const gappedDuty = (fs: number, usb3 = false, shipUs = 0) =>
-  8192 / fs / (8192 / fs + (shipUs > 0 ? shipUs * 1e-6 : usb3 ? 0.205e-3 : 1.48e-3));
+  fs > 80e6 ? 0.57 : 8192 / fs / (8192 / fs + (shipUs > 0 ? shipUs * 1e-6 : usb3 ? 0.205e-3 : 1.48e-3));
 // half the width of an 8822C's centre notch in a row of span fs (its RX DC rejection, ~-6 dB at +-1.5 % of
 // fs): gapped runs only (an offset-tuned span keeps it out of view); 0 where there is none
 export const chipNotchHalf = (cu: boolean, r: { gapped?: boolean; offset?: boolean }, fs: number) => (cu && r.gapped && !r.offset ? fs * 0.015 : 0);

@@ -125,7 +125,7 @@ export const fitRange = (stretches: [number, number][]): Range | undefined => {
 export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boolean): SweepPlan | null {
   if (!dev) return null;
   const cont = Math.min(40e6, dev.max_msps * 1e6), wide = (dev.gapped_msps ?? 0) * 1e6;
-  const fs = gappedOk && wide > cont ? wide : cont; // gapped: 40 MHz steps on an 8812CU, 80 on an 8812BU
+  const fs = gappedOk && wide > cont ? wide : cont; // gapped: 40 MHz steps on an 8812CU, 80 on an 8812BU, 160 on an MT7922
   const step = Math.max(5e6, Math.floor((fs * 0.875) / 5e6) * 5e6);
   const stretches = stretchesOf(range);
   // 2.4 GHz: any span centres on any channel; 5 GHz: a 40 MHz span within 5090-6155 MHz, an 80 MHz
@@ -137,9 +137,9 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
     : fs < 40e6 ? c : fs >= 80e6 ? clamp(c, 5110e6, 6135e6) : clamp(c, 5090e6, 6155e6);
   const centres: number[] = [];
   for (const [lo, hi] of stretches) {
-    // the outer steps first, a MHz inside the span's flat part at the stretch's ends (its edge
+    // the outer steps first, a MHz (at 160 MHz: 7.5) inside the span's flat part at the stretch's ends (its edge
     // channels heard whole) and snapped towards them, then the others spread evenly between them
-    const m = fs >= 20e6 ? 1e6 : 0, a = lo + fs / 2 - m, b = hi - fs / 2 + m;
+    const m = fs > 80e6 ? 7.5e6 : fs >= 20e6 ? 1e6 : 0, a = lo + fs / 2 - m, b = hi - fs / 2 + m;
     let first = snap(a, top), last = snap(b, top);
     if (first > a && snap(first - 5e6, top) < first) first = snap(first - 5e6, top);
     if (last < b && snap(last + 5e6, top) > last) last = snap(last + 5e6, top);
