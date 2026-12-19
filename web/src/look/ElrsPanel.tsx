@@ -389,9 +389,7 @@ export function ElrsPanel(p: LookPanelProps) {
                 ? `${covered} of 80 channels are inside the span both views share (Compare). For the whole band: Two views › Extend, A 2422 and B 2462 MHz.`
                 : heard.length > 1
                   ? `${covered} of 80 channels are inside the two spans: ${heard.map((v) => `${SLOT_NAME[v.slot]} ${count(v)}`).join(', ')}.${outside}`
-                : covered >= 78
-                  ? `${covered} of 80 channels are inside ${names}’s span.${outside}`
-                : `${covered} of 80 channels are inside ${names}’s span${covered === 40 ? ', so half the hops are missed' : ''}. A second adapter sees the rest: Two views › Extend, A 2422 and B 2462 MHz.`}
+                : `${covered} of 80 channels are inside ${names}’s span${covered === 40 ? ', so half the hops are missed' : ''}.${outside || ' A second adapter sees the rest: Two views › Extend, A 2422 and B 2462 MHz.'}`}
         </span>
       </section>
     </>
