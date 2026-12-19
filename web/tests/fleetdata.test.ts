@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { newPass, newStation, stationEvent, trackPass } from '../src/fleetdata';
+import { newPass, newStation, stationEvent, trackPass, weakest } from '../src/fleetdata';
 import type { Row } from '../src/protocol';
 
 test('a closed adapter keeps its bands and link', () => {
@@ -42,4 +42,16 @@ test('how long a sweep takes to come back', () => {
   assert.equal(p.revisit, 24_000);
   trackPass(p, row(5200), now + 80_000);
   assert.equal(p.revisit, 0);
+});
+
+test('the scale follows the weakest station heard, not its all-zero samples', () => {
+  const st = (val: number, at = 1000, gain = 20) => Object.assign(newStation(2, 1), { val: [val], at: [at], gain, df: 1e6 / 100 });
+  const at = (...list: ReturnType<typeof st>[]) => weakest(list, 0, 2000, 5000);
+  assert.equal(at(st(-70), st(-90)), -90);
+  assert.equal(at(st(-90), st(-70)), -90);
+  assert.equal(at(st(-70), st(-90, -4000)), -70); // heard too long ago
+  assert.equal(at(st(-70), st(-150 + 20 - 20)), -70); // zeros: -150 dBFS a bin, per MHz, less the gain
+  assert.equal(at(st(-70), st(-150 + 20, 1000, 0)), -70);
+  assert.equal(at(st(-150)), -150); // (alone: as it is)
+  assert.ok(Number.isNaN(at()));
 });

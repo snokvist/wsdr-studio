@@ -14,7 +14,7 @@ import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
 import { bandOfChans, bandsOf, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
-import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, type Fit, type Station } from './fleetdata';
+import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, weakest, type Fit, type Station } from './fleetdata';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -217,12 +217,12 @@ export function BandView(p: {
       const k = Math.floor((f - lo) / 1e6);
       col[x] = inGroup && k >= 0 && k < n ? k : -1;
     }
-    // the scale: from the merged floor to over its peak
+    // the scale: from the weakest adapter's floor to over the merged peak
     const all: number[] = [];
     let top = -Infinity; // (the highest trace drawn: the peak's when shown)
     for (let k = 0; k < n; k++) {
       const v = merged(list, k, now, win);
-      if (Number.isFinite(v)) all.push(v), (top = Math.max(top, v));
+      if (Number.isFinite(v)) all.push(weakest(list, k, now, win)), (top = Math.max(top, v));
       const pk = p.showPeak ? mergedPeak(list, k, now, win) : NaN;
       if (Number.isFinite(pk)) top = Math.max(top, pk);
     }
