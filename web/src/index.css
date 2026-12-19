@@ -183,6 +183,9 @@ button.rec.on { background: #5a1f22; border-color: var(--bad); color: #ffd6d6; f
   padding: 6px 12px; background: #13202c; border-bottom: 1px solid var(--line); font-size: 12px;
 }
 .strip.error { background: #3a1a1c; }
+.strip.onair { background: #7a1418; color: #fff; }
+.strip label { display: flex; align-items: center; gap: 5px; }
+.strip select { max-width: 260px; }
 .strip button { min-height: 24px; padding: 0 8px; }
 .strip .one-line { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip button.x { margin-left: auto; background: transparent; border-color: transparent; font-size: 16px; line-height: 1; }

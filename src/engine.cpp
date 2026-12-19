@@ -152,10 +152,10 @@ Engine::~Engine() {
     _wifi.join();
 }
 
-void Engine::submit(json cmd, std::function<void(const json &)> reply) {
+void Engine::submit(json cmd, std::function<void(const json &)> reply, std::weak_ptr<void> from) {
   {
     std::lock_guard<std::mutex> l(_qm);
-    _q.emplace_back(std::move(cmd), std::move(reply));
+    _q.push_back({std::move(cmd), std::move(reply), std::move(from)});
   }
   _qcv.notify_one();
 }
@@ -200,7 +200,7 @@ void Engine::note_failure(const std::string &msg) {
 
 void Engine::cmd_loop() {
   for (;;) {
-    std::pair<json, std::function<void(const json &)>> item;
+    Cmd item;
     {
       std::unique_lock<std::mutex> l(_qm);
       _qcv.wait(l, [&] { return !_q.empty() || _quit; });
@@ -209,7 +209,7 @@ void Engine::cmd_loop() {
       item = std::move(_q.front());
       _q.pop_front();
     }
-    const json &c = item.first;
+    const json &c = item.cmd;
     json r;
     try {
       const auto tuning = [this] {
@@ -217,7 +217,7 @@ void Engine::cmd_loop() {
         return x && x->is_open() ? std::make_pair(x->settings().freq, x->settings().rate_sel) : std::make_pair(0.0, -1);
       };
       const auto before = tuning();
-      r = run(c);
+      r = run(c, item.from);
       r["type"] = "ack";
       // The tuning a hub's planner gave this stream (MULTISTATION.md): the version of the last accepted
       // open / set / sweep / close that carries one. Without one (a local change) it is cleared by an
@@ -239,15 +239,17 @@ void Engine::cmd_loop() {
       r["id"] = c["id"];
     if (c.contains("cmd"))
       r["cmd"] = c["cmd"];
-    if (item.second)
-      item.second(r);
+    if (item.reply)
+      item.reply(r);
   }
 }
 
-json Engine::run(const json &c) {
+json Engine::run(const json &c, const std::weak_ptr<void> &from) {
   if (!c.contains("cmd") || !c["cmd"].is_string())
     throw CmdError("bad_request", "missing cmd");
   const std::string cmd = c["cmd"].get<std::string>();
+  if (_tx_on && (cmd == "set" || cmd == "sweep" || cmd == "record"))
+    throw CmdError("busy", "transmitting: stop that first");
   if (cmd == "scan") {
     json d = devices_json(scan_devices());
     _cb.event(d);
@@ -290,6 +292,7 @@ json Engine::run(const json &c) {
       _cb.event({{"type", "sweep"}, {"active", false}});
     }
     r->set(hw);
+    _rx_since = clk::now();
     set_view(s, r->settings());
     _cb.event(settings());
     if (caps_changed)
@@ -310,6 +313,7 @@ json Engine::run(const json &c) {
       throw CmdError("closed", "no adapter open");
     if (!c.contains("centres") || (c["centres"].is_array() && c["centres"].empty())) {
       r->sweep({}, 0);
+      _rx_since = clk::now();
       _cb.event({{"type", "sweep"}, {"active", false}});
       return {};
     }
@@ -513,6 +517,29 @@ json Engine::run(const json &c) {
       stop_recording(c.value("reason", ""));
     return {};
   }
+  // {"action":"files"}: what can be sent besides the tone. {"action":"start", "seconds", "gain_db" (above the lowest
+  // power; default 0), "file" (one of those; none: the tone)}; {"action":"stop"}. A "tx_end" event says how it ended.
+  if (cmd == "tx") {
+    const std::string a = c.value("action", "");
+    if (a == "files") {
+      json files = json::array();
+      for (const TxFile &f : tx_files(_rec_dir))
+        files.push_back({{"name", f.name}, {"rate", f.rate}, {"seconds", f.seconds}});
+      return {{"files", files}};
+    }
+    if (a == "start")
+      transmit(c, from);
+    else if (a != "stop")
+      throw CmdError("bad_request", "tx action must be files, start or stop");
+    else if (_tx_on)
+      resume_rx();
+    return {};
+  }
+  if (cmd == "_tx_end") { // from the transmit thread
+    if (_tx_on && c.value("tx", uint64_t{0}) == _tx_id)
+      resume_rx();
+    return {};
+  }
   if (cmd == "_lost") { // from poll(); re-check: the user may have pressed Stop meanwhile
     const auto r = rx();
     const wsdr::RxStatus st = r ? r->status() : wsdr::RxStatus{};
@@ -543,6 +570,113 @@ json Engine::rec_json(const wsdr::RecInfo &ri) const {
   const double fs = _rec_fs;
   return {{"active", ri.active}, {"file", ri.path}, {"samples", ri.samples},
           {"seconds", fs > 0 ? ri.samples / fs : 0.0}, {"bytes", ri.bytes}, {"error", ri.error}};
+}
+
+void Engine::start_rx(wsdr::Receiver &r) {
+  r.start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) { _ring.push(b, n, m); });
+  _rx_since = clk::now();
+}
+
+void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
+  const auto r = rx();
+  if (!r || !r->is_open())
+    throw CmdError("closed", "no adapter open");
+  const wsdr::RxCaps caps = r->caps();
+  if (!caps.tx)
+    throw CmdError("unsupported", "transmitting needs an MT7922 whose SDR mode was started with SDR_TX=1");
+  if (_tx_on)
+    throw CmdError("busy", "already transmitting");
+  if (_rec.info().active)
+    throw CmdError("busy", "end the recording first");
+  if (r->sweeping())
+    throw CmdError("busy", "stop the sweep first");
+  const double seconds = num(c, "seconds", 1, kTxMaxSeconds);
+  const double gain = c.contains("gain_db") ? num(c, "gain_db", 0, caps.tx_gain_max) : 0;
+  TxSignal signal = c.contains("file") ? TxSignal(_rec_dir, c["file"].get<std::string>(), seconds) : TxSignal();
+  // Once in ~6200 starts a short receive stream right before a transmission took the card off its bus until a cold boot
+  // (unexplained): so never a short one, nor right before.
+  std::this_thread::sleep_until(_rx_since + std::chrono::seconds(1));
+  r->stop();
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  try {
+    if (from.expired())
+      throw CmdError("closed", "nobody is there to stop it");
+    r->tx_start(signal.rate(), gain);
+  } catch (...) {
+    start_rx(*r);
+    throw;
+  }
+  _tx_quit = false;
+  _tx_failed = false;
+  _tx_seconds = seconds;
+  _tx_sent = 0;
+  _tx_on = true;
+  _tx = std::thread(&Engine::tx_loop, this, r, std::move(signal), seconds, from, ++_tx_id);
+  _cb.event(status());
+}
+
+void Engine::tx_loop(std::shared_ptr<wsdr::Receiver> r, TxSignal signal, double seconds, std::weak_ptr<void> from, uint64_t id) {
+  const uint64_t total = static_cast<uint64_t>(seconds * signal.rate());
+  const auto latest = clk::now() + std::chrono::duration<double>(seconds + 1); // (should the card take them too slowly)
+  std::vector<int16_t> b;
+  size_t off = 0;
+  std::string why;
+  for (uint64_t sent = 0; sent < total;) {
+    if (_tx_quit)
+      why = "stopped";
+    else if (from.expired())
+      why = "the page was closed";
+    else if (clk::now() > latest)
+      why = "the card was too slow";
+    else if (off == b.size()) {
+      b.resize(2 * std::min<uint64_t>(total - sent, 131072));
+      off = 0;
+      if (!signal.read(b))
+        why = "the file can't be read any more";
+    }
+    if (!why.empty())
+      break;
+    const long n = r->tx_write(b.data() + off, (b.size() - off) / 2, 100000);
+    if (n < 0)
+      break; // (tx_stop says why)
+    off += 2 * static_cast<size_t>(n);
+    sent += static_cast<uint64_t>(n);
+    _tx_sent = static_cast<double>(sent) / signal.rate();
+  }
+  const wsdr::TxResult t = r->tx_stop();
+  _tx_failed = t.end == 0;
+  char m[200];
+  if (t.end == 0)
+    std::snprintf(m, sizeof m, "The card failed and MAY STILL BE TRANSMITTING. Switch SDR mode off now: sudo tools/sdr-down.sh in mt-wifi-sdr.");
+  else if (t.end != 1)
+    std::snprintf(m, sizeof m, "The transmission broke off after about %.1f s (%s). The transmitter is off.", t.samples / signal.rate(),
+                  t.end == 4 ? "the PC was too busy" : ("end " + std::to_string(t.end)).c_str());
+  else if (!why.empty())
+    std::snprintf(m, sizeof m, "Transmission ended after %.1f s: %s.", t.samples / signal.rate(), why.c_str());
+  else
+    std::snprintf(m, sizeof m, "Transmission complete: %.1f s sent%s.", t.samples / signal.rate(), t.gaps ? ", with gaps (the PC was too busy)" : "");
+  std::fprintf(stderr, "wsdr-studiod: stream %d: %s\n", _slot, m);
+  _cb.event({{"type", "tx_end"}, {"ok", t.end == 1 && t.gaps == 0 && (why.empty() || why == "stopped")}, {"msg", m}, {"seconds", t.samples / signal.rate()},
+             {"end", t.end}, {"gaps", t.gaps}});
+  submit({{"cmd", "_tx_end"}, {"tx", id}}, nullptr);
+}
+
+void Engine::end_tx() {
+  _tx_quit = true;
+  if (_tx.joinable())
+    _tx.join();
+  _tx_on = false;
+}
+
+void Engine::resume_rx() {
+  end_tx();
+  if (_tx_failed) { // (its device file closed: that cuts a stream off, too)
+    close_adapter("");
+    _cb.event(caps());
+  } else if (const auto r = rx()) {
+    start_rx(*r);
+  }
+  _cb.event(status());
 }
 
 void Engine::stop_recording(const std::string &why) {
@@ -709,7 +843,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   set_view(s, r->settings());
   _ring.clear();
   _lost_requested = false;
-  r->start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) { _ring.push(b, n, m); });
+  start_rx(*r);
   {
     std::lock_guard<std::mutex> l(_sm);
     _caps = r->caps();
@@ -746,6 +880,7 @@ std::vector<json> Engine::tap_status() const {
 
 // why: a recording still running ends with this reason (it is always saved)
 void Engine::close_adapter(const std::string &why) {
+  end_tx();
   stop_recording(why);
   for (const auto &t : _taps)
     t->watch(0); // nothing to follow without an adapter
@@ -911,6 +1046,8 @@ json Engine::caps() const {
     j["rates"] = rates;
     j["gain_max"] = _caps.gain_max;
     j["gain_step"] = _caps.gain_step;
+    if (_caps.tx)
+      j["tx"] = {{"freq", wsdr::Receiver::kTxHz}, {"gain_max", _caps.tx_gain_max}, {"max_s", kTxMaxSeconds}};
     j["sweep"] = {{"max_centres", kSweepMaxCentres}, {"dwell_ms", {kSweepDwellMs[0], kSweepDwellMs[1]}}};
   }
   return j;
@@ -954,6 +1091,10 @@ json Engine::status() const {
       j["rx"]["centre"] = v.freq;
       j["rx"]["fs"] = wsdr::Receiver::rate_of(v.rate_sel);
     }
+  }
+  if (_tx_on) {
+    j["rx"]["state"] = "transmitting";
+    j["tx"] = {{"seconds", _tx_seconds.load()}, {"sent", _tx_sent.load()}};
   }
   j["ring_dropped"] = _ring.dropped();
   j["rows"] = _rows.load();

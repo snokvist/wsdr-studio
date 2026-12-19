@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// What the "tx" command sends (Engine::transmit): a test tone, or a SigMF recording from the recordings folder.
+#pragma once
+
+#include <cstdint>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace studio {
+
+constexpr double kTxMinFileRate = 1e6; // (a stop sends what is buffered first: at most 0.3 s at this rate)
+constexpr int kTxPeak = 8192;          // 1/4 of full scale, up to which the transmit gain was measured
+
+struct TxFile {
+  std::string name; // without .sigmf-data
+  double rate = 0, seconds = 0;
+};
+// The recordings in dir that the card can send (int16 I,Q at kTxMinFileRate to wsdr::Receiver::kTxMaxRate), newest name first
+std::vector<TxFile> tx_files(const std::string &dir);
+
+class TxSignal {
+public:
+  TxSignal(); // the tone: 1 MHz above the centre (a carrier leak would be at it), at 5 MS/s
+  // One of tx_files(dir), scaled so that the strongest sample of its first `seconds` is kTxPeak. Throws std::runtime_error.
+  TxSignal(const std::string &dir, const std::string &name, double seconds);
+  double rate() const { return _rate; }
+  bool read(std::vector<int16_t> &iq); // fills it with the next samples (a file starts again at its end); false: unreadable
+
+private:
+  bool next(std::vector<int16_t> &iq); // read(), unscaled
+  double _rate = 5e6, _scale = 1;
+  std::vector<int16_t> _tone;
+  size_t _pos = 0;
+  std::ifstream _file;
+};
+
+} // namespace studio

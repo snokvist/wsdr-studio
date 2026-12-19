@@ -31,6 +31,7 @@
 #include "signals.h"
 #include "step_hold.h"
 #include "tap.h"
+#include "tx.h"
 #include "video.h"
 #include "vendor_frames.h"
 #include "wifi.h"
@@ -3001,6 +3002,61 @@ static int elrs_scan(const char *path) {
   return 0;
 }
 
+static void test_tx_signal() {
+  const auto peak = [](const std::vector<int16_t> &b) {
+    double p = 0;
+    for (size_t i = 0; i < b.size(); i += 2)
+      p = std::max(p, std::hypot(b[i], b[i + 1]));
+    return p;
+  };
+  TxSignal tone; // 1 MHz at 5 MS/s: 72 degrees a sample, on through a read's end
+  std::vector<int16_t> a(2 * 7), b(2 * 7);
+  CHECK(tone.read(a) && tone.read(b));
+  a.insert(a.end(), b.begin(), b.end());
+  for (size_t i = 0; i + 3 < a.size(); i += 2) {
+    const std::complex<double> x(a[i], a[i + 1]), y(a[i + 2], a[i + 3]);
+    CHECK(std::abs(std::abs(x) - kTxPeak) < 2 && std::abs(std::arg(y / x) - 2 * M_PI / 5) < 1e-3);
+  }
+  const auto dir = std::filesystem::temp_directory_path() / ("wsdr-tx-" + std::to_string(getpid()));
+  std::filesystem::create_directories(dir);
+  const auto put = [&](const std::string &name, const std::string &global, const std::vector<int16_t> &iq) {
+    std::ofstream(dir / (name + ".sigmf-meta")) << "{\"global\":" << global << ",\"captures\":[],\"annotations\":[]}";
+    std::ofstream(dir / (name + ".sigmf-data"), std::ios::binary).write(reinterpret_cast<const char *>(iq.data()), static_cast<std::streamsize>(iq.size() * 2));
+  };
+  const auto global = [](const std::string &type, const std::string &rate) { return "{\"core:datatype\":\"" + type + "\",\"core:sample_rate\":" + rate + "}"; };
+  const std::vector<int16_t> iq = {100, 0, 0, -200, 300, 400}; // strongest: 500
+  put("good", global("ci16_le", "5000000"), iq);
+  put("zeros", global("ci16_le", "2500000"), {0, 0, 0, 0});
+  put("fast", global("ci16_le", "40000000"), iq);
+  put("slow", global("ci16_le", "100000"), iq);
+  put("floats", global("cf32_le", "5000000"), iq);
+  put("text", global("ci16_le", "\"5000000\""), iq);
+  put("broken", "[", iq);
+  put("empty", global("ci16_le", "5000000"), {});
+  const auto files = tx_files(dir.string());
+  CHECK(files.size() == 2 && files[0].name == "zeros" && files[1].name == "good");
+  CHECK(files[1].rate == 5e6 && std::abs(files[1].seconds - 3 / 5e6) < 1e-12);
+  CHECK(tx_files((dir / "none").string()).empty());
+  TxSignal f(dir.string(), "good", 10); // repeats, scaled to the peak
+  std::vector<int16_t> c(2 * 4);
+  CHECK(f.read(c) && f.rate() == 5e6 && std::abs(peak(c) - kTxPeak) < 2);
+  CHECK(c[0] == 1638 && c[1] == 0 && c[3] == -3277 && c[6] == 1638);
+  CHECK(f.read(c) && c[1] == -3277); // (goes on where it was)
+  for (const char *n : {"zeros", "fast", "../good", "none"}) {
+    bool threw = false;
+    try {
+      TxSignal x(dir.string(), n, 1);
+    } catch (const std::runtime_error &) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+  std::filesystem::resize_file(dir / "good.sigmf-data", 0); // emptied while it is sent: an end, not a loop
+  std::vector<int16_t> d(2 * 100000);
+  CHECK(!f.read(d));
+  std::filesystem::remove_all(dir);
+}
+
 int main(int argc, char **argv) {
   if (argc > 3 && std::string(argv[1]) == "--video")
     return video_scan(argv[2], std::atof(argv[3]), argc > 4 ? argv[4] : nullptr);
@@ -3043,6 +3099,7 @@ int main(int argc, char **argv) {
   test_tap_backlog();
   test_video_tap();
   test_ble();
+  test_tx_signal();
   std::printf(g_fail ? "%d FAILED\n" : "all tests passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

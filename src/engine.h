@@ -9,6 +9,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <complex>
 #include <condition_variable>
 #include <deque>
@@ -30,6 +31,7 @@
 #include "ring.h"
 #include "samples.h"
 #include "tap.h"
+#include "tx.h"
 #include "wifi.h"
 
 namespace studio {
@@ -86,6 +88,7 @@ private:
 // The "sweep" command's limits (also in caps)
 constexpr size_t kSweepMaxCentres = 256;
 constexpr double kSweepDwellMs[2] = {10, 10000};
+constexpr double kTxMaxSeconds = 60; // the "tx" command's
 
 class Engine {
 public:
@@ -102,7 +105,8 @@ public:
   ~Engine();
 
   // A command from a client ({"cmd": ..., ...}); `reply` gets {"type":"ack"|"error", ...}. Non-blocking.
-  void submit(json cmd, std::function<void(const json &)> reply);
+  // from: that client; what it transmits ends when it is gone.
+  void submit(json cmd, std::function<void(const json &)> reply, std::weak_ptr<void> from = {});
   // Call periodically (any thread): notices a lost adapter and closes it; logs a stream fault.
   void poll();
   // An open requested from the command line failed: the reason goes in status (no client was there
@@ -124,9 +128,16 @@ public:
 private:
   void cmd_loop();
   void dsp_loop();
-  json run(const json &c); // on the command thread; throws -> error reply
+  json run(const json &c, const std::weak_ptr<void> &from); // on the command thread; throws -> error reply
   void open_adapter(uint16_t pid, const json &c);
   void close_adapter(const std::string &why);
+  void start_rx(wsdr::Receiver &r);
+  // Transmitting (an MT7922 whose module allows it): the receive stream is stopped, a thread feeds the card and
+  // switches the transmitter off at the end, whatever ended it; then the command thread starts receiving again.
+  void transmit(const json &c, const std::weak_ptr<void> &from);
+  void tx_loop(std::shared_ptr<wsdr::Receiver> r, TxSignal signal, double seconds, std::weak_ptr<void> from, uint64_t id);
+  void end_tx(); // returns with the transmitter off
+  void resume_rx();
   double disk_free() const;
   void stop_recording(const std::string &why);
   json rec_json(const wsdr::RecInfo &ri) const;
@@ -163,7 +174,12 @@ private:
 
   std::mutex _qm;
   std::condition_variable _qcv;
-  std::deque<std::pair<json, std::function<void(const json &)>>> _q;
+  struct Cmd {
+    json cmd;
+    std::function<void(const json &)> reply;
+    std::weak_ptr<void> from;
+  };
+  std::deque<Cmd> _q;
   bool _quit = false;
   std::condition_variable _diskcv;
   std::thread _cmd, _dsp, _disk, _wifi;
@@ -219,6 +235,12 @@ private:
   std::atomic<uint64_t> _seen_reopens{0};         // poll(): in-place re-opens logged so far (this receiver)
   std::atomic<uint64_t> _seen_drops{0}, _seen_stale{0}; // poll(): dropped / stale banks logged so far (this receiver)
   std::atomic<bool> _rec_stop_requested{false}, _lost_requested{false};
+
+  std::thread _tx;
+  std::atomic<bool> _tx_on{false}, _tx_quit{false}, _tx_failed{false}; // failed: the card may still transmit
+  std::atomic<double> _tx_seconds{0}, _tx_sent{0};                     // s: asked for, handed to the card
+  std::chrono::steady_clock::time_point _rx_since{}; // (command thread) the receive stream's last start or change
+  uint64_t _tx_id = 0; // (command thread) counts transmissions: a stale _tx_end is ignored
 
   mutable std::mutex _sm; // status strings
   std::string _state = "closed", _error, _adapter;

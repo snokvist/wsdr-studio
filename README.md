@@ -45,7 +45,7 @@ which added Look for and the ExpressLRS view. Each release's notes on the
   - Fixed gain or the chip's AGC, and raw IQ recording (SigMF, or lossless pk48 with both antennas).
   - Look for, on continuous 20 and 40 MHz spans (an 8812BU on USB 3): Wi-Fi frames, Bluetooth, analog
     video and ExpressLRS links are found in the samples and marked; see [Using it](#using-it).
-- **Receive only.** The app never transmits.
+- **Receive only**, with one exception you have to switch on: [test transmissions](#test-transmissions) on an MT7922.
 - **Platform:** Linux, x86-64, glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+ and similar; libstdc++ is built in).
 
 ## Screenshots
@@ -273,6 +273,19 @@ The window needs at least 1280 × 720.
   frequency, A / B select the view, Space Start/Stop, Ctrl+R record.
 - **Unplugged** while streaming: the view says so, keeps its picture and starts again by itself when
   the dongle is back (an 8812BU comes back at USB 3 and its span).
+
+### Test transmissions
+
+Experimental, MT7922 only, and only when its SDR mode was started with `SDR_TX=1` (mt-wifi-sdr's `sdr-up.sh`): the view
+then has a **Transmit** button. Without that nothing in the app can transmit.
+
+- **What:** a test tone (1 MHz above the centre), or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
+  8812BU's 5 MHz span records one), scaled to a safe level; one shorter than the time set repeats.
+- **Where and how strong:** 5805 MHz, fixed by the module. Every transmission starts from the card's lowest power; the slider
+  adds up to 9.5 dB.
+- **How long:** 2 to 60 s. It ends earlier with Stop, when the view is stopped, or when the app's window closes.
+- The card can't receive meanwhile: its view pauses and then goes on. A second adapter in view B shows what is sent.
+- Only a view on this PC transmits: no Fleet adapter, no node. Whether you may transmit there is for you to know.
 
 ## Troubleshooting
 

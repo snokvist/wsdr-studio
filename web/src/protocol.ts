@@ -17,7 +17,9 @@ export type Device = {
 export type Caps = {
   open: boolean; adapter?: string; pid?: number; bus?: number; port?: string; chip?: string; superspeed?: boolean; ship_us?: number; paths?: number;
   rates?: Rate[]; gain_max?: number; gain_step?: number;
+  tx?: { freq: number; gain_max: number; max_s: number }; // it may transmit (an MT7922 with SDR_TX=1), there only
 };
+export type TxFile = { name: string; rate: number; seconds: number }; // a recording it can send
 // allow_gapped: a gapped span may be used (only ever because the user picked one)
 export type RxSettings = { freq: number; rate_sel: number; wide: boolean; agc: boolean; gain_db: number; allow_gapped?: boolean };
 // What a view's samples are searched for (the "dsp" command's "look"; look/index.ts): nothing; Wi-Fi frames and
@@ -65,6 +67,7 @@ export type Status = {
   rx?: { state: string; banks: number; restarts: number; channel: number; width: number; centre: number; fs: number; gapped?: boolean; error: string;
         offset?: boolean; hw_centre?: number; hw_fs?: number }; // offset: radio tuned beside the view
   record: { active: boolean; file: string; samples: number; seconds: number; bytes: number; error: string };
+  tx?: { seconds: number; sent: number }; // while it transmits (rx.state "transmitting"): asked for, sent so far
   client_drops?: number;
   disk_free?: number; // bytes free where recordings go
 };

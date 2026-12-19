@@ -13,6 +13,7 @@ import type { Caps, Device, DspSettings, FramePoints, Look, Rate, RxSettings, Ro
 import type { ElrsStore } from './look/elrs';
 import { lookIn } from './look/index';
 import { Seg } from './ui';
+import { Transmit } from './Transmit';
 import {
   ANT_COLOUR, LOCKED, SLOT_NAME, UDEV_CMD, isDual, VIEW_COLOUR, bandOf, baseName, bytes, chanShort, contMsps, devKey, devLabel, devTitle, fmtClock,
   fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, rateOf, ratesFor, recBytesPerSample, snap, spanLabel, tuneTop, type Mode, type Prefs,
@@ -113,6 +114,7 @@ export function Station(p: {
   const [banners, setBanners] = useState<Banner[]>([]);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [starting, setStarting] = useState(false);
+  const [txOpen, setTxOpen] = useState(false); // the transmit strip
   const startingRef = useRef(false); // the same, at once (a handle may be called before the next render)
   const [freqText, setFreqText] = useState(() => mhz(draft.freq, 3));
   const [gainUi, setGainUi] = useState<number | null>(null);
@@ -426,7 +428,7 @@ export function Station(p: {
               setSaved((s) => (s && s.file === e.record.file ? s : null)); // a new recording (from any window) replaces the old note
             }
             live.current.recording = e.record?.active ?? false;
-            live.current.opening = e.state === 'opening';
+            live.current.opening = e.state === 'opening' || !!e.tx;
             const banks = e.rx?.banks ?? 0;
             const r = rate.current;
             if (r.t && e.t > r.t && banks >= r.banks) setMsps(((banks - r.banks) * 8192) / (e.t - r.t) / 1e6);
@@ -462,6 +464,9 @@ export function Station(p: {
             break;
           case 'recorded':
             setSaved({ file: e.file, bytes: e.bytes, seconds: e.seconds, reason: e.reason, error: e.error });
+            break;
+          case 'tx_end':
+            addBanner(e.msg, e.ok ? 'info' : 'error');
             break;
           case 'alert':
             if (e.kind === 'lost' && opened)
@@ -516,8 +521,9 @@ export function Station(p: {
   const top = tuneTop(caps.pid ?? sel?.pid);
   const rxState = open ? status?.rx?.state ?? 'starting' : 'stopped';
   const recording = status?.record.active ?? false;
-  const locked = (open && recording) || opening; // recording: a change would end the file; opening: it would be lost
-  const lockedWhy = opening && !recording ? 'Starting… wait a moment' : LOCKED;
+  const onAir = open && !!status?.tx;
+  const locked = (open && recording) || opening || onAir; // recording: a change would end the file; opening: it would be lost
+  const lockedWhy = onAir ? 'Transmitting: stop that first' : opening && !recording ? 'Starting… wait a moment' : LOCKED;
 
   const fsNow = rateOf(cur.rate_sel);
   const chan = channelAt(cur.freq, 20); // by centre frequency only (the span does not pick a channel)
@@ -536,11 +542,11 @@ export function Station(p: {
   const twoPaths = (caps.paths ?? 1) === 2;
   const ghost = mode === 'compare' && prefs.ghost; // the other view's average over this one
   useEffect(() => {
-    live.current.opening = opening;
+    live.current.opening = opening || onAir;
     live.current.freq = cur.freq;
     live.current.top = top;
     live.current.rateSel = cur.rate_sel;
-  }, [opening, cur.freq, cur.rate_sel, top]);
+  }, [opening, onAir, cur.freq, cur.rate_sel, top]);
   // stopped on an adapter the other view has just opened: take a free one
   useEffect(() => {
     if (open || opening || !p.otherOpen || selKey !== p.otherOpen) return;
@@ -591,7 +597,7 @@ export function Station(p: {
         wfPath: dsp.paths === 'b' ? 1 : 0, marker, markerLabel, chipNotch, notchWide,
         colour: VIEW_COLOUR[slot], pathColours: twoPaths ? ANT_COLOUR : null, ghostColour: VIEW_COLOUR[slot ^ 1],
         showAvg: prefs.showAvg, showPeak: prefs.showPeak, look: marks,
-        staleText: rxState === 'starting' ? 'Applying settings…' : 'No data from the adapter',
+        staleText: rxState === 'transmitting' ? 'Transmitting: receiving is paused' : rxState === 'starting' ? 'Applying settings…' : 'No data from the adapter',
       }),
     [scale, prefs.wfMode, prefs.smooth, prefs.showAvg, prefs.showPeak, marks, overlay, open, dsp.paths, marker, markerLabel, chipNotch, notchWide, rxState, slot, twoPaths],
   );
@@ -672,7 +678,7 @@ export function Station(p: {
         if (wfMode) display.current?.setOpts({ wfMode });
         return display.current?.suggestRange() ?? null;
       },
-      busy: () => (live.current.recording ? 'it is recording' : live.current.opening || startingRef.current ? 'it is starting' : null),
+      busy: () => (live.current.recording ? 'it is recording' : live.current.opening || startingRef.current ? 'it is starting or transmitting' : null),
       notice: (text) => addBanner(text),
       running: () => live.current.open || live.current.opening || startingRef.current,
       startWith: (args) => {
@@ -1128,10 +1134,19 @@ export function Station(p: {
                 )
               : '● Rec'}
         </button>
+        {open && caps.tx && (
+          <button className={txOpen ? 'on' : ''} aria-pressed={txOpen} onClick={() => setTxOpen(!txOpen)} title="Send a test tone or a recording">
+            Transmit
+          </button>
+        )}
       </header>
 
       <main className="plots">
         <div className="strips">
+          {open && caps.tx && (txOpen || onAir) && (
+            <Transmit tx={caps.tx} onAir={status?.tx} blocked={rxState !== 'streaming' ? 'Wait until it receives' : recording ? 'End the recording first' : null}
+              ask={(args) => req('tx', args)} onClose={() => setTxOpen(false)} />
+          )}
           {!recording && saved && (
             <div className={saved.error ? 'strip error' : 'strip'}>
               <span className="one-line" title={saved.file}>
