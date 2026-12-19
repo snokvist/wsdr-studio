@@ -14,7 +14,7 @@ import { VIEWS, type Hub } from './hub';
 import type { Device } from './protocol';
 import { centre } from './channels';
 import { bandOfChans, bandsOf, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
-import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, merged, mergedFrom, mergedPeak, newStation, stationEvent, type Fit, type Station } from './fleetdata';
+import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, type Fit, type Station } from './fleetdata';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -749,7 +749,7 @@ export function BandView(p: {
                     {' · '}gain settings differ ({cmp.a.gainSet} / {cmp.b.gainSet}): levels do not compare
                   </span>
                 )}
-                {cmp.a.bands.includes('6') !== cmp.b.bands.includes('6') && (
+                {!levelsCompare(cmp.a, cmp.b) && (
                   <span className="amber" title="Each receiver's gain counts from its own lowest gain: at the same setting an MT7922 read 5 to 25 dB lower than an 8812BU, by band and gain (docs/MULTISTATION.md)">
                     {' · '}an MT7922 and another receiver: levels do not compare
                   </span>

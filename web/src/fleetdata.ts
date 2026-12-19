@@ -52,6 +52,38 @@ export function newStation(stream: number, n: number): Station {
   };
 }
 
+// Levels of an MT7922 and another receiver do not compare (docs/MULTISTATION.md); it alone has 6 GHz
+export const levelsCompare = (a: Station, b: Station) => a.bands.includes('6') === b.bands.includes('6');
+
+// How long an adapter's sweep takes to come back (revisit, ms; 0: not sweeping). The server's sweeps number their
+// passes. The app's Sweep retunes step by step: there it is the time until it makes the same hop, from one centre to
+// the next, again (a view tuned away and back by hand makes the hops the other way round). A new hop, or none for
+// STAY_MS (it stays, or was stopped): no sweep.
+export type Pass = {
+  pass: number; at: number; revisit: number; // at: this pass, or on this centre, since
+  c: number; hops: Map<string, number>; // the app's: the centre (MHz), when each hop was last made
+};
+export const newPass = (): Pass => ({ pass: -1, at: 0, revisit: 0, c: 0, hops: new Map() });
+const STAY_MS = 5000;
+export function trackPass(p: Pass, r: Row, now: number) {
+  if (r.step >= 0) {
+    if (r.pass === p.pass) return;
+    p.revisit = p.pass < 0 ? 0 : p.revisit ? 0.7 * p.revisit + 0.3 * (now - p.at) : now - p.at;
+    [p.pass, p.at] = [r.pass, now];
+    return;
+  }
+  if (p.pass >= 0 || now - p.at > STAY_MS) {
+    [p.pass, p.revisit] = [-1, 0];
+    p.hops.clear();
+  }
+  const c = Math.round((r.f0 + (r.df * r.bins) / 2) / 1e6);
+  if (c === p.c) return;
+  const hop = `${p.c}>${c}`;
+  p.revisit = now - (p.hops.get(hop) ?? now);
+  p.hops.set(hop, now);
+  [p.c, p.at] = [c, now];
+}
+
 // A new range: nothing heard yet on it.
 export function clearStation(s: Station, n: number) {
   s.val = new Float32Array(n).fill(NaN);
