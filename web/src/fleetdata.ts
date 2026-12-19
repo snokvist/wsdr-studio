@@ -92,9 +92,10 @@ export function clearStation(s: Station, n: number) {
   s.at = new Float64Array(n);
 }
 
-// A live row into its station's MHz cells lo + k MHz (k < n). smooth: the average's smoothing (0..1).
+// A live row into its station's cells, `cell` Hz each from lo up (k < n; a value is dB per MHz whatever the cell:
+// 1 MHz in the Fleet view, finer in the overview's narrow views). smooth: the average's smoothing (0..1).
 // The cells it wrote, k0..k1 (k0 > k1: none); null: the row was left out (a retune's transient).
-export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: number): { k0: number; k1: number } | null {
+export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: number, cell = 1e6): { k0: number; k1: number } | null {
   const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2);
   // the other antenna's row of the same samples (one bank's rows all share tUtc: the antenna tells)
   const same = r.tUtc === s.rowT && r.f0 === s.rowF0 && r.path !== s.rowPath;
@@ -144,7 +145,7 @@ export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: num
   for (let i = 0; i < r.bins; i++) {
     const f = r.f0 + i * r.df;
     if (Math.abs(f - c) > EDGE * fs || Math.abs(f - c) < notch) continue;
-    const kk = Math.floor((f - lo) / 1e6);
+    const kk = Math.floor((f - lo) / cell);
     if (kk < 0 || kk >= n || !Number.isFinite(r.avg[i]) || !Number.isFinite(r.max[i])) continue;
     if (kk !== k) {
       put();

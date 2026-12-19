@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BREAK, coverage, makeAxis, sameRanges } from '../src/ovaxis.ts';
+import { BREAK, WIDE, coverage, gridFor, makeAxis, regrid, sameRanges } from '../src/ovaxis.ts';
 
 test('coverage: per band, snapped out to 10 MHz, within the band', () => {
   assert.deepEqual(coverage([]), []);
@@ -44,4 +44,28 @@ test('sameRanges', () => {
   assert.ok(sameRanges([[1, 2]], [[1, 2]]));
   assert.ok(!sameRanges([[1, 2]], [[1, 3]]));
   assert.ok(!sameRanges([[1, 2]], []));
+});
+
+test('gridFor: finer cells over one narrow part, 1 MHz over more', () => {
+  assert.deepEqual(gridFor([[5230, 5270]], 40), { lo: 5230, n: 640, cell: 1 / 16 });
+  assert.deepEqual(gridFor([[5230, 5270]], 80), { lo: 5230, n: 320, cell: 1 / 8 }); // (no finer than a bin)
+  assert.equal(gridFor([[5150, 5850]], 40), WIDE);
+  assert.equal(gridFor([[5170, 5180], [5940, 5950]], 20), WIDE);
+  assert.equal(gridFor([], 0), WIDE);
+});
+
+test('regrid: to finer cells and back, the highest of those covered', () => {
+  const fine = { lo: 5000, n: 8, cell: 0.5 }, mhz = { lo: 4999, n: 6, cell: 1 };
+  const f = Float32Array.from([1, 2, NaN, 3, NaN, NaN, 5, 4]);
+  const w = regrid(f, fine, mhz, new Float32Array(6).fill(NaN));
+  assert.deepEqual([...w], [NaN, 2, 3, NaN, 5, NaN]);
+  assert.deepEqual([...regrid(w, mhz, fine, new Float32Array(8).fill(NaN))], [2, 2, 3, 3, NaN, NaN, 5, 5]);
+});
+
+test('makeAxis: finer cells', () => {
+  const ax = makeAxis([[5230, 5270]], 0.25);
+  assert.equal(ax.cells.length, 160);
+  assert.equal(ax.cells[1], 5230.25);
+  assert.equal(ax.fAt(0.5), 5250);
+  assert.equal(ax.fAt(1), 5269.75);
 });
