@@ -7,7 +7,7 @@ One desktop app that owns the dongle and shows the live spectrum. No SoapySDR in
 plugin paths, no manual driver juggling: install, plug in, open the app.
 
 **Main job:** live spectrum and waterfall of Wi-Fi bands, tuned by channel.
-**Non-goals:** transmitting (receive-only by design); audio demodulation; Windows/macOS for now.
+**Non-goals:** audio demodulation; Windows/macOS for now.
 
 ## What already exists (in wifi-sdr)
 | Piece | State |

@@ -1015,13 +1015,16 @@ int main(int argc, char **argv) {
           return refuse("closed", "no stream " + std::to_string(stream));
         return hub->submit(stream, std::move(cmd), reply); // (its node answers)
       }
+      // only the views on this PC transmit: no fleet adapter, and no node for its hub
+      if (name == "tx" && (a.node || stream > 1))
+        return refuse("unsupported", "only a view on this PC transmits");
       if (!engs.count(stream)) {
         if (name != "open")
           return refuse("closed", "no stream " + std::to_string(stream) + " (an open creates it)");
         return open_new(stream, std::move(cmd), reply);
       }
       // (a reply may carry a path with bytes that are not UTF-8: replaced, never thrown on)
-      engs[stream]->submit(std::move(cmd), reply);
+      engs[stream]->submit(std::move(cmd), reply, w);
     } catch (const json::exception &e) { // (a malformed command is refused, never the end of the process)
       srv->send_text(c, dump_safe({{"type", "error"}, {"kind", "bad_request"}, {"msg", e.what()}}));
     }
@@ -1211,6 +1214,9 @@ int main(int argc, char **argv) {
   remove_instance_if_ours(so.token);
   if (!so.pair_token.empty())
     ::unlink(a.pair_token.c_str());
+  // Transmissions end first: closing one view may wait for its recording to be saved, the other must not stay on the air meanwhile
+  for (auto &kv : engs)
+    kv.second->submit({{"cmd", "tx"}, {"action", "stop"}}, nullptr);
   for (auto &kv : engs)
     kv.second.reset(); // closes the adapters before the server goes away
   link.reset();

@@ -32,7 +32,7 @@ target_compile_options(fpvdroid PRIVATE -ffast-math $<$<NOT:$<CONFIG:Debug>>:-O3
 add_library(monocypher STATIC third_party/monocypher/monocypher.c)
 
 add_library(studio_core STATIC src/dsp.cpp src/protocol.cpp src/device_scan.cpp src/recorder.cpp src/engine.cpp src/wifi.cpp src/vendor_frames.cpp src/signals.cpp
-            src/tap.cpp src/video.cpp src/lan_auth.cpp src/planner.cpp src/elrs.cpp)
+            src/tap.cpp src/video.cpp src/lan_auth.cpp src/planner.cpp src/elrs.cpp src/tx.cpp)
 target_include_directories(studio_core PUBLIC src)
 target_link_libraries(studio_core PUBLIC wsdrcore iqdsp fpvdroid PkgConfig::FFTW3F nlohmann_json::nlohmann_json Threads::Threads)
 target_link_libraries(studio_core PRIVATE monocypher)
