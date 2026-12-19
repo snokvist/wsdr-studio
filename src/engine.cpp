@@ -42,8 +42,9 @@ struct CmdError : std::runtime_error {
   CmdError(std::string k, const std::string &m) : std::runtime_error(m), kind(std::move(k)) {}
 };
 
-// Validated field access for client JSON: wrong types and out-of-range values are request errors.
 constexpr char kNo160[] = "160 MHz needs a newer mt-wifi-sdr module on this PC";
+
+// Validated field access for client JSON: wrong types and out-of-range values are request errors.
 int integer(const json &c, const char *k, int lo, int hi) {
   const json &v = c.at(k);
   if (!v.is_number_integer() || v.get<int64_t>() < lo || v.get<int64_t>() > hi)
@@ -477,16 +478,16 @@ json Engine::run(const json &c) {
     const double gain = r->applied_gain_db(s); // (-1: agc)
     wsdr::RecOpts o;
     o.format = format;
+    o.paths = _caps.pid == wsdr::kPidMt7922 && s.rate_sel < 1 ? 1 : _caps.paths; // (from 80 MS/s up: path A only)
     {
       std::lock_guard<std::mutex> l(_dm); // SigMF: B only when B alone is shown; A otherwise
-      o.path = _dsp_cfg.paths == 2 && _caps.paths > 1 ? wsdr::RecPath::b : wsdr::RecPath::a;
+      o.path = _dsp_cfg.paths == 2 && o.paths > 1 ? wsdr::RecPath::b : wsdr::RecPath::a;
     }
     {
       std::lock_guard<std::mutex> l(_sm);
       o.hw = _adapter;
     }
     o.cu = _caps.cu;
-    o.paths = _caps.paths;
     o.bank_samples = wsdr::Stream8822b::kBankSamples; // (both chips' banks: Stream8822c's too)
     o.fs = st.fs;
     o.centre_hz = st.centre_hz;

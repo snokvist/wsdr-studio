@@ -459,8 +459,6 @@ static int bench() {
   return el / sig < 0.5 ? 0 : 1;
 }
 
-// Gapped runs: the FFT is capped at one bank, a tone still lands in its bin, and rows follow the clock
-// (not the sample count, which is only a fraction of fs).
 // A run with path A only (the MT7922 from 80 MS/s up): path A is shown, once, whatever paths are asked for
 static void test_one_path_run() {
   for (int paths : {1, 2, 3}) {
@@ -483,6 +481,8 @@ static void test_one_path_run() {
   }
 }
 
+// Gapped runs: the FFT is capped at one bank, a tone still lands in its bin, and rows follow the clock
+// (not the sample count, which is only a fraction of fs).
 static void test_gapped() {
   Spectrum sp;
   double now = 0;
