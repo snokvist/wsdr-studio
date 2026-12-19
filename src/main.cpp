@@ -1214,7 +1214,8 @@ int main(int argc, char **argv) {
   remove_instance_if_ours(so.token);
   if (!so.pair_token.empty())
     ::unlink(a.pair_token.c_str());
-  for (auto &kv : engs) // (all at once: closing one may wait for its recording to be saved)
+  // Transmissions end first: closing one view may wait for its recording to be saved, the other must not stay on the air meanwhile
+  for (auto &kv : engs)
     kv.second->submit({{"cmd", "tx"}, {"action", "stop"}}, nullptr);
   for (auto &kv : engs)
     kv.second.reset(); // closes the adapters before the server goes away
