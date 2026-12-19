@@ -55,29 +55,22 @@ export function newStation(stream: number, n: number): Station {
 // Levels of an MT7922 and another receiver do not compare (docs/MULTISTATION.md); it alone has 6 GHz
 export const levelsCompare = (a: Station, b: Station) => a.bands.includes('6') === b.bands.includes('6');
 
-// How long an adapter's sweep takes to come back (revisit, ms; 0: not sweeping), from its rows. The server's sweeps
-// number their passes; the app's Sweep retunes step by step, so there it is the time between two visits to a centre.
-// One that stays STAY_MS on a centre does not sweep.
-export type Pass = { pass: number; at: number; revisit: number; visits: Map<number, number> }; // at: this pass, or visit, since
-export const newPass = (): Pass => ({ pass: -1, at: 0, revisit: 0, visits: new Map() });
+// How long an adapter's sweep takes to come back (revisit, ms; 0: not sweeping): the time until it makes the same hop,
+// from one centre to the next, again. (Not by the rows' pass: the app's Sweep retunes step by step and has none. A view
+// tuned away and back by hand makes the hops the other way round.) One that stays STAY_MS on a centre does not sweep.
+export type Pass = { c: number; at: number; revisit: number; hops: Map<string, number> }; // c: its centre (MHz), at: since; hops: when last made
+export const newPass = (): Pass => ({ c: 0, at: 0, revisit: 0, hops: new Map() });
 const STAY_MS = 5000;
 export function trackPass(p: Pass, r: Row, now: number) {
-  if (r.step >= 0) {
-    if (r.pass === p.pass) return;
-    if (p.pass >= 0) p.revisit = p.revisit ? 0.7 * p.revisit + 0.3 * (now - p.at) : now - p.at;
-    [p.pass, p.at] = [r.pass, now];
-    return;
-  }
   const c = Math.round((r.f0 + (r.df * r.bins) / 2) / 1e6);
-  if (p.pass >= 0) Object.assign(p, newPass()); // (the server's sweep has ended)
-  if (p.visits.get(c) !== p.at) { // another centre than the last row's
-    const was = p.visits.get(c);
+  if (c !== p.c) {
+    const hop = `${p.c}>${c}`, was = p.hops.get(hop);
     if (was) p.revisit = now - was;
-    p.at = now;
-    p.visits.set(c, now);
+    p.hops.set(hop, now);
+    [p.c, p.at] = [c, now];
   } else if (now - p.at > STAY_MS) {
     p.revisit = 0;
-    p.visits = new Map([[c, p.at]]);
+    p.hops.clear();
   }
 }
 

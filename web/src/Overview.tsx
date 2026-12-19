@@ -592,7 +592,9 @@ export function Overview() {
         ['max', fmt(t.peak[k]), '#8d99a8'],
       ],
       note: [
-        a && b && !levelsCompare(a, b) ? 'An MT7922 and another receiver: their levels do not compare.' : a && b ? `${nameOf(a)} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${nameOf(b)} here.` : '',
+        !a || !b ? ''
+          : !levelsCompare(a, b) ? 'An MT7922 and another receiver: their levels do not compare.'
+          : `${nameOf(a)} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${nameOf(b)} here.`,
         g ? `${nameOf(g)} hears${pctOf(g)} of the time (gapped).` : '',
       ].filter(Boolean).join(' '),
     };
