@@ -57,7 +57,8 @@ export const levelsCompare = (a: Station, b: Station) => a.bands.includes('6') =
 
 // How long an adapter's sweep takes to come back (revisit, ms; 0: not sweeping): the time until it makes the same hop,
 // from one centre to the next, again. (Not by the rows' pass: the app's Sweep retunes step by step and has none. A view
-// tuned away and back by hand makes the hops the other way round.) One that stays STAY_MS on a centre does not sweep.
+// tuned away and back by hand makes the hops the other way round.) One that stays STAY_MS on a centre does not sweep
+// (the server's steps may be longer).
 export type Pass = { c: number; at: number; revisit: number; hops: Map<string, number> }; // c: its centre (MHz), at: since; hops: when last made
 export const newPass = (): Pass => ({ c: 0, at: 0, revisit: 0, hops: new Map() });
 const STAY_MS = 5000;
@@ -68,7 +69,7 @@ export function trackPass(p: Pass, r: Row, now: number) {
     if (was) p.revisit = now - was;
     p.hops.set(hop, now);
     [p.c, p.at] = [c, now];
-  } else if (now - p.at > STAY_MS) {
+  } else if (r.step < 0 && now - p.at > STAY_MS) {
     p.revisit = 0;
     p.hops.clear();
   }

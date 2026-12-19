@@ -230,15 +230,16 @@ export function Overview() {
       // the scale (fitScale, as the Fleet view's), the lane rows and the difference's mean
       cellPass(list, now);
       const vals: number[] = [];
-      let top = -Infinity, overlap = false, compare = true, sum = 0, cnt = 0;
+      let top = -Infinity, overlap = false, sum = 0, cnt = 0;
       for (const f of cells) {
         const k = f - LO, v = merged(list, k, now, HEARD_MS);
         if (Number.isFinite(v)) vals.push(v);
         if (Number.isFinite(t.peak[k])) top = Math.max(top, t.peak[k]);
         if (t.cnt[k] > 1) {
           overlap = true;
-          compare &&= levelsCompare(list[t.a[k]], list[t.b[k]]);
-          sum += list[t.a[k]].val[k] - list[t.b[k]].val[k];
+          const a = list[t.a[k]], b = list[t.b[k]];
+          if (!levelsCompare(a, b)) continue;
+          sum += a.val[k] - b.val[k];
           cnt++;
         }
       }
@@ -246,7 +247,7 @@ export function Overview() {
       t.fit = fitScale(vals.sort((a, b) => a - b), top, t.fit, now);
       if (was && (was.dbMin !== t.fit.dbMin || was.dbMax !== t.fit.dbMax)) paintWaterfall(true);
       t.lanes = [...(list.length > 1 ? [{ kind: 'all' } as Lane] : []), ...list.map((s) => ({ kind: 'ad', s }) as Lane), ...(overlap ? [{ kind: 'diff' } as Lane] : [])];
-      t.apart = !compare ? 'not comparable' : cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : '';
+      t.apart = cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : overlap ? 'not comparable' : '';
       // the busy shares: each MHz heard since it was last counted, busy if an adapter that heard it there
       // heard it BUSY_DB over its own floor (adapters' floors differ: gain, calibration, a gapped capture)
       // (per band too: 2.4 GHz is far louder than 5 GHz, one floor over both made all of 2.4 GHz busy)
