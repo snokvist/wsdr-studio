@@ -1136,7 +1136,7 @@ export function Station(p: {
         </button>
         {open && caps.tx && (
           <button className={txOpen ? 'on' : ''} aria-pressed={txOpen} onClick={() => setTxOpen(!txOpen)} title="Send a test tone or a recording">
-            Transmit
+            Transmit…
           </button>
         )}
       </header>
@@ -1145,7 +1145,7 @@ export function Station(p: {
         <div className="strips">
           {open && caps.tx && (txOpen || onAir) && (
             <Transmit tx={caps.tx} onAir={status?.tx} blocked={rxState !== 'streaming' ? 'Wait until it receives' : recording ? 'End the recording first' : null}
-              ask={(args) => req('tx', args)} onClose={() => setTxOpen(false)} />
+              ask={(args) => req('tx', args)} />
           )}
           {!recording && saved && (
             <div className={saved.error ? 'strip error' : 'strip'}>

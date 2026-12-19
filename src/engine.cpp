@@ -42,6 +42,7 @@ struct CmdError : std::runtime_error {
   CmdError(std::string k, const std::string &m) : std::runtime_error(m), kind(std::move(k)) {}
 };
 
+constexpr char kTxMayBeOn[] = "The card failed and MAY STILL BE TRANSMITTING. Switch SDR mode off now: sudo tools/sdr-down.sh in mt-wifi-sdr.";
 constexpr char kNo160[] = "160 MHz needs a newer mt-wifi-sdr module on this PC";
 
 // Validated field access for client JSON: wrong types and out-of-range values are request errors.
@@ -292,7 +293,6 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
       _cb.event({{"type", "sweep"}, {"active", false}});
     }
     r->set(hw);
-    _rx_since = clk::now();
     set_view(s, r->settings());
     _cb.event(settings());
     if (caps_changed)
@@ -313,7 +313,6 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
       throw CmdError("closed", "no adapter open");
     if (!c.contains("centres") || (c["centres"].is_array() && c["centres"].empty())) {
       r->sweep({}, 0);
-      _rx_since = clk::now();
       _cb.event({{"type", "sweep"}, {"active", false}});
       return {};
     }
@@ -524,7 +523,7 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
     if (a == "files") {
       json files = json::array();
       for (const TxFile &f : tx_files(_rec_dir))
-        files.push_back({{"name", f.name}, {"rate", f.rate}, {"seconds", f.seconds}});
+        files.push_back({{"name", f.name}, {"seconds", f.seconds}});
       return {{"files", files}};
     }
     if (a == "start")
@@ -574,7 +573,6 @@ json Engine::rec_json(const wsdr::RecInfo &ri) const {
 
 void Engine::start_rx(wsdr::Receiver &r) {
   r.start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) { _ring.push(b, n, m); });
-  _rx_since = clk::now();
 }
 
 void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
@@ -590,29 +588,51 @@ void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
     throw CmdError("busy", "end the recording first");
   if (r->sweeping())
     throw CmdError("busy", "stop the sweep first");
-  const double seconds = num(c, "seconds", 1, kTxMaxSeconds);
+  const double seconds = num(c, "seconds", 1, 60);
   const double gain = c.contains("gain_db") ? num(c, "gain_db", 0, caps.tx_gain_max) : 0;
   TxSignal signal = c.contains("file") ? TxSignal(_rec_dir, c["file"].get<std::string>(), seconds) : TxSignal();
   // Once in ~6200 starts a short receive stream right before a transmission took the card off its bus until a cold boot
-  // (unexplained): so never a short one, nor right before.
-  std::this_thread::sleep_until(_rx_since + std::chrono::seconds(1));
+  // (unexplained): so only after a run of a second, and not right after it.
+  const auto late = clk::now() + std::chrono::seconds(4);
+  uint32_t gen = 0;
+  for (auto since = clk::now(); clk::now() - since < std::chrono::seconds(1); std::this_thread::sleep_for(std::chrono::milliseconds(50))) {
+    const wsdr::RxStatus st = r->status();
+    if (st.state != wsdr::RxState::Streaming || st.settling || st.gen != gen)
+      since = clk::now();
+    gen = st.gen;
+    if (clk::now() > late)
+      throw CmdError("busy", "receiving must run for a second first; try again");
+  }
   r->stop();
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
-  try {
-    if (from.expired())
-      throw CmdError("closed", "nobody is there to stop it");
-    r->tx_start(signal.rate(), gain);
-  } catch (...) {
+  if (from.expired() || stop_waiting()) {
     start_rx(*r);
-    throw;
+    throw CmdError("closed", "stopped before it started");
   }
   _tx_quit = false;
-  _tx_failed = false;
   _tx_seconds = seconds;
   _tx_sent = 0;
+  try {
+    r->tx_start(signal.rate(), gain);
+    _tx = std::thread(&Engine::tx_loop, this, r, std::move(signal), seconds, from, ++_tx_id);
+  } catch (const std::exception &e) { // (tx_start doesn't say whether the transmitter is off again)
+    _tx_failed = true;
+    close_adapter("");
+    _cb.event(Engine::caps()); // (caps: the receiver's, here)
+    _cb.event(status());
+    throw CmdError("other", std::string(kTxMayBeOn) + " (" + e.what() + ")");
+  }
   _tx_on = true;
-  _tx = std::thread(&Engine::tx_loop, this, r, std::move(signal), seconds, from, ++_tx_id);
   _cb.event(status());
+}
+
+// A command is queued that ends a transmission
+bool Engine::stop_waiting() {
+  std::lock_guard<std::mutex> l(_qm);
+  return _quit || std::any_of(_q.begin(), _q.end(), [](const Cmd &x) {
+    const json k = x.cmd.value("cmd", json());
+    return k == "close" || k == "open" || (k == "tx" && x.cmd.value("action", json()) == "stop");
+  });
 }
 
 void Engine::tx_loop(std::shared_ptr<wsdr::Receiver> r, TxSignal signal, double seconds, std::weak_ptr<void> from, uint64_t id) {
@@ -647,17 +667,16 @@ void Engine::tx_loop(std::shared_ptr<wsdr::Receiver> r, TxSignal signal, double 
   _tx_failed = t.end == 0;
   char m[200];
   if (t.end == 0)
-    std::snprintf(m, sizeof m, "The card failed and MAY STILL BE TRANSMITTING. Switch SDR mode off now: sudo tools/sdr-down.sh in mt-wifi-sdr.");
+    std::snprintf(m, sizeof m, "%s", kTxMayBeOn);
   else if (t.end != 1)
     std::snprintf(m, sizeof m, "The transmission broke off after about %.1f s (%s). The transmitter is off.", t.samples / signal.rate(),
-                  t.end == 4 ? "the PC was too busy" : ("end " + std::to_string(t.end)).c_str());
+                  t.end == 4 ? "the PC was too busy" : ("the card stopped it, code " + std::to_string(t.end)).c_str());
   else if (!why.empty())
     std::snprintf(m, sizeof m, "Transmission ended after %.1f s: %s.", t.samples / signal.rate(), why.c_str());
   else
     std::snprintf(m, sizeof m, "Transmission complete: %.1f s sent%s.", t.samples / signal.rate(), t.gaps ? ", with gaps (the PC was too busy)" : "");
   std::fprintf(stderr, "wsdr-studiod: stream %d: %s\n", _slot, m);
-  _cb.event({{"type", "tx_end"}, {"ok", t.end == 1 && t.gaps == 0 && (why.empty() || why == "stopped")}, {"msg", m}, {"seconds", t.samples / signal.rate()},
-             {"end", t.end}, {"gaps", t.gaps}});
+  _cb.event({{"type", "tx_end"}, {"ok", t.end == 1 && t.gaps == 0 && (why.empty() || why == "stopped")}, {"msg", m}});
   submit({{"cmd", "_tx_end"}, {"tx", id}}, nullptr);
 }
 
@@ -896,6 +915,8 @@ void Engine::close_adapter(const std::string &why) {
   std::lock_guard<std::mutex> l(_sm);
   _state = "closed";
   _caps = {};
+  if (_tx_failed.exchange(false))
+    _error = kTxMayBeOn;
 }
 
 // A "set" command's fields over the current view (freq, rate_sel, allow_gapped, gain_db, agc, wide;
@@ -1047,7 +1068,7 @@ json Engine::caps() const {
     j["gain_max"] = _caps.gain_max;
     j["gain_step"] = _caps.gain_step;
     if (_caps.tx)
-      j["tx"] = {{"freq", wsdr::Receiver::kTxHz}, {"gain_max", _caps.tx_gain_max}, {"max_s", kTxMaxSeconds}};
+      j["tx"] = {{"freq", wsdr::Receiver::kTxHz}, {"gain_max", _caps.tx_gain_max}};
     j["sweep"] = {{"max_centres", kSweepMaxCentres}, {"dwell_ms", {kSweepDwellMs[0], kSweepDwellMs[1]}}};
   }
   return j;

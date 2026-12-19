@@ -9,7 +9,6 @@
 #pragma once
 
 #include <atomic>
-#include <chrono>
 #include <complex>
 #include <condition_variable>
 #include <deque>
@@ -88,7 +87,6 @@ private:
 // The "sweep" command's limits (also in caps)
 constexpr size_t kSweepMaxCentres = 256;
 constexpr double kSweepDwellMs[2] = {10, 10000};
-constexpr double kTxMaxSeconds = 60; // the "tx" command's
 
 class Engine {
 public:
@@ -136,6 +134,7 @@ private:
   // switches the transmitter off at the end, whatever ended it; then the command thread starts receiving again.
   void transmit(const json &c, const std::weak_ptr<void> &from);
   void tx_loop(std::shared_ptr<wsdr::Receiver> r, TxSignal signal, double seconds, std::weak_ptr<void> from, uint64_t id);
+  bool stop_waiting();
   void end_tx(); // returns with the transmitter off
   void resume_rx();
   double disk_free() const;
@@ -239,7 +238,6 @@ private:
   std::thread _tx;
   std::atomic<bool> _tx_on{false}, _tx_quit{false}, _tx_failed{false}; // failed: the card may still transmit
   std::atomic<double> _tx_seconds{0}, _tx_sent{0};                     // s: asked for, handed to the card
-  std::chrono::steady_clock::time_point _rx_since{}; // (command thread) the receive stream's last start or change
   uint64_t _tx_id = 0; // (command thread) counts transmissions: a stale _tx_end is ignored
 
   mutable std::mutex _sm; // status strings

@@ -3003,12 +3003,6 @@ static int elrs_scan(const char *path) {
 }
 
 static void test_tx_signal() {
-  const auto peak = [](const std::vector<int16_t> &b) {
-    double p = 0;
-    for (size_t i = 0; i < b.size(); i += 2)
-      p = std::max(p, std::hypot(b[i], b[i + 1]));
-    return p;
-  };
   TxSignal tone; // 1 MHz at 5 MS/s: 72 degrees a sample, on through a read's end
   std::vector<int16_t> a(2 * 7), b(2 * 7);
   CHECK(tone.read(a) && tone.read(b));
@@ -3039,8 +3033,8 @@ static void test_tx_signal() {
   CHECK(tx_files((dir / "none").string()).empty());
   TxSignal f(dir.string(), "good", 10); // repeats, scaled to the peak
   std::vector<int16_t> c(2 * 4);
-  CHECK(f.read(c) && f.rate() == 5e6 && std::abs(peak(c) - kTxPeak) < 2);
-  CHECK(c[0] == 1638 && c[1] == 0 && c[3] == -3277 && c[6] == 1638);
+  CHECK(f.read(c) && f.rate() == 5e6);
+  CHECK(c[0] == 1638 && c[1] == 0 && c[3] == -3277 && c[4] == 4915 && c[5] == 6554 && c[6] == 1638);
   CHECK(f.read(c) && c[1] == -3277); // (goes on where it was)
   for (const char *n : {"zeros", "fast", "../good", "none"}) {
     bool threw = false;
@@ -3051,6 +3045,8 @@ static void test_tx_signal() {
     }
     CHECK(threw);
   }
+  put("good", global("ci16_le", "5000000"), {100, 0, 0, -200, 300, 400, 4000, 0}); // it grew, stronger: not above the peak
+  CHECK(f.read(c) && *std::max_element(c.begin(), c.end()) == kTxPeak);
   std::filesystem::resize_file(dir / "good.sigmf-data", 0); // emptied while it is sent: an end, not a loop
   std::vector<int16_t> d(2 * 100000);
   CHECK(!f.read(d));

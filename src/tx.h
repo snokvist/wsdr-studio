@@ -28,7 +28,6 @@ public:
   bool read(std::vector<int16_t> &iq); // fills it with the next samples (a file starts again at its end); false: unreadable
 
 private:
-  bool next(std::vector<int16_t> &iq); // read(), unscaled
   double _rate = 5e6, _scale = 1;
   std::vector<int16_t> _tone;
   size_t _pos = 0;

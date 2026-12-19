@@ -17,9 +17,9 @@ export type Device = {
 export type Caps = {
   open: boolean; adapter?: string; pid?: number; bus?: number; port?: string; chip?: string; superspeed?: boolean; ship_us?: number; paths?: number;
   rates?: Rate[]; gain_max?: number; gain_step?: number;
-  tx?: { freq: number; gain_max: number; max_s: number }; // it may transmit (an MT7922 with SDR_TX=1), there only
+  tx?: { freq: number; gain_max: number }; // it may transmit (an MT7922 with SDR_TX=1), there only
 };
-export type TxFile = { name: string; rate: number; seconds: number }; // a recording it can send
+export type TxFile = { name: string; seconds: number }; // a recording it can send
 // allow_gapped: a gapped span may be used (only ever because the user picked one)
 export type RxSettings = { freq: number; rate_sel: number; wide: boolean; agc: boolean; gain_db: number; allow_gapped?: boolean };
 // What a view's samples are searched for (the "dsp" command's "look"; look/index.ts): nothing; Wi-Fi frames and
