@@ -456,6 +456,7 @@ export class Display {
       this.clock = clock;
       shown = own && r.slot === clock;
     } else {
+      if (r.gen !== this.lastGen) this.last[r.path ^ 1] = null; // (the new run may have this antenna only)
       shown = r.path === this.opts.wfPath || !this.last[this.opts.wfPath];
     }
     if (!st && r.gen !== this.lastGen) {

@@ -137,9 +137,9 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
     : fs < 40e6 ? c : fs >= 80e6 ? clamp(c, 5110e6, 6135e6) : clamp(c, 5090e6, 6155e6);
   const centres: number[] = [];
   for (const [lo, hi] of stretches) {
-    // the outer steps first, a MHz (at 160 MHz: 7.5) inside the span's flat part at the stretch's ends (its edge
-    // channels heard whole) and snapped towards them, then the others spread evenly between them
-    const m = fs > 80e6 ? 7.5e6 : fs >= 20e6 ? 1e6 : 0, a = lo + fs / 2 - m, b = hi - fs / 2 + m;
+    // the outer steps first, with the part of the span that rolls off (what step leaves out) outside the stretch's
+    // ends, snapped towards them, then the others spread evenly between them
+    const m = (fs - step) / 2, a = lo + fs / 2 - m, b = hi - fs / 2 + m;
     let first = snap(a, top), last = snap(b, top);
     if (first > a && snap(first - 5e6, top) < first) first = snap(first - 5e6, top);
     if (last < b && snap(last + 5e6, top) > last) last = snap(last + 5e6, top);

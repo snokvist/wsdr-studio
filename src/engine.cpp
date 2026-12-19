@@ -43,6 +43,7 @@ struct CmdError : std::runtime_error {
 };
 
 // Validated field access for client JSON: wrong types and out-of-range values are request errors.
+constexpr char kNo160[] = "160 MHz needs a newer mt-wifi-sdr module on this PC";
 int integer(const json &c, const char *k, int lo, int hi) {
   const json &v = c.at(k);
   if (!v.is_number_integer() || v.get<int64_t>() < lo || v.get<int64_t>() > hi)
@@ -702,6 +703,8 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
       _dsp_cfg.paths = 1; // an adapter with one path (both supported ones have two)
     _dsp_dirty = true;
   }
+  if (s.rate_sel < 0 && s.allow_gapped && r->caps().gapped_min_rate_sel >= 0)
+    _cb.event({{"type", "notice"}, {"text", kNo160}});
   set_view(s, r->settings());
   _ring.clear();
   _lost_requested = false;
@@ -763,11 +766,12 @@ void Engine::close_adapter(const std::string &why) {
 // offset_tuning goes to `offset`). Throws on a bad field; changes nothing.
 wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) const {
   wsdr::RxSettings s;
-  bool mt;
+  bool mt, has160;
   {
     std::lock_guard<std::mutex> l(_sm);
     s = _view;
     mt = _mt;
+    has160 = _caps.gapped_min_rate_sel < 0;
   }
   if (c.contains("freq")) {
     s.freq = num(c, "freq", 2.3e9, max_freq(mt));
@@ -787,6 +791,8 @@ wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) c
     s.allow_gapped = flag(c, "allow_gapped");
   else if (c.contains("rate_sel"))
     s.allow_gapped = false;
+  if (s.rate_sel < 0 && s.allow_gapped && !has160)
+    throw CmdError("bad_request", kNo160);
   offset = c.contains("offset_tuning") ? std::optional<bool>(flag(c, "offset_tuning")) : std::nullopt;
   if (c.contains("gain_db"))
     s.gain_db = num(c, "gain_db", 0, 100);

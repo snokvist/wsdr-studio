@@ -902,6 +902,7 @@ export function Station(p: {
           )}
         </div>
         {twoPaths && <Seg wide value={dsp.paths} disabled={locked} options={[['a', 'Ant 1'], ['b', 'Ant 2'], ['ab', 'Both']]} onChange={setPaths} title="Antennas" />}
+        {dsp.paths !== 'a' && caps.pid === 0x0616 && fsNow >= 80e6 && <span className="note">From 80 MHz up this card has Ant 1 only: that is shown.</span>}
         {sel && sel.driver && sel.driver !== 'usbfs' && !open && (
           <span className="note">The kernel driver <code>{sel.driver}</code> is using this adapter; ▶ Start takes it over.</span>
         )}
@@ -958,8 +959,8 @@ export function Station(p: {
           </select>
           {gapped && (
             <span className="note">
-              Gapped: the adapter captures short slices of this span and ships each over {sel?.port === 'pci' ? 'PCIe' : 'USB'}, so only part of the time is
-              seen. Spectrum and waterfall, no recording.
+              Gapped: the adapter captures this span in short slices, so only part of the time is seen. Spectrum and
+              waterfall, no recording.
             </span>
           )}
           {jaguar3(chip) &&
