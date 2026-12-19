@@ -34,6 +34,7 @@ const IDLE_MS = 3000; // the pointer and the tools hide after this without a mov
 const STALL_MS = 3000; // an adapter open and no row for this long: "no data for N s"
 const BUSY_TAU_MS = 60_000; // a channel's busy share: over about this long
 const BUSY_DB = 6; // busy: this far over the adapter's floor (its quietest fifth within FLOOR_MHZ each side)
+const ZERO_DBFS = -149; // a row's lowest level is -150 dBFS a bin (protocol.h kDbMin): all-zero samples
 const FLOOR_MHZ = 120; // (the noise itself runs up to 9 dB over one floor for all of 6 GHz, 5.5 over this one)
 const CH5 = [...RANGES['5'].groups, ...RANGES['6'].groups].filter((g) => !g.out).flatMap((g) => g.chans); // 5 and 6 GHz Wi-Fi channels (68-96 are none)
 const CH24_ALL = RANGES['2.4'].groups[0].chans;
@@ -262,13 +263,17 @@ export function Overview() {
         .filter((s) => s.open || s.last > 0)
         .sort((a, b) => Number(a.stream < VIEWS) - Number(b.stream < VIEWS) || a.stream - b.stream)
         .forEach((s, i) => t.colours.set(s.stream, COLOURS[i % COLOURS.length]));
-      // the scale (fitScale, as the Fleet view's), the lane rows and the difference's mean
+      // the scale (fitScale), the lane rows and the difference's mean
       cellPass(list, now);
       const vals: number[] = [];
+      const zero = (s: Station) => ZERO_DBFS + 10 * Math.log10(1e6 / s.df) - s.gain; // (as ingestRow's values)
       let top = -Infinity, overlap = false, sum = 0, cnt = 0;
       for (const f of cells) {
-        const k = kOf(f), v = merged(list, k, now, HEARD_MS);
-        if (Number.isFinite(v)) vals.push(v);
+        const k = kOf(f);
+        // the weakest adapter there (its line stays on the scale beside a stronger one), but for all-zero samples
+        let low = merged(list, k, now, HEARD_MS);
+        for (const s of list) if (now - s.at[k] < HEARD_MS && s.val[k] < low && s.val[k] > zero(s)) low = s.val[k];
+        if (Number.isFinite(low)) vals.push(low);
         if (Number.isFinite(t.peak[k])) top = Math.max(top, t.peak[k]);
         if (t.cnt[k] > 1) {
           overlap = true;
