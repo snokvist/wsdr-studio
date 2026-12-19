@@ -493,7 +493,8 @@ export function Overview() {
         const k = f - LO;
         let p = NONE;
         if (r.kind === 'diff') {
-          if (t.cnt[k] > 1) p = diffPx(list[t.a[k]].val[k] - list[t.b[k]].val[k]); // (the first two heard there)
+          const a = list[t.a[k]], b = list[t.b[k]]; // (the first two heard there)
+          if (t.cnt[k] > 1 && levelsCompare(a, b)) p = diffPx(a.val[k] - b.val[k]);
         } else {
           let v = NaN, age = Infinity;
           for (const s of r.kind === 'all' ? list : [r.s]) {
