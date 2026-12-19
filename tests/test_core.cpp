@@ -459,6 +459,28 @@ static int bench() {
   return el / sig < 0.5 ? 0 : 1;
 }
 
+// A run with path A only (the MT7922 from 80 MS/s up): path A is shown, once, whatever paths are asked for
+static void test_one_path_run() {
+  for (int paths : {1, 2, 3}) {
+    Spectrum sp;
+    DspConfig c;
+    c.fft = 8192;
+    c.paths = paths;
+    sp.configure(c);
+    wsdr::BankMeta m;
+    m.gen = 1;
+    m.fs = 80e6;
+    m.centre_hz = 5190e6;
+    std::vector<Row> rows;
+    const auto b = tone_bank(5e6, 80e6, 512, 0, true);
+    for (int k = 0; k < 800; k++)
+      sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
+    CHECK(rows.size() >= 2 && rows.size() <= 3); // 82 ms at 25 rows/s
+    for (const Row &r : rows)
+      CHECK(r.path == 0 && *std::max_element(r.avg.begin(), r.avg.end()) > -60);
+  }
+}
+
 // Gapped runs: the FFT is capped at one bank, a tone still lands in its bin, and rows follow the clock
 // (not the sample count, which is only a fraction of fs).
 static void test_gapped() {
@@ -3003,6 +3025,7 @@ int main(int argc, char **argv) {
   test_planner();
   test_recorder();
   test_gapped();
+  test_one_path_run();
   test_crop();
   test_wifi_frames();
   test_wifi_6ghz();

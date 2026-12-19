@@ -93,7 +93,7 @@ std::vector<DeviceInfo> scan_devices() {
     info.can_open = access(wsdr::kMt7922Dev, R_OK) == 0;
     info.max_msps = 80;   // 40 MS/s both chains, 80 MS/s chain 0 (wifi-sdr src/receiver_mt7922.cpp)
     info.min_msps = 40;   // nothing slower
-    info.gapped_msps = 0;
+    info.gapped_msps = 160; // chain 0; PCIe carries a little over half of it
     out.push_back(info);
   }
   return out;

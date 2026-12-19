@@ -435,6 +435,7 @@ export class Display {
       if (r.gen !== this.slotGen[r.slot]) {
         // that view's new run: its peaks and averages no longer apply
         this.slotGen[r.slot] = r.gen;
+        this.last[r.slot * 2 + (r.path ^ 1)] = null; // (it may have this antenna only)
         for (const j of [r.slot * 2, r.slot * 2 + 1]) this.hold[j] = this.smoothed[j] = null;
       }
       const fresh = this.fresh();
@@ -456,15 +457,16 @@ export class Display {
       this.clock = clock;
       shown = own && r.slot === clock;
     } else {
+      if (r.gen !== this.lastGen) {
+        // a new run (tuning, gain, rate): peaks and averages of the old setting no longer apply
+        if (this.lastGen >= 0) this.genCount++;
+        this.lastGen = r.gen;
+        this.genRows = 0;
+        this.last[r.path ^ 1] = null; // (it may have this antenna only)
+        this.hold = [null, null, null, null];
+        this.smoothed = [null, null, null, null];
+      }
       shown = r.path === this.opts.wfPath || !this.last[this.opts.wfPath];
-    }
-    if (!st && r.gen !== this.lastGen) {
-      // a new run (tuning, gain, rate): peaks and averages of the old setting no longer apply
-      if (this.lastGen >= 0) this.genCount++;
-      this.lastGen = r.gen;
-      this.genRows = 0;
-      this.hold = [null, null, null, null];
-      this.smoothed = [null, null, null, null];
     }
     this.genRows++;
     if (this.lastRowT && r.t > this.lastRowT && shown) {

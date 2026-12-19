@@ -283,13 +283,15 @@ void Spectrum::process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &
   const double row_len = _fs / _c.rows_per_s;
   for (auto &pp : _paths) {
     Path &p = *pp;
-    if (p.index == 1 && meta.paths < 2)
-      continue; // no path B on this chip
+    // a run with path A only (the MT7922 from 80 MS/s up): path A also when path B alone is asked for
+    const int from = meta.paths < 2 ? 0 : p.index;
+    if (from != p.index && _paths.size() > 1)
+      continue;
     if (!p.warm && s_warm.load(std::memory_order_acquire)) { // (the first paths are built before the
       std::lock_guard<std::mutex> l(fftw_plan_mutex());         //  warm-up is done)
       p.replan();
     }
-    unpack(bank, ns, p.index, meta.cu, _tmp.data());
+    unpack(bank, ns, from, meta.cu, _tmp.data());
     if (_c.dc_remove)
       p.dc.process(_tmp.data(), ns);
     size_t i = 0;
@@ -330,7 +332,7 @@ void Spectrum::process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &
         continue;
       // Emit: dB once per display bin.
       Row r;
-      r.path = p.index;
+      r.path = from;
       r.seq = _seq++;
       r.gen = static_cast<uint8_t>(_gen & 0xff);
       r.gapped = _gapped;

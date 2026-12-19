@@ -10,7 +10,7 @@
 // within their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
 import type { Band } from './channels';
 import type { Row } from './protocol';
-import { chipNotchHalf, jaguar3 } from './util';
+import { chipNotchHalf, jaguar3, rateOf } from './util';
 
 export const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
 const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
@@ -153,7 +153,7 @@ export function stationEvent(s: Station, e: any) {
   } else if (e.type === 'settings' && e.rx) {
     s.gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
     s.gainSet = e.rx.agc ? 'AGC' : `${e.rx.gain_db ?? 0} dB`;
-    if (typeof e.rx.rate_sel === 'number') s.fs = 80e6 / 2 ** e.rx.rate_sel;
+    if (typeof e.rx.rate_sel === 'number') s.fs = rateOf(e.rx.rate_sel);
   } else if (e.type === 'status') {
     s.sweeping = !!e.rx?.sweep;
   }

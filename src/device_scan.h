@@ -22,7 +22,7 @@ struct DeviceInfo {
   std::string driver;     // kernel driver bound to interface 0, empty if none
   bool can_open = false;  // the device node is readable and writable by us
   double max_msps = 0;    // what the link allows continuously (40 on USB 3 for the 8812BU, else 5)
-  double gapped_msps = 0; // widest gapped span: 40 (8812CU, 8812EU), 80 (8812BU)
+  double gapped_msps = 0; // widest gapped span: 40 (8812CU, 8812EU), 80 (8812BU), 160 (MT7922)
   double min_msps = 0;    // narrowest span it streams (MT7922: 40), 0 = any
   bool five_ghz_only = false; // 8812EU: no 2.4 GHz front end (the chip tunes there but hears nothing)
 };

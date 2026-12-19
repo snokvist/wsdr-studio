@@ -6,7 +6,7 @@ import { RANGES, chanRuns, fitRange, freqAt, heardRange, pos, rangeOf, rangesFor
 import type { Device, Row } from '../src/protocol';
 import { CHANNELS, bandOfChan, centre, chName } from '../src/channels';
 import { survey } from '../src/survey';
-import { bandOfChans, bandsOf, chanShort } from '../src/util';
+import { bandOfChans, bandsOf, chanShort, rateOf } from '../src/util';
 
 const ranges = Object.keys(RANGES) as Range[];
 const dev = (max_msps: number, gapped_msps = 0, pid = 0xb812): Device => ({
@@ -43,6 +43,7 @@ test('sweep plans: every channel MHz inside a step, centres unique and tunable, 
     ['8812BU on USB 2, gapped allowed', dev(5, 40), true],
     ['8812BU on USB 3, gapped 80 offered', dev(40, 80), false],
     ['8812BU on USB 3, gapped 80 allowed', dev(40, 80), true],
+    ['MT7922, gapped 160 allowed', { ...mt, gapped_msps: 160 }, true],
   ];
   for (const [name, d, gappedOk] of cases)
     for (const r of rangesFor(bandsOf(d))) {
@@ -50,7 +51,7 @@ test('sweep plans: every channel MHz inside a step, centres unique and tunable, 
       assert.equal(new Set(p.centres).size, p.centres.length, `${name} ${r}: unique centres`);
       assert.equal(p.gapped, gappedOk && (d.gapped_msps ?? 0) > Math.min(40, d.max_msps), `${name} ${r}: gapped only when allowed`);
       if (p.gapped) assert.equal(p.fs, (d.gapped_msps ?? 0) * 1e6, `${name} ${r}: the widest gapped span`);
-      assert.equal(80e6 / (1 << p.rate_sel), p.fs, `${name} ${r}: rate matches the span`);
+      assert.equal(rateOf(p.rate_sel), p.fs, `${name} ${r}: rate matches the span`);
       if (p.fs === 40e6)
         for (const c of p.centres) assert.ok(c < 3.7e9 ? c >= 2422e6 && c <= 2462e6 : c >= 5090e6 && c <= 6155e6, `${name} ${r}: ${c / 1e6} tunable at 40 MHz`);
       if (p.fs === 80e6)

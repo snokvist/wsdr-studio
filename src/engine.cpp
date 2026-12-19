@@ -42,6 +42,8 @@ struct CmdError : std::runtime_error {
   CmdError(std::string k, const std::string &m) : std::runtime_error(m), kind(std::move(k)) {}
 };
 
+constexpr char kNo160[] = "160 MHz needs a newer mt-wifi-sdr module on this PC";
+
 // Validated field access for client JSON: wrong types and out-of-range values are request errors.
 int integer(const json &c, const char *k, int lo, int hi) {
   const json &v = c.at(k);
@@ -476,16 +478,16 @@ json Engine::run(const json &c) {
     const double gain = r->applied_gain_db(s); // (-1: agc)
     wsdr::RecOpts o;
     o.format = format;
+    o.paths = _caps.pid == wsdr::kPidMt7922 && s.rate_sel < 1 ? 1 : _caps.paths; // (from 80 MS/s up: path A only)
     {
       std::lock_guard<std::mutex> l(_dm); // SigMF: B only when B alone is shown; A otherwise
-      o.path = _dsp_cfg.paths == 2 && _caps.paths > 1 ? wsdr::RecPath::b : wsdr::RecPath::a;
+      o.path = _dsp_cfg.paths == 2 && o.paths > 1 ? wsdr::RecPath::b : wsdr::RecPath::a;
     }
     {
       std::lock_guard<std::mutex> l(_sm);
       o.hw = _adapter;
     }
     o.cu = _caps.cu;
-    o.paths = _caps.paths;
     o.bank_samples = wsdr::Stream8822b::kBankSamples; // (both chips' banks: Stream8822c's too)
     o.fs = st.fs;
     o.centre_hz = st.centre_hz;
@@ -568,7 +570,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   }
   wsdr::RxSettings s;
   s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, max_freq(pid == wsdr::kPidMt7922)) : 5180e6;
-  s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", 0, 5)
+  s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", pid == wsdr::kPidMt7922 ? -1 : 0, 5)
                                        : (wsdr::jaguar3_pid(pid) ? 4 : pid == wsdr::kPidMt7922 ? 1 : 2);
   int bus = c.contains("bus") ? integer(c, "bus", 0, 255) : -1;
   std::string port;
@@ -702,6 +704,8 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
       _dsp_cfg.paths = 1; // an adapter with one path (both supported ones have two)
     _dsp_dirty = true;
   }
+  if (s.rate_sel < 0 && s.allow_gapped && r->caps().gapped_min_rate_sel >= 0)
+    _cb.event({{"type", "notice"}, {"text", kNo160}});
   set_view(s, r->settings());
   _ring.clear();
   _lost_requested = false;
@@ -763,11 +767,12 @@ void Engine::close_adapter(const std::string &why) {
 // offset_tuning goes to `offset`). Throws on a bad field; changes nothing.
 wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) const {
   wsdr::RxSettings s;
-  bool mt;
+  bool mt, has160;
   {
     std::lock_guard<std::mutex> l(_sm);
     s = _view;
     mt = _mt;
+    has160 = _caps.gapped_min_rate_sel < 0;
   }
   if (c.contains("freq")) {
     s.freq = num(c, "freq", 2.3e9, max_freq(mt));
@@ -780,13 +785,15 @@ wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) c
       throw CmdError("bad_request", "this adapter receives 5 GHz only");
   }
   if (c.contains("rate_sel"))
-    s.rate_sel = integer(c, "rate_sel", 0, 5); // 0: 80 MS/s, gapped only (the Receiver clamps to its caps)
+    s.rate_sel = integer(c, "rate_sel", mt ? -1 : 0, 5); // 0: 80 MS/s, -1: 160 (the Receiver clamps to its caps)
   // a gapped span only when asked for: a span change without it is a continuous one (the widest the
   // adapter carries, if it asks for more); a change of anything else keeps what the view has
   if (c.contains("allow_gapped"))
     s.allow_gapped = flag(c, "allow_gapped");
   else if (c.contains("rate_sel"))
     s.allow_gapped = false;
+  if (s.rate_sel < 0 && s.allow_gapped && !has160)
+    throw CmdError("bad_request", kNo160);
   offset = c.contains("offset_tuning") ? std::optional<bool>(flag(c, "offset_tuning")) : std::nullopt;
   if (c.contains("gain_db"))
     s.gain_db = num(c, "gain_db", 0, 100);

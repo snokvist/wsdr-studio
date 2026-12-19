@@ -20,7 +20,7 @@ import { ElrsStore, seedOfPhrase } from './look/elrs';
 import { LOOKS, lookIn } from './look/index';
 import type { Look } from './protocol';
 import {
-  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedPct, isDual, loadPrefs, savePrefs, searched, snap, spanLabel, tuneTop, type DualMode, type Locks, type Mode, type Prefs, type Scale,
+  FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedPct, isDual, loadPrefs, rateOf, savePrefs, searched, snap, spanLabel, tuneTop, type DualMode, type Locks, type Mode, type Prefs, type Scale,
 } from './util';
 
 // [keys, what, the modes it acts in]
@@ -199,7 +199,7 @@ export default function App() {
       if (other.rateOk(args.rate_sel)) {
         a.rate_sel = args.rate_sel;
         a.wide = args.wide ?? true;
-      } else me.notice(`View ${name} keeps its span: its adapter cannot show ${spanLabel(80e6 / (1 << args.rate_sel))} continuously`);
+      } else me.notice(`View ${name} keeps its span: its adapter cannot show ${spanLabel(rateOf(args.rate_sel))} continuously`);
     }
     if (use.gain && args.gain_db !== undefined) a.gain_db = args.gain_db;
     if (use.gain && args.agc !== undefined) a.agc = args.agc;
