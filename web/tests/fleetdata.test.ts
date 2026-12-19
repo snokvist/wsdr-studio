@@ -34,6 +34,10 @@ test('how long a sweep takes to come back', () => {
   now += 60_000;
   stay(5240, 50);
   assert.equal(p.revisit, 0); // stopped, and started again later
+  for (const mhz of [5280, 5240, 5280]) stay(mhz, 1000);
+  assert.equal(p.revisit, 2000);
+  stay(5285, 1000);
+  assert.equal(p.revisit, 0); // tuned on by hand
   for (const i of [0, 1, 2, 3, 5, 6, 7, 8]) trackPass(p, row(5200 + 40 * (i % 3), i % 3, Math.floor(i / 3)), now + 8000 * i); // the server's: long steps, a row lost
   assert.equal(p.revisit, 24_000);
   trackPass(p, row(5200), now + 80_000);

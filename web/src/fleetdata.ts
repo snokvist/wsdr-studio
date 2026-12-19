@@ -57,13 +57,13 @@ export const levelsCompare = (a: Station, b: Station) => a.bands.includes('6') =
 
 // How long an adapter's sweep takes to come back (revisit, ms; 0: not sweeping). The server's sweeps number their
 // passes. The app's Sweep retunes step by step: there it is the time until it makes the same hop, from one centre to
-// the next, again (a view tuned away and back by hand makes the hops the other way round), and one that stays STAY_MS
-// on a centre, or sent nothing that long, does not sweep.
+// the next, again (a view tuned away and back by hand makes the hops the other way round). A new hop, or none for
+// STAY_MS (it stays, or was stopped): no sweep.
 export type Pass = {
   pass: number; at: number; revisit: number; // at: this pass, or on this centre, since
-  c: number; last: number; hops: Map<string, number>; // the app's: the centre (MHz), the last row, when each hop was last made
+  c: number; hops: Map<string, number>; // the app's: the centre (MHz), when each hop was last made
 };
-export const newPass = (): Pass => ({ pass: -1, at: 0, revisit: 0, c: 0, last: 0, hops: new Map() });
+export const newPass = (): Pass => ({ pass: -1, at: 0, revisit: 0, c: 0, hops: new Map() });
 const STAY_MS = 5000;
 export function trackPass(p: Pass, r: Row, now: number) {
   if (r.step >= 0) {
@@ -72,18 +72,16 @@ export function trackPass(p: Pass, r: Row, now: number) {
     [p.pass, p.at] = [r.pass, now];
     return;
   }
-  if (p.pass >= 0 || now - p.last > STAY_MS) Object.assign(p, newPass());
-  p.last = now;
-  const c = Math.round((r.f0 + (r.df * r.bins) / 2) / 1e6);
-  if (c !== p.c) {
-    const hop = `${p.c}>${c}`, was = p.hops.get(hop);
-    if (was) p.revisit = now - was;
-    p.hops.set(hop, now);
-    [p.c, p.at] = [c, now];
-  } else if (now - p.at > STAY_MS) {
-    p.revisit = 0;
+  if (p.pass >= 0 || now - p.at > STAY_MS) {
+    [p.pass, p.revisit] = [-1, 0];
     p.hops.clear();
   }
+  const c = Math.round((r.f0 + (r.df * r.bins) / 2) / 1e6);
+  if (c === p.c) return;
+  const hop = `${p.c}>${c}`;
+  p.revisit = now - (p.hops.get(hop) ?? now);
+  p.hops.set(hop, now);
+  [p.c, p.at] = [c, now];
 }
 
 // A new range: nothing heard yet on it.
