@@ -43,8 +43,8 @@ std::vector<TxFile> tx_files(const std::string &dir) {
 }
 
 TxSignal::TxSignal() {
-  for (int k = 0; k < 5; k++)
-    for (const double x : {std::cos(2 * M_PI * k / 5), std::sin(2 * M_PI * k / 5)})
+  for (int k = 0; k < 50; k++)
+    for (const double x : {std::cos(2 * M_PI * k / 50), std::sin(2 * M_PI * k / 50)})
       _tone.push_back(static_cast<int16_t>(std::lround(kTxPeak * x)));
 }
 

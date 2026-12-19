@@ -279,11 +279,14 @@ The window needs at least 1280 × 720.
 Experimental, MT7922 only, and only when its SDR mode was started with `SDR_TX=1` (mt-wifi-sdr's `sdr-up.sh`): the view
 then has a **Transmit…** button. Without that nothing in the app can transmit.
 
-- **What:** a test tone at 5806 MHz, or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
+- **What:** a test tone at 5805.1 MHz, or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
   8812BU's 5 MHz span records one), scaled so that its strongest sample is as strong as the tone; one shorter than the
   time set repeats.
 - **Where and how strong:** 5805 MHz, fixed by the module. The power slider starts at the card's lowest, adds up to 9.5 dB, and
   goes back to the lowest after each start.
+- **Copies:** the card doesn't filter its output, so weaker copies go out on both sides, one every sample rate (every 5 MHz
+  at 5 MS/s). By calculation the strongest is 34 dB below the test tone, but only 12 dB below what a recording has 1 MHz off
+  its centre, and as strong as what it has at its edges.
 - **How long:** 2 to 60 s. It ends earlier with Stop, when the view is stopped, or when the app's window closes.
 - The card can't receive meanwhile: its view pauses and then goes on. A second adapter in view B shows what is sent.
 - Only a view on this PC transmits: no Fleet adapter, no node. Check that you are allowed to transmit there.

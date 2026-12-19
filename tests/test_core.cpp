@@ -3003,13 +3003,13 @@ static int elrs_scan(const char *path) {
 }
 
 static void test_tx_signal() {
-  TxSignal tone; // 1 MHz at 5 MS/s: 72 degrees a sample, on through a read's end
-  std::vector<int16_t> a(2 * 7), b(2 * 7);
+  TxSignal tone; // 0.1 MHz at 5 MS/s: 7.2 degrees a sample, on through a read's end and its own
+  std::vector<int16_t> a(2 * 37), b(2 * 37);
   CHECK(tone.read(a) && tone.read(b));
   a.insert(a.end(), b.begin(), b.end());
   for (size_t i = 0; i + 3 < a.size(); i += 2) {
     const std::complex<double> x(a[i], a[i + 1]), y(a[i + 2], a[i + 3]);
-    CHECK(std::abs(std::abs(x) - kTxPeak) < 2 && std::abs(std::arg(y / x) - 2 * M_PI / 5) < 1e-3);
+    CHECK(std::abs(std::abs(x) - kTxPeak) < 2 && std::abs(std::arg(y / x) - 2 * M_PI / 50) < 1e-3);
   }
   const auto dir = std::filesystem::temp_directory_path() / ("wsdr-tx-" + std::to_string(getpid()));
   std::filesystem::create_directories(dir);

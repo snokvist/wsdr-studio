@@ -46,7 +46,7 @@ export function Transmit(p: {
         Signal{' '}
         <select value={signal} onFocus={list} onChange={(e) => setSignal(e.target.value)}
           title="Recordings (SigMF) at 1 to 5.85 MS/s from the recordings folder can be sent; one that is shorter than the time repeats">
-          <option value="">Test tone at {mhz(p.tx.freq + 1e6, 0)} MHz</option>
+          <option value="">Test tone at {mhz(p.tx.freq + 1e5)} MHz</option>
           {files.map((f) => (
             <option key={f.name} value={f.name}>{f.name} · {f.seconds.toFixed(1)} s</option>
           ))}
