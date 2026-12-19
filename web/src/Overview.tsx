@@ -17,7 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { RANGES } from './bands';
 import { bandOfChan, centre, chName } from './channels';
 import { diffPx, fadePx, heatPx } from './colormap';
-import { COLOURS, EDGE, fitScale, ingestRow, levelsCompare, merged, newPass, newStation, stationEvent, trackPass, type Fit, type Pass, type Station } from './fleetdata';
+import { COLOURS, EDGE, fitScale, ingestRow, levelsCompare, newPass, newStation, stationEvent, trackPass, type Fit, type Pass, type Station } from './fleetdata';
 import { Client } from './protocol';
 import { Hub, VIEWS } from './hub';
 import { BANDS, WIDE, coverage, gridFor, makeAxis, regrid, sameRanges, type Axis } from './ovaxis';
@@ -262,13 +262,15 @@ export function Overview() {
         .filter((s) => s.open || s.last > 0)
         .sort((a, b) => Number(a.stream < VIEWS) - Number(b.stream < VIEWS) || a.stream - b.stream)
         .forEach((s, i) => t.colours.set(s.stream, COLOURS[i % COLOURS.length]));
-      // the scale (fitScale, as the Fleet view's), the lane rows and the difference's mean
+      // the scale (fitScale), the lane rows and the difference's mean
       cellPass(list, now);
       const vals: number[] = [];
       let top = -Infinity, overlap = false, sum = 0, cnt = 0;
       for (const f of cells) {
-        const k = kOf(f), v = merged(list, k, now, HEARD_MS);
-        if (Number.isFinite(v)) vals.push(v);
+        const k = kOf(f);
+        let low = Infinity; // (the weakest adapter there: its line stays on the scale beside a stronger one)
+        for (const s of list) if (now - s.at[k] < HEARD_MS && s.val[k] < low) low = s.val[k];
+        if (low < Infinity) vals.push(low);
         if (Number.isFinite(t.peak[k])) top = Math.max(top, t.peak[k]);
         if (t.cnt[k] > 1) {
           overlap = true;
