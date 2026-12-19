@@ -206,6 +206,15 @@ export function mergedFrom(list: Station[], k: number, now: number, win: number)
   return [v, from];
 }
 export const merged = (list: Station[], k: number, now: number, win: number) => mergedFrom(list, k, now, win)[0];
+// The weakest station's value of MHz k, for the scale (its line stays on it beside a stronger one). All-zero samples
+// count only where no other station is heard; a row's lowest level is -150 dBFS a bin (protocol.h kDbMin).
+const ZERO_DBFS = -149;
+export function weakest(list: Station[], k: number, now: number, win: number) {
+  let v = merged(list, k, now, win);
+  for (const s of list)
+    if (now - s.at[k] < win && s.val[k] < v && s.val[k] > ZERO_DBFS + 10 * Math.log10(1e6 / s.df) - s.gain) v = s.val[k]; // (as ingestRow's values)
+  return v;
+}
 // The merged floating peak of MHz k: the max over stations heard within the window (NaN: none).
 export function mergedPeak(list: Station[], k: number, now: number, win: number) {
   let v = NaN;
@@ -216,8 +225,7 @@ export function mergedPeak(list: Station[], k: number, now: number, win: number)
 // Auto scale (the Fleet view's and the overview's): from the floor (the quietest fifth of the values, less 8 dB)
 // to over the highest trace, in 5 dB steps, at least 30 dB. A new peak widens it at once; otherwise it
 // moves only when the fit has been 10 dB or more off for REFIT_MS (live rows refit it many times a
-// second, which made the axis jump). sorted: a value per cell, ascending (the Fleet view: the merged; the
-// overview: the weakest adapter's).
+// second, which made the axis jump). sorted: the weakest station's value per cell, ascending.
 export type Fit = { dbMin: number; dbMax: number; off: number }; // off: since when the fit is away (0: it is not)
 const REFIT_MS = 3000;
 export function fitScale(sorted: number[], top: number, prev: Fit | null, now: number): Fit {
