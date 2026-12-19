@@ -47,19 +47,21 @@ test('sameRanges', () => {
 });
 
 test('gridFor: finer cells over one narrow part, 1 MHz over more', () => {
-  assert.deepEqual(gridFor([[5230, 5270]], 40), { lo: 5230, n: 640, cell: 1 / 16 });
-  assert.deepEqual(gridFor([[5230, 5270]], 80), { lo: 5230, n: 320, cell: 1 / 8 }); // (no finer than a bin)
-  assert.equal(gridFor([[5150, 5850]], 40), WIDE);
-  assert.equal(gridFor([[5170, 5180], [5940, 5950]], 20), WIDE);
+  assert.deepEqual(gridFor([[5230, 5270]], 0.0098), { lo: 5230, n: 640, cell: 1 / 16 });
+  assert.deepEqual(gridFor([[5230, 5270]], 0.078), { lo: 5230, n: 320, cell: 1 / 8 }); // (no finer than a bin)
+  assert.equal(gridFor([[5150, 5850]], 0.0098), WIDE);
+  assert.equal(gridFor([[5170, 5180], [5940, 5950]], 0.0049), WIDE);
   assert.equal(gridFor([], 0), WIDE);
 });
 
-test('regrid: to finer cells and back, the highest of those covered', () => {
+test('regrid: to wider and finer cells: the highest of those covered, or their mean power', () => {
   const fine = { lo: 5000, n: 8, cell: 0.5 }, mhz = { lo: 4999, n: 6, cell: 1 };
   const f = Float32Array.from([1, 2, NaN, 3, NaN, NaN, 5, 4]);
   const w = regrid(f, fine, mhz, new Float32Array(6).fill(NaN));
   assert.deepEqual([...w], [NaN, 2, 3, NaN, 5, NaN]);
   assert.deepEqual([...regrid(w, mhz, fine, new Float32Array(8).fill(NaN))], [2, 2, 3, 3, NaN, NaN, 5, 5]);
+  const tone = Float32Array.from([-60, -100, NaN, -90, NaN, NaN, -80, -80]); // (half a MHz at -60: -63 over the MHz)
+  assert.deepEqual([...regrid(tone, fine, mhz, new Float32Array(6).fill(NaN), true)].map(Math.round), [NaN, -63, -90, NaN, -80, NaN]);
 });
 
 test('makeAxis: finer cells', () => {

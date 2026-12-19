@@ -13,7 +13,7 @@ import type { Row } from './protocol';
 import { chipNotchHalf, jaguar3, rateOf } from './util';
 
 export const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
-const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
+export const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
 const SETTLE_MS = 80; // a retune's transient (the server's StepHold.kSettle_s)
 // How fast a held peak sinks while its MHz is heard (the Single view's: 0.4 dB a row at 25 rows/s); it
 // sinks by the time between rows, at most ROW_MAX_MS a row (a revisit is one row, not the time away)
@@ -37,6 +37,7 @@ export type Station = {
   pk: Float32Array; // per MHz: the floating peak
   run: string; runAt: number; // the run (gen:step) of the last row and when it started (ms): a retune starts a new one
   fs: number; // its span now (Hz; 0 unknown)
+  df: number; // its last row's bin width (Hz; 0: none yet)
   gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
   cu: boolean; usb3: boolean; shipUs: number; // 8822C / 8822E (a centre notch in its gapped spans); its link (caps)
   gapped: boolean; // its last row was a gapped capture (takes its span in short slices)
@@ -48,7 +49,7 @@ export function newStation(stream: number, n: number): Station {
     stream, label: `stream ${stream}`, name: `#${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'],
     val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0,
     rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN),
-    run: '', runAt: 0, fs: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
+    run: '', runAt: 0, fs: 0, df: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
   };
 }
 
@@ -110,6 +111,7 @@ export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: num
   }
   s.last = Date.now();
   s.gapped = !!r.gapped;
+  s.df = r.df;
   // (a gapped run's banks are separate captures, each taken after the restart that retuned it: a short
   // step's only row, which a slow node sends once per step, must not be dropped as the transient)
   if (!r.gapped && when - s.runAt < SETTLE_MS) return null;
