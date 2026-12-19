@@ -8,16 +8,45 @@ export const BANDS: [number, number][] = [RANGES['2.4'].edge, RANGES['5'].edge, 
 export const BREAK = 0.012; // the break between two parts: a share of the width
 const SNAP = 10; // an extent's ends go out to whole 10 MHz (the axis stays put while a sweep fills its range)
 
+// The cells the overview keeps what it hears in: n of `cell` MHz from lo up. All bands in 1 MHz cells; one narrow
+// part in finer ones (a power of two, at most `most` of them, none finer than a bin: bin, MHz).
+export type Grid = { lo: number; n: number; cell: number };
+export const WIDE: Grid = { lo: BANDS[0][0], n: BANDS[BANDS.length - 1][1] - BANDS[0][0], cell: 1 };
+export function gridFor(ranges: [number, number][], bin: number, most: number): Grid {
+  if (ranges.length !== 1) return WIDE;
+  const [a, b] = ranges[0];
+  let cell = 1;
+  while ((2 * (b - a)) / cell <= most && cell / 2 >= bin) cell /= 2;
+  return cell === 1 ? WIDE : { lo: a, n: (b - a) / cell, cell };
+}
+// Values of one grid on another, into out (a cell that covers none keeps its own): the highest of those a cell
+// covers; levels (dB per MHz): their mean power, as ingestRow's.
+export function regrid<T extends Float32Array | Float64Array>(v: T, from: Grid, to: Grid, out: T, levels = false): T {
+  const r = to.cell / from.cell, o = (to.lo - from.lo) / from.cell;
+  for (let k = 0; k < to.n; k++) {
+    let top = -Infinity, lin = 0, cnt = 0;
+    for (let j = Math.max(0, Math.floor(o + k * r)); j < Math.min(from.n, o + (k + 1) * r); j++) {
+      if (Number.isNaN(v[j])) continue;
+      top = Math.max(top, v[j]);
+      if (levels) lin += 10 ** (v[j] / 10);
+      cnt++;
+    }
+    if (cnt) out[k] = levels && cnt > 1 ? 10 * Math.log10(lin / cnt) : top;
+  }
+  return out;
+}
+
 export type Part = { a: number; b: number; x0: number; x1: number }; // MHz a..b drawn over x0..x1 (0..1)
 export type Axis = {
+  ranges: [number, number][]; // as given ([]: nothing runs, 5 GHz shows)
   parts: Part[]; sc: number; // the share of the width per MHz
-  cells: Int32Array; // every MHz cell on it (its lower edge), part by part
+  cell: number; cells: Float64Array; // the cells' width, and every cell on it (its lower edge), part by part
   X: (f: number) => number; // 0..1 (out of every part: the nearest end)
-  fAt: (x: number) => number | null; // the MHz cell x is in: its lower edge, a..b-1 (null: in a break)
+  fAt: (x: number) => number | null; // the cell x is in: its lower edge (null: in a break)
   partOf: (f: number) => Part | undefined;
 };
 
-export function makeAxis(ranges: [number, number][]): Axis {
+export function makeAxis(ranges: [number, number][], cell = 1): Axis {
   const rs = ranges.length ? ranges : [BANDS[1]];
   const tot = rs.reduce((s, [a, b]) => s + (b - a), 0), sc = (1 - BREAK * (rs.length - 1)) / tot;
   let pos = 0;
@@ -33,10 +62,10 @@ export function makeAxis(ranges: [number, number][]): Axis {
   };
   const fAt = (x: number) => {
     const p = parts.find((q) => x >= q.x0 && x <= q.x1);
-    return p ? Math.min(p.b - 1, Math.floor(p.a + (x - p.x0) / sc + 1e-9)) : null; // (1e-9: an edge on its cell)
+    return p ? Math.min(p.b - cell, Math.floor((p.a + (x - p.x0) / sc) / cell + 1e-9) * cell) : null; // (1e-9: an edge on its cell)
   };
-  const cells = Int32Array.from(parts.flatMap((p) => Array.from({ length: p.b - p.a }, (_, i) => p.a + i)));
-  return { parts, sc, cells, X, fAt, partOf };
+  const cells = Float64Array.from(parts.flatMap((p) => Array.from({ length: (p.b - p.a) / cell }, (_, i) => p.a + i * cell)));
+  return { ranges, parts, sc, cell, cells, X, fAt, partOf };
 }
 
 // The axis' ranges for spans heard or planned (MHz): per band, their extent there, its ends out to whole

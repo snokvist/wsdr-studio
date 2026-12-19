@@ -13,17 +13,18 @@
 // them (the tools show while the pointer is over an area); the layout stays on this PC. After 3 s
 // without a move the pointer and the tools hide. Double-click or F: full screen. The screen stays awake
 // while something runs.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { RANGES } from './bands';
 import { bandOfChan, centre, chName } from './channels';
 import { diffPx, fadePx, heatPx } from './colormap';
-import { COLOURS, fitScale, ingestRow, levelsCompare, merged, newPass, newStation, stationEvent, trackPass, type Fit, type Pass, type Station } from './fleetdata';
+import { COLOURS, EDGE, fitScale, ingestRow, levelsCompare, merged, newPass, newStation, stationEvent, trackPass, type Fit, type Pass, type Station } from './fleetdata';
 import { Client } from './protocol';
 import { Hub, VIEWS } from './hub';
-import { BANDS, coverage, makeAxis, sameRanges, type Axis } from './ovaxis';
+import { BANDS, WIDE, coverage, gridFor, makeAxis, regrid, sameRanges, type Axis } from './ovaxis';
 import { gappedPct } from './util';
 
-const LO = BANDS[0][0], N = BANDS[BANDS.length - 1][1] - LO; // cell k: LO + k .. LO + k + 1 MHz (all bands, one array)
+const FINE = 800; // a narrow view's cells: at most this many, and one a canvas pixel
+const SLACK_MHZ = 0.1; // a row over the grid's end by less than this is within it
 const SMOOTH = 0.7; // the average's smoothing (the app's default)
 const WIN_S = 300; // the waterfall's time
 const HEARD_MS = 60_000; // lines and lanes: what was heard within this; the lanes fade over it
@@ -32,7 +33,8 @@ const HOLD_MS = 5000; // the waterfall holds an adapter's newest value at least 
 const IDLE_MS = 3000; // the pointer and the tools hide after this without a move
 const STALL_MS = 3000; // an adapter open and no row for this long: "no data for N s"
 const BUSY_TAU_MS = 60_000; // a channel's busy share: over about this long
-const BUSY_DB = 6; // busy: this far over the adapter's floor (its quietest fifth)
+const BUSY_DB = 6; // busy: this far over the adapter's floor (its quietest fifth within FLOOR_MHZ each side)
+const FLOOR_MHZ = 120; // (the noise itself runs up to 9 dB over one floor for all of 6 GHz, 5.5 over this one)
 const CH5 = [...RANGES['5'].groups, ...RANGES['6'].groups].filter((g) => !g.out).flatMap((g) => g.chans); // 5 and 6 GHz Wi-Fi channels (68-96 are none)
 const CH24_ALL = RANGES['2.4'].groups[0].chans;
 const CH24 = [1, 6, 11]; // (2.4 GHz channels overlap: the three that do not)
@@ -68,6 +70,16 @@ function fit(c: HTMLCanvasElement, d: number) {
   return true;
 }
 
+// what is kept per cell of the grid
+const perCell = (n: number) => ({
+  // the waterfall row being gathered (cells 0..n the mean, n..2n the max)
+  acc: new Float32Array(2 * n).fill(NaN) as Float32Array,
+  busy: new Float32Array(n) as Float32Array, busyAt: new Float64Array(n) as Float64Array, // the busy share and when it was last counted
+  // this frame's: how many adapters heard it within PAIR_MS (the first two of them: compared), the merged
+  // peak (within HEARD_MS)
+  cnt: new Uint8Array(n), a: new Int16Array(n), b: new Int16Array(n), peak: new Float32Array(n), cellCol: new Uint32Array(n),
+});
+
 type Lane = { kind: 'all' } | { kind: 'ad'; s: Station } | { kind: 'diff' };
 
 export function Overview() {
@@ -75,24 +87,18 @@ export function Overview() {
     stations: new Map<number, Station>(),
     colours: new Map<number, string>(), // stream -> its colour (stable: as the Fleet view's)
     planOn: false, plan: [] as [number, number][], // the plan's stretches (MHz)
-    // the waterfall row being gathered (cells 0..N the mean, N..2N the max), since when; the rows, newest
-    // first, one a CSS px
-    acc: new Float32Array(2 * N).fill(NaN) as Float32Array, lastRow: 0,
-    rows: [] as Float32Array[],
+    grid: WIDE, ...perCell(WIDE.n), // (setAxis changes them)
+    rows: [] as Float32Array[], lastRow: 0, // the waterfall's rows (as acc), newest first, one a CSS px; since when acc gathers
     pass: new Map<number, Pass>(), // stream -> its sweep's pass and how long one takes
-    busy: new Float32Array(N), busyAt: new Float64Array(N), // per MHz: the busy share and when it was last counted
     fit: null as Fit | null,
     lanes: [] as Lane[], apart: '', // the lane rows and the difference's mean (once a second)
-    // per MHz, this frame's: how many adapters heard it within PAIR_MS (the first two of them: compared),
-    // the merged peak (within HEARD_MS)
-    cnt: new Uint8Array(N), a: new Int16Array(N), b: new Int16Array(N), peak: new Float32Array(N),
-    laneImg: null as ImageData | null, rowImg: null as ImageData | null, cellCol: new Uint32Array(N),
+    laneImg: null as ImageData | null, rowImg: null as ImageData | null,
     up: false, lost: 0, fatal: '', reloads: false, // the socket; when it went down; why it gave up (the app was updated); a reload is due
     raf: 0, drawn: 0, mean: false,
   });
   const [lanesMode, setLanesMode] = useState<'max' | 'mean'>(lanesParam);
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
-  const [ranges, setRanges] = useState<[number, number][]>([]);
+  const [ax, setAx] = useState(() => makeAxis([]));
   const [hover, setHover] = useState<number | null>(null);
   const [idle, setIdle] = useState(false);
   const [, setTick] = useState(0);
@@ -101,16 +107,40 @@ export function Overview() {
   const mainRef = useRef<HTMLElement>(null);
   const drag = useRef<{ j: number; y: number; base: Layout; now: Layout } | null>(null); // now: the layout dragged to
   const moved = useRef(Date.now());
-  const ax = useMemo(() => makeAxis(ranges), [ranges]);
-  const axis = useRef<Axis>(ax);
-  axis.current = ax;
+  const axis = useRef<Axis>(ax); // (setAxis changes both: the next row or frame may come before React draws)
   st.current.mean = lanesMode === 'mean';
 
   const station = (stream: number) => {
     const m = st.current.stations;
     let s = m.get(stream);
-    if (!s) m.set(stream, (s = newStation(stream, N)));
+    if (!s) m.set(stream, (s = newStation(stream, st.current.grid.n)));
     return s;
+  };
+  const kOf = (f: number) => Math.floor((f - st.current.grid.lo) / st.current.grid.cell); // the cell of f (MHz)
+  // the axis' ranges: what was heard moves to the cells of their grid. df: the bins of a row not taken in yet (Hz)
+  const setAxis = (ranges: [number, number][], df = 0) => {
+    const t = st.current, from = t.grid, bin = Math.max(df, ...shown(Date.now()).map((s) => s.df)) / 1e6;
+    const to = gridFor(ranges, bin, Math.min(FINE, wfRef.current?.width ?? FINE));
+    const moves = to.lo !== from.lo || to.n !== from.n || to.cell !== from.cell;
+    if (!moves && sameRanges(axis.current.ranges, ranges)) return;
+    if (moves) {
+      const nan = (v: Float32Array) => regrid(v, from, to, new Float32Array(to.n).fill(NaN) as Float32Array, true);
+      const row = (v: Float32Array) => {
+        const out = new Float32Array(2 * to.n).fill(NaN) as Float32Array;
+        regrid(v.subarray(0, from.n), from, to, out.subarray(0, to.n), true);
+        regrid(v.subarray(from.n), from, to, out.subarray(to.n), true);
+        return out;
+      };
+      for (const s of t.stations.values()) {
+        [s.val, s.prev, s.pk] = [nan(s.val), nan(s.prev), nan(s.pk)];
+        s.at = regrid(s.at, from, to, new Float64Array(to.n));
+      }
+      const { acc, busy, busyAt } = t;
+      Object.assign(t, perCell(to.n), { grid: to, acc: row(acc), rows: t.rows.map(row) });
+      regrid(busy, from, to, t.busy);
+      regrid(busyAt, from, to, t.busyAt);
+    }
+    setAx((axis.current = makeAxis(ranges, to.cell)));
   };
   // the adapters shown: those heard within HEARD_MS, by stream
   const shown = (now: number) => [...st.current.stations.values()].filter((s) => now - s.last < HEARD_MS).sort((a, b) => a.stream - b.stream);
@@ -122,7 +152,7 @@ export function Overview() {
   function cellPass(list: Station[], now: number) {
     const t = st.current;
     for (const f of axis.current.cells) {
-      const k = f - LO;
+      const k = kOf(f);
       let n = 0, pk = NaN;
       for (let i = 0; i < list.length; i++) {
         const s = list[i];
@@ -144,7 +174,12 @@ export function Overview() {
     const off = h.subscribe({
       slot: null,
       any: (r) => {
-        const s = station(r.slot), t = st.current, w = ingestRow(s, r, LO * 1e6, N, SMOOTH);
+        const s = station(r.slot), t = st.current;
+        if (t.grid !== WIDE) { // (a row outside a narrow grid: what it needs)
+          const c = (r.f0 + (r.df * r.bins) / 2) / 1e6, half = (EDGE * r.df * r.bins) / 1e6 - SLACK_MHZ;
+          setAxis(coverage([...axis.current.ranges, [c - half, c + half]]), r.df);
+        }
+        const { grid: { lo, n, cell }, acc } = t, w = ingestRow(s, r, lo * 1e6, n, SMOOTH, cell * 1e6);
         // a sweep's pass: how long one takes (its value holds that long in the waterfall)
         const ps = t.pass.get(r.slot) ?? newPass();
         t.pass.set(r.slot, ps);
@@ -153,8 +188,8 @@ export function Overview() {
         // (only the cells this row wrote: a notch or a cell between banks keeps another adapter's value)
         for (let k = w.k0; k <= w.k1; k++) {
           if (s.at[k] !== s.lastWhen || !Number.isFinite(s.val[k])) continue;
-          if (!(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
-          if (!(s.pk[k] <= t.acc[N + k])) t.acc[N + k] = s.pk[k];
+          if (!(s.val[k] <= acc[k])) acc[k] = s.val[k];
+          if (!(s.pk[k] <= acc[n + k])) acc[n + k] = s.pk[k];
         }
         requestDraw();
       },
@@ -205,23 +240,23 @@ export function Overview() {
   // once a second: the axis, the colours, the scale, the lane rows, the busy shares, the text
   useEffect(() => {
     const id = setInterval(() => {
-      const t = st.current, now = Date.now(), list = shown(now), cells = axis.current.cells;
+      const t = st.current, now = Date.now(), list = shown(now), { lo, n, cell } = t.grid;
       // the axis: what was heard within the waterfall's time, and the plan
       const spans: [number, number][] = [...t.plan];
       for (const s of t.stations.values()) {
         if (now - s.last > WIN_S * 1000) continue;
         for (const [ba, bb] of BANDS) { // (per band: one heard in two does not stretch either to its edge)
           let a = -1, b = -1;
-          for (let k = ba - LO; k < bb - LO; k++)
+          for (let k = Math.max(0, kOf(ba)); k < Math.min(n, kOf(bb)); k++)
             if (now - s.at[k] < WIN_S * 1000) {
               if (a < 0) a = k;
               b = k;
             }
-          if (a >= 0) spans.push([LO + a, LO + b + 1]);
+          if (a >= 0) spans.push([lo + a * cell, lo + (b + 1) * cell]);
         }
       }
-      const next = coverage(spans);
-      setRanges((r) => (sameRanges(r, next) ? r : next));
+      setAxis(coverage(spans));
+      const { cells } = axis.current;
       // colours by place, as the Fleet view's: its adapters (open, or heard), then the views'
       [...t.stations.values()]
         .filter((s) => s.open || s.last > 0)
@@ -232,7 +267,7 @@ export function Overview() {
       const vals: number[] = [];
       let top = -Infinity, overlap = false, sum = 0, cnt = 0;
       for (const f of cells) {
-        const k = f - LO, v = merged(list, k, now, HEARD_MS);
+        const k = kOf(f), v = merged(list, k, now, HEARD_MS);
         if (Number.isFinite(v)) vals.push(v);
         if (Number.isFinite(t.peak[k])) top = Math.max(top, t.peak[k]);
         if (t.cnt[k] > 1) {
@@ -250,20 +285,24 @@ export function Overview() {
       t.apart = cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : overlap ? 'not comparable' : '';
       // the busy shares: each MHz heard since it was last counted, busy if an adapter that heard it there
       // heard it BUSY_DB over its own floor (adapters' floors differ: gain, calibration, a gapped capture)
-      // (per band too: 2.4 GHz is far louder than 5 GHz, one floor over both made all of 2.4 GHz busy)
+      // (per band too: 2.4 GHz is far louder than 5 GHz, one floor over both made all of 2.4 GHz busy; a floor
+      // each 10 MHz)
       const band = (f: number) => BANDS.findIndex(([a, b]) => f >= a && f < b);
-      const floors = list.map((s) =>
-        BANDS.map((_, b) => {
-          const own: number[] = [];
-          for (const f of cells) if (band(f) === b && now - s.at[f - LO] < HEARD_MS && Number.isFinite(s.val[f - LO])) own.push(s.val[f - LO]);
-          return own.length > 10 ? own.sort((x, y) => x - y)[Math.floor(own.length * 0.2)] : NaN;
-        }),
-      );
+      const floorAt = (s: Station, c: number) => {
+        const own: number[] = [];
+        for (const f of cells) {
+          const k = kOf(f);
+          if (Math.abs(f - c) < FLOOR_MHZ && band(f) === band(c) && now - s.at[k] < HEARD_MS && Number.isFinite(s.val[k])) own.push(s.val[k]);
+        }
+        return own.length > 10 ? own.sort((x, y) => x - y)[Math.floor(own.length * 0.2)] : NaN;
+      };
+      let at = NaN, floors: number[] = [];
       for (const f of cells) {
-        const k = f - LO;
+        const k = kOf(f), c = Math.floor(f / 10) * 10 + 5;
+        if (c !== at) [at, floors] = [c, list.map((s) => floorAt(s, c))];
         let heard = false, ind = 0;
         list.forEach((s, i) => {
-          const fl = floors[i][band(f)];
+          const fl = floors[i];
           if (!Number.isFinite(fl) || now - s.at[k] >= 1000 || !Number.isFinite(s.val[k])) return;
           heard = true;
           if (s.val[k] > fl + BUSY_DB) ind = 1;
@@ -283,7 +322,7 @@ export function Overview() {
     const id = setInterval(() => {
       const t = st.current, c = wfRef.current, now = Date.now();
       if (!c) return;
-      const H = Math.max(1, c.clientHeight), rowMs = (WIN_S * 1000) / H;
+      const { n } = t.grid, H = Math.max(1, c.clientHeight), rowMs = (WIN_S * 1000) / H;
       if (!t.lastRow) t.lastRow = now;
       let added = 0;
       while (now - t.lastRow >= rowMs && added < H) {
@@ -294,14 +333,14 @@ export function Overview() {
         for (const s of shown(now)) {
           const hold = Math.min(30_000, Math.max(HOLD_MS, 2 * revisit(s) + rowMs));
           for (const f of axis.current.cells) {
-            const k = f - LO;
+            const k = kOf(f);
             if (!Number.isNaN(t.acc[k]) || now - s.at[k] >= hold || !Number.isFinite(s.val[k])) continue;
             if (!(s.val[k] <= t.acc[k])) t.acc[k] = s.val[k];
-            if (!(s.pk[k] <= t.acc[N + k])) t.acc[N + k] = s.pk[k];
+            if (!(s.pk[k] <= t.acc[n + k])) t.acc[n + k] = s.pk[k];
           }
         }
         t.rows.unshift(t.acc);
-        t.acc = (t.rows.length > H ? t.rows.pop()! : new Float32Array(2 * N)).fill(NaN);
+        t.acc = (t.rows.length > H ? t.rows.pop()! : new Float32Array(2 * n)).fill(NaN);
         t.lastRow += rowMs;
         added++;
       }
@@ -390,7 +429,7 @@ export function Overview() {
       const col = new Int32Array(w);
       for (let x = 0; x < w; x++) {
         const f = a.fAt((x + 0.5) / w);
-        col[x] = f == null ? -1 : clamp(f, a.partOf(f)!.a, a.partOf(f)!.b - 1) - LO;
+        col[x] = f == null ? -1 : kOf(f);
       }
       colCache.current = { w, ax: a, col };
     }
@@ -409,7 +448,7 @@ export function Overview() {
       [c.width, c.height] = [w, H * rd];
       all = true;
     }
-    const col = columns(w), lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40, half = t.mean ? 0 : N;
+    const col = columns(w), lo = t.fit?.dbMin ?? -100, hi = t.fit?.dbMax ?? -40, half = t.mean ? 0 : t.grid.n;
     const g = c.getContext('2d')!;
     // a row's pixels (its mean or its max half) into px from line y0, rh lines
     const put = (row: Float32Array | undefined, px: Uint32Array, y0: number, rh: number) => {
@@ -452,31 +491,31 @@ export function Overview() {
     for (const p of a.parts) c.fillRect(xOf(p.a), 0, xOf(p.b) - xOf(p.a), H);
     c.fillStyle = 'rgba(169,184,201,0.1)';
     for (let i = 0; i < a.cells.length; ) {
-      if (t.cnt[a.cells[i] - LO] < 2) {
+      if (t.cnt[kOf(a.cells[i])] < 2) {
         i++;
         continue;
       }
       let j = i;
-      while (j + 1 < a.cells.length && a.cells[j + 1] === a.cells[j] + 1 && t.cnt[a.cells[j + 1] - LO] > 1) j++;
-      c.fillRect(xOf(a.cells[i]), 0, xOf(a.cells[j] + 1) - xOf(a.cells[i]), H);
+      while (j + 1 < a.cells.length && a.cells[j + 1] === a.cells[j] + a.cell && t.cnt[kOf(a.cells[j + 1])] > 1) j++;
+      c.fillRect(xOf(a.cells[i]), 0, xOf(a.cells[j] + a.cell) - xOf(a.cells[i]), H);
       i = j + 1;
     }
     c.fillStyle = '#1d2733';
     for (const v of ticks(lo, hi)) c.fillRect(0, Math.round(yOf(v)), sp.width, Math.max(1, Math.round(d)));
-    // a line through each MHz cell's centre (a new stroke at a gap or a break)
+    // a line through each cell's centre (a new stroke at a gap or a break)
     const line = (val: (k: number) => number, colour: string, width: number) => {
       c.strokeStyle = colour;
       c.lineWidth = width * d;
       c.beginPath();
       let prev = NaN;
       for (const f of a.cells) {
-        const v = val(f - LO);
+        const v = val(kOf(f));
         if (!Number.isFinite(v)) {
           prev = NaN;
           continue;
         }
-        if (prev === f - 1) c.lineTo(xOf(f + 0.5), yOf(v));
-        else c.moveTo(xOf(f + 0.5), yOf(v));
+        if (prev === f - a.cell) c.lineTo(xOf(f + a.cell / 2), yOf(v));
+        else c.moveTo(xOf(f + a.cell / 2), yOf(v));
         prev = f;
       }
       c.stroke();
@@ -490,7 +529,7 @@ export function Overview() {
     px.fill(GAP);
     rows.forEach((r, ri) => {
       for (const f of a.cells) {
-        const k = f - LO;
+        const k = kOf(f);
         let p = NONE;
         if (r.kind === 'diff') {
           const a = list[t.a[k]], b = list[t.b[k]]; // (the first two heard there)
@@ -568,12 +607,17 @@ export function Overview() {
     (r.kind === 'all' ? 'all' : r.kind === 'diff' ? t.apart || 'difference' : nameOf(r.s) + pctOf(r.s)) + (i === 0 ? ` · ${lanesMode}` : '');
   const busiest = !list.length ? [] : [...CH24, ...CH5]
     .map((c) => ({ c, f: mhzOf(c) }))
-    // (a channel no adapter listens to any more keeps its last share: only those heard within HEARD_MS)
-    .filter(({ f }) => ax.partOf(f) && now - t.busyAt[f - LO] < HEARD_MS)
+    .filter(({ f }) => ax.partOf(f))
     .map(({ c, f }) => {
-      let s = 0;
-      for (let k = f - 9 - LO; k <= f + 9 - LO; k++) s += t.busy[k];
-      return { c, f, p: s / 19 };
+      // (only what was heard within HEARD_MS, and most of the channel: one no adapter listens to any more keeps its last share)
+      const k0 = Math.max(0, kOf(f - 9)), k1 = Math.min(t.grid.n, kOf(f + 10)), { cell } = t.grid;
+      let s = 0, cnt = 0;
+      for (let k = k0; k < k1; k++) {
+        if (now - t.busyAt[k] >= HEARD_MS) continue;
+        s += t.busy[k];
+        cnt++;
+      }
+      return { c, f, p: cnt * cell > 9.5 ? (s * cell) / 19 : 0 };
     })
     .filter((b) => b.p >= 0.05)
     .sort((a, b) => b.p - a.p)
@@ -582,13 +626,13 @@ export function Overview() {
   // the readout under the pointer
   let readout: { x: number; head: string; rows: [string, string, string][]; note: string } | null = null;
   if (hover != null && t.up && list.length) {
-    const k = hover - LO, ch = hover < 3000 ? CH24_ALL.find((c) => Math.abs(mhzOf(c) - hover) <= 2) : CH5.find((c) => Math.abs(mhzOf(c) - hover) <= 10);
+    const k = kOf(hover), ch = hover < 3000 ? CH24_ALL.find((c) => Math.abs(mhzOf(c) - hover) <= 2) : CH5.find((c) => Math.abs(mhzOf(c) - hover) <= 10);
     const fmt = (v: number) => (Number.isFinite(v) ? `${minus(Math.round(v))} dB` : '–');
     const [a, b] = list.filter((s) => now - s.at[k] < PAIR_MS && Number.isFinite(s.val[k])); // (as the difference lane)
     const g = list.find((s) => s.gapped && now - s.at[k] < HEARD_MS);
     readout = {
-      x: geo.off + ax.X(hover + 0.5) * plotW, // (the cell's centre, as the spectrum's line)
-      head: `${hover} MHz${ch ? ` · ch ${chName(ch)}` : ''}`,
+      x: geo.off + ax.X(hover + ax.cell / 2) * plotW, // (the cell's centre, as the spectrum's line)
+      head: `${+hover.toFixed(2)} MHz${ch ? ` · ch ${chName(ch)}` : ''}`,
       rows: [
         ...list.map((s): [string, string, string] => [nameOf(s), fmt(now - s.at[k] < HEARD_MS ? s.val[k] : NaN), colourOf(s)]),
         ['max', fmt(t.peak[k]), '#8d99a8'],
