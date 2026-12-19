@@ -268,6 +268,7 @@ The window needs at least 1280 × 720.
   seconds), so its rows are whole. Point at an area for its tools: move
   it up or down, and drag the dividers to size the areas (kept on this PC). Double-click or F: full
   screen. It changes nothing: the app runs the radios. Its waterfall starts when the page opens.
+  Where an MT7922 and another adapter overlap it says that their levels do not compare.
 - **Keyboard** (? shows the list): ←/→ tune 5 MHz (Shift 20), [ ] span, digits or Enter type a
   frequency, A / B select the view, Space Start/Stop, Ctrl+R record.
 - **Unplugged** while streaming: the view says so, keeps its picture and starts again by itself when

@@ -17,7 +17,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { RANGES } from './bands';
 import { bandOfChan, centre, chName } from './channels';
 import { diffPx, fadePx, heatPx } from './colormap';
-import { COLOURS, fitScale, ingestRow, merged, newStation, stationEvent, type Fit, type Station } from './fleetdata';
+import { COLOURS, fitScale, ingestRow, levelsCompare, merged, newPass, newStation, stationEvent, trackPass, type Fit, type Pass, type Station } from './fleetdata';
 import { Client } from './protocol';
 import { Hub, VIEWS } from './hub';
 import { BANDS, coverage, makeAxis, sameRanges, type Axis } from './ovaxis';
@@ -79,7 +79,7 @@ export function Overview() {
     // first, one a CSS px
     acc: new Float32Array(2 * N).fill(NaN) as Float32Array, lastRow: 0,
     rows: [] as Float32Array[],
-    pass: new Map<number, { pass: number; at: number; revisit: number }>(), // stream -> its sweep's pass, since when, how long one takes
+    pass: new Map<number, Pass>(), // stream -> its sweep's pass and how long one takes
     busy: new Float32Array(N), busyAt: new Float64Array(N), // per MHz: the busy share and when it was last counted
     fit: null as Fit | null,
     lanes: [] as Lane[], apart: '', // the lane rows and the difference's mean (once a second)
@@ -114,6 +114,8 @@ export function Overview() {
   };
   // the adapters shown: those heard within HEARD_MS, by stream
   const shown = (now: number) => [...st.current.stations.values()].filter((s) => now - s.last < HEARD_MS).sort((a, b) => a.stream - b.stream);
+  const revisit = (s: Station) => st.current.pass.get(s.stream)?.revisit ?? 0;
+  const sweeps = (s: Station, now: number) => s.sweeping || (revisit(s) > 0 && now - s.last < HOLD_MS);
   const colourOf = (s: Station) => st.current.colours.get(s.stream) ?? COLOURS[0];
 
   // this frame's per-MHz facts over the axis (into the reused arrays in st)
@@ -144,14 +146,9 @@ export function Overview() {
       any: (r) => {
         const s = station(r.slot), t = st.current, w = ingestRow(s, r, LO * 1e6, N, SMOOTH);
         // a sweep's pass: how long one takes (its value holds that long in the waterfall)
-        const ps = t.pass.get(r.slot) ?? { pass: -1, at: 0, revisit: 0 };
+        const ps = t.pass.get(r.slot) ?? newPass();
         t.pass.set(r.slot, ps);
-        if (r.step < 0) [ps.pass, ps.revisit] = [-1, 0]; // (not sweeping: its row is whole each time)
-        else if (r.pass !== ps.pass) {
-          const now = Date.now();
-          if (ps.pass >= 0) ps.revisit = ps.revisit ? 0.7 * ps.revisit + 0.3 * (now - ps.at) : now - ps.at;
-          [ps.pass, ps.at] = [r.pass, now];
-        }
+        trackPass(ps, r, Date.now());
         if (!w) return;
         // (only the cells this row wrote: a notch or a cell between banks keeps another adapter's value)
         for (let k = w.k0; k <= w.k1; k++) {
@@ -233,13 +230,14 @@ export function Overview() {
       // the scale (fitScale, as the Fleet view's), the lane rows and the difference's mean
       cellPass(list, now);
       const vals: number[] = [];
-      let top = -Infinity, overlap = false, sum = 0, cnt = 0;
+      let top = -Infinity, overlap = false, compare = true, sum = 0, cnt = 0;
       for (const f of cells) {
         const k = f - LO, v = merged(list, k, now, HEARD_MS);
         if (Number.isFinite(v)) vals.push(v);
         if (Number.isFinite(t.peak[k])) top = Math.max(top, t.peak[k]);
         if (t.cnt[k] > 1) {
           overlap = true;
+          compare &&= levelsCompare(list[t.a[k]], list[t.b[k]]);
           sum += list[t.a[k]].val[k] - list[t.b[k]].val[k];
           cnt++;
         }
@@ -248,7 +246,7 @@ export function Overview() {
       t.fit = fitScale(vals.sort((a, b) => a - b), top, t.fit, now);
       if (was && (was.dbMin !== t.fit.dbMin || was.dbMax !== t.fit.dbMax)) paintWaterfall(true);
       t.lanes = [...(list.length > 1 ? [{ kind: 'all' } as Lane] : []), ...list.map((s) => ({ kind: 'ad', s }) as Lane), ...(overlap ? [{ kind: 'diff' } as Lane] : [])];
-      t.apart = cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : '';
+      t.apart = !compare ? 'not comparable' : cnt ? `${Math.abs(sum / cnt).toFixed(1)} dB apart` : '';
       // the busy shares: each MHz heard since it was last counted, busy if an adapter that heard it there
       // heard it BUSY_DB over its own floor (adapters' floors differ: gain, calibration, a gapped capture)
       // (per band too: 2.4 GHz is far louder than 5 GHz, one floor over both made all of 2.4 GHz busy)
@@ -293,7 +291,7 @@ export function Overview() {
         // pass, and a node's link pausing a few seconds leaves no stripes; a stopped sweep's go after 30 s).
         // Every row added (a late tick adds two)
         for (const s of shown(now)) {
-          const rv = t.pass.get(s.stream)?.revisit ?? 0, hold = Math.min(30_000, Math.max(HOLD_MS, 2 * rv + rowMs));
+          const hold = Math.min(30_000, Math.max(HOLD_MS, 2 * revisit(s) + rowMs));
           for (const f of axis.current.cells) {
             const k = f - LO;
             if (!Number.isNaN(t.acc[k]) || now - s.at[k] >= hold || !Number.isFinite(s.val[k])) continue;
@@ -554,7 +552,7 @@ export function Overview() {
   const live = t.up && !t.fatal && (list.length > 0 || [...t.stations.values()].some((s) => s.open));
   const stalled = live && now - lastRow > STALL_MS;
   const status = t.fatal ? 'Updated' : !t.up ? 'No connection' : !live ? 'Not running'
-    : `${t.planOn ? 'Fleet' : list.some((s) => s.sweeping) ? 'Sweep' : 'Live'} · ${list.length} adapter${list.length === 1 ? '' : 's'}`;
+    : `${t.planOn ? 'Fleet' : list.some((s) => sweeps(s, now)) ? 'Sweep' : 'Live'} · ${list.length} adapter${list.length === 1 ? '' : 's'}`;
   const age = !t.up ? (t.lost ? `no data since ${hhmmss(t.lost)}` : '') : stalled ? (lastRow ? `no data for ${Math.round((now - lastRow) / 1000)} s` : 'no data yet') : '';
   const pxPerMHz = plotW * ax.sc;
   const chEm = (pxPerMHz * 20) / em, chs = CH5.filter((c, i) => ax.partOf(mhzOf(c)) && (chEm >= 2.2 || i % (chEm >= 1.1 ? 2 : chEm >= 0.55 ? 4 : 8) === 0));
@@ -594,12 +592,12 @@ export function Overview() {
         ['max', fmt(t.peak[k]), '#8d99a8'],
       ],
       note: [
-        a && b ? `${nameOf(a)} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${nameOf(b)} here.` : '',
+        a && b && !levelsCompare(a, b) ? 'An MT7922 and another receiver: their levels do not compare.' : a && b ? `${nameOf(a)} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${nameOf(b)} here.` : '',
         g ? `${nameOf(g)} hears${pctOf(g)} of the time (gapped).` : '',
       ].filter(Boolean).join(' '),
     };
   }
-  const sweepMarks = list.filter((s) => s.sweeping && now - s.last < 1500 && s.spanHi > s.spanLo);
+  const sweepMarks = list.filter((s) => sweeps(s, now) && now - s.last < 1500 && s.spanHi > s.spanLo);
 
   const onMove = (e: MouseEvent) => {
     const c = spRef.current;
