@@ -9,15 +9,14 @@ export const BREAK = 0.012; // the break between two parts: a share of the width
 const SNAP = 10; // an extent's ends go out to whole 10 MHz (the axis stays put while a sweep fills its range)
 
 // The cells the overview keeps what it hears in: n of `cell` MHz from lo up. All bands in 1 MHz cells; one narrow
-// part in finer ones (a power of two, up to FINE of them, none finer than a bin: bin, MHz).
+// part in finer ones (a power of two, at most `most` of them, none finer than a bin: bin, MHz).
 export type Grid = { lo: number; n: number; cell: number };
 export const WIDE: Grid = { lo: BANDS[0][0], n: BANDS[BANDS.length - 1][1] - BANDS[0][0], cell: 1 };
-const FINE = 800;
-export function gridFor(ranges: [number, number][], bin: number): Grid {
+export function gridFor(ranges: [number, number][], bin: number, most: number): Grid {
   if (ranges.length !== 1) return WIDE;
   const [a, b] = ranges[0];
   let cell = 1;
-  while ((2 * (b - a)) / cell <= FINE && cell / 2 >= bin) cell /= 2;
+  while ((2 * (b - a)) / cell <= most && cell / 2 >= bin) cell /= 2;
   return cell === 1 ? WIDE : { lo: a, n: (b - a) / cell, cell };
 }
 // Values of one grid on another, into out (a cell that covers none keeps its own): the highest of those a cell

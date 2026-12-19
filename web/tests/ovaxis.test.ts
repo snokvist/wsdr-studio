@@ -47,11 +47,12 @@ test('sameRanges', () => {
 });
 
 test('gridFor: finer cells over one narrow part, 1 MHz over more', () => {
-  assert.deepEqual(gridFor([[5230, 5270]], 0.0098), { lo: 5230, n: 640, cell: 1 / 16 });
-  assert.deepEqual(gridFor([[5230, 5270]], 0.078), { lo: 5230, n: 320, cell: 1 / 8 }); // (no finer than a bin)
-  assert.equal(gridFor([[5150, 5850]], 0.0098), WIDE);
-  assert.equal(gridFor([[5170, 5180], [5940, 5950]], 0.0049), WIDE);
-  assert.equal(gridFor([], 0), WIDE);
+  assert.deepEqual(gridFor([[5230, 5270]], 0.0098, 800), { lo: 5230, n: 640, cell: 1 / 16 });
+  assert.deepEqual(gridFor([[5230, 5270]], 0.078, 800), { lo: 5230, n: 320, cell: 1 / 8 }); // (no finer than a bin)
+  assert.deepEqual(gridFor([[5230, 5270]], 0.0098, 525), { lo: 5230, n: 320, cell: 1 / 8 }); // (a small window)
+  assert.equal(gridFor([[5150, 5850]], 0.0098, 800), WIDE);
+  assert.equal(gridFor([[5170, 5180], [5940, 5950]], 0.0049, 800), WIDE);
+  assert.equal(gridFor([], 0, 800), WIDE);
 });
 
 test('regrid: to wider and finer cells: the highest of those covered, or their mean power', () => {
