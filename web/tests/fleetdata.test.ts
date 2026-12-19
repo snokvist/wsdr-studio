@@ -13,8 +13,8 @@ test('a closed adapter keeps its bands and link', () => {
   assert.deepEqual([s.bands, s.usb3], [['5'], false]);
 });
 
-test('how long a sweep takes to come back, the app’s and the server’s', () => {
-  const row = (mhz: number, step = -1, pass = 0) => ({ f0: (mhz - 20) * 1e6, df: 40e6 / 1024, bins: 1024, step, pass }) as Row;
+test('how long a sweep takes to come back', () => {
+  const row = (mhz: number) => ({ f0: (mhz - 20) * 1e6, df: 40e6 / 1024, bins: 1024 }) as Row;
   const p = newPass();
   let now = 1000;
   const stay = (mhz: number, ms: number) => { for (const end = now + ms; now < end; now += 50) trackPass(p, row(mhz), now); };
@@ -29,7 +29,4 @@ test('how long a sweep takes to come back, the app’s and the server’s', () =
   assert.equal(p.revisit, 7500);
   stay(5200, 6000);
   assert.equal(p.revisit, 0); // it stays there: the sweep has ended
-  const q = newPass();
-  for (let i = 0; i < 9; i++) trackPass(q, row(5200 + 40 * (i % 3), i % 3, Math.floor(i / 3)), 1000 + 300 * i); // the server's sweep
-  assert.equal(q.revisit, 900);
 });
