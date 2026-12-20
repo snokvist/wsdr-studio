@@ -15,6 +15,9 @@ const minus = (v: number, digits = 0) => {
   return Number(s) === 0 ? s.replace('-', '') : s.replace('-', '−');
 };
 const lo = (v: LookView) => v.centre - v.fs / 2, hi = (v: LookView) => v.centre + v.fs / 2;
+// what a view is called: 'view A', or the Fleet adapter's name; short: 'A'
+const short = (v: LookView) => v.name ?? SLOT_NAME[v.slot];
+const called = (v: LookView, cap = false) => v.name ?? `${cap ? 'V' : 'v'}iew ${SLOT_NAME[v.slot]}`;
 const edges = (v: LookView) => `${mhz(lo(v), 0)}–${mhz(hi(v), 0)}`;
 // hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a view's span
 const inSpan = (v: LookView, k: number) => lo(v) <= (2400 + k) * 1e6 && (2400.8 + k) * 1e6 <= hi(v);
@@ -63,18 +66,24 @@ export function ElrsPanel(p: LookPanelProps) {
 
   // the views that run, those on 2.4 GHz, and those searched (a continuous 20, 40 or 80 MHz span)
   const open = p.views.filter((v) => v.open), on24 = open.filter((v) => v.centre < 3.7e9);
-  const heard = on24.filter((v) => searched('elrs', v.fs, v.gapped));
+  const heard = on24.filter((v) => !v.sweeping && searched('elrs', v.fs, v.gapped));
   const cells = Array.from({ length: 80 }, (_, k) => heard.some((v) => inSpan(v, k)));
   const covered = cells.filter(Boolean).length;
   const count = (v: LookView) => cells.filter((_, k) => inSpan(v, k)).length;
-  const names = heard.map((v) => SLOT_NAME[v.slot]).join(' and ');
+  const names = p.fleet && heard.length > 1 ? `${heard.length} adapters` : heard.map(short).join(' and ');
   // (Compare: both views on one span: one bracket under the strip, not two on top of each other)
-  const sameSpan = heard.length > 1 && heard.every((v) => v.centre === heard[0].centre && v.fs === heard[0].fs);
+  const spans = heard.filter((v, i) => heard.findIndex((o) => o.centre === v.centre && o.fs === v.fs) === i);
+  const sameSpan = heard.length > 1 && spans.length === 1;
   const out = cells.flatMap((inside, k) => (inside ? [] : [(2400.4 + k).toFixed(1)]));
   const outside = out.length && out.length <= 4 ? ` Outside ${heard.length > 1 ? 'them' : 'it'}: ${out.join(' and ')} MHz.` : '';
+  // the Fleet's: there is no sidebar for its adapters, so the panel tunes them, over as much of the band as they
+  // have, or when one is where it hears nothing
+  const spread = p.fleet && p.tune && open.length && (covered < (p.extend ? 78 : 40) || heard.length < open.length) ? (
+    <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>{p.extend ? 'Tune them to 2422 and 2462 MHz' : 'Tune it to 2442 MHz'}</button>
+  ) : null;
   const [dot, state] = links.length
     ? links.every((l) => l.lost) ? (heard.length ? ['dot warn', 'no packets'] : ['dot', open.length ? 'not listening' : 'stopped']) : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
-    : ['dot', !open.length ? 'stopped' : !on24.length ? 'not on 2.4 GHz' : !heard.length ? 'span not searched' : 'searching…'];
+    : ['dot', !open.length ? (p.fleet ? 'no adapter' : 'stopped') : open.every((v) => v.sweeping) ? 'sweeping' : !on24.length ? 'not on 2.4 GHz' : !heard.length ? 'span not searched' : 'searching…'];
   const head = (
     <div className="dock-head">
       <h2>ELRS</h2>
@@ -92,7 +101,17 @@ export function ElrsPanel(p: LookPanelProps) {
     return (
       <>
         {head}
-        {!open.length ? (
+        {!open.length && p.fleet ? (
+          <div className="card" role="status">
+            <h2>No adapter listens</h2>
+            <p>Switch ELRS on for one or more adapters in the Fleet’s table. It is there for those that receive 2.4 GHz and carry 20 MHz or more without gaps. Two with 40 MHz have the whole band; two on the same span miss less.</p>
+          </div>
+        ) : open.length > 0 && open.every((v) => v.sweeping) ? (
+          <div className="card" role="status">
+            <h2>{called(open[0], true)} is sweeping</h2>
+            <p>ELRS needs adapters that stay on one span. Take them out of the plan (out in the Fleet’s table, then apply).</p>
+          </div>
+        ) : !open.length ? (
           <div className="card" role="status">
             <h2>Stopped</h2>
             <p>ELRS links are looked for while a view runs. Press ▶ Start in the view’s header.</p>
@@ -101,28 +120,31 @@ export function ElrsPanel(p: LookPanelProps) {
           <div className="card" role="status">
             <h2>ELRS is on 2.4 GHz</h2>
             <p>
-              {open.map((v) => `View ${SLOT_NAME[v.slot]} is at ${mhz(v.centre, 0)} MHz`).join(', ')}. ELRS links hop over 2400–2480 MHz, so there is
+              {open.map((v) => `${called(v, true)} is at ${mhz(v.centre, 0)} MHz`).join(', ')}. ELRS links hop over 2400–2480 MHz, so there is
               nothing to find here.
             </p>
             {a && !a.bands.includes('2.4') ? (
               <p>View A’s adapter receives 5 GHz only: it cannot be tuned there.</p>
             ) : (
-              <button onClick={() => p.tune(p.extend ? 2422e6 : 2442e6)}>Tune A to {p.extend ? 2422 : 2442} MHz</button>
+              spread ?? (!p.fleet && <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>Tune A to {p.extend ? 2422 : 2442} MHz</button>)
             )}
           </div>
         ) : (
           <div className="card" role="status">
             <h2>ELRS needs a continuous 20, 40 or 80 MHz span</h2>
             <p>
-              {on24.map((v) => `View ${SLOT_NAME[v.slot]} shows ${spanLabel(v.fs)}${v.gapped ? ', gapped' : ''}`).join(', ')}. A link is found by its hops
-              across the band, in a span without gaps: pick 40 MHz in the sidebar’s Span list, or 80 MHz on an MT7922.
+              {on24.map((v) => `${called(v, true)} shows ${spanLabel(v.fs)}${v.gapped ? ', gapped' : ''}`).join(', ')}. A link is found by its hops
+              across the band, in a span without gaps{p.fleet ? '.' : ': pick 40 MHz in the sidebar’s Span list, or 80 MHz on an MT7922.'}
             </p>
+            {spread}
           </div>
         )}
-        <span className="note">
-          One adapter at 2442 MHz with a 40 MHz span has 40 of the 80 hop channels. An MT7922 there with an 80 MHz span has 78, as have two adapters
-          in Two views › Extend, A 2422 and B 2462 MHz.
-        </span>
+        {!p.fleet && (
+          <span className="note">
+            One adapter at 2442 MHz with a 40 MHz span has 40 of the 80 hop channels. An MT7922 there with an 80 MHz span has 78, as have two adapters
+            in Two views › Extend, A 2422 and B 2462 MHz.
+          </span>
+        )}
       </>
     );
 
@@ -199,7 +221,7 @@ export function ElrsPanel(p: LookPanelProps) {
             ) : (
               // (no view listens for ELRS: the link may well be there)
               <span className="note" role="status">
-                {open.length ? 'No view is listening for ELRS now' : 'Stopped'}: the link was last heard {sel.quiet.toFixed(0)} s ago. Its last values stay,
+                {open.length || p.fleet ? `No ${p.fleet ? 'adapter' : 'view'} is listening for ELRS now` : 'Stopped'}: the link was last heard {sel.quiet.toFixed(0)} s ago. Its last values stay,
                 dimmed; it leaves the list after a minute.
               </span>
             ))}
@@ -342,7 +364,7 @@ export function ElrsPanel(p: LookPanelProps) {
       ) : (
         <section className="sbgroup">
           <h3>
-            Listening<small>{heard.map((v) => `view ${SLOT_NAME[v.slot]} · ${spanLabel(v.fs)} span`).join(', ')}</small>
+            Listening<small>{heard.map((v) => `${called(v)} · ${spanLabel(v.fs)} span`).join(', ')}</small>
           </h3>
           <span className="note">
             On {[...new Set(heard.map(edges))].join(' and ')} MHz: {covered} of the 80 hop channels. Switch the transmitter on; its link appears here when the hop
@@ -353,7 +375,7 @@ export function ElrsPanel(p: LookPanelProps) {
       )}
       <section className="sbgroup">
         <h3>
-          Hops<small>{heard.length > 1 ? (sameSpan ? 'two adapters · the same span' : 'two adapters') : heard.length ? 'one adapter' : ''}</small>
+          Hops<small>{heard.length > 1 ? `${heard.length === 2 ? 'two' : heard.length} adapters${sameSpan ? ' · the same span' : ''}` : heard.length ? 'one adapter' : ''}</small>
         </h3>
         <div>
           <div className={`hops${dim}`} role="img" aria-label={`Hop channels 2400 to 2480 MHz: ${covered} of 80 inside the adapters’ spans`}>
@@ -363,11 +385,12 @@ export function ElrsPanel(p: LookPanelProps) {
             })}
           </div>
           <div className="hopspans">
-            {(sameSpan ? heard.slice(0, 1) : heard).map((v) => {
+            {spans.length < 3 && spans.map((v, i) => { // (more would lie on top of each other)
+              const on = heard.filter((o) => o.centre === v.centre && o.fs === v.fs).length;
               const x0 = Math.max(0, (lo(v) / 1e6 - 2400) / 80), x1 = Math.min(1, (hi(v) / 1e6 - 2400) / 80);
               return (
-                <span key={v.slot} className={`s${v.slot}`} style={{ left: `${100 * x0}%`, width: `${100 * (x1 - x0)}%` }}>
-                  {sameSpan ? names : SLOT_NAME[v.slot]} · {edges(v)}
+                <span key={v.slot} className={`s${p.fleet ? i : v.slot}`} style={{ left: `${100 * x0}%`, width: `${100 * (x1 - x0)}%` }}>
+                  {on < 2 ? short(v) : p.fleet ? `${on} adapters` : names} · {edges(v)}
                 </span>
               );
             })}
@@ -384,13 +407,19 @@ export function ElrsPanel(p: LookPanelProps) {
           {lost
             ? 'The channels it was last seen on.'
             : !heard.length
-              ? 'No view is listening on 2.4 GHz now.'
+              ? `No ${p.fleet ? 'adapter' : 'view'} is listening on 2.4 GHz now.`
               : sameSpan
-                ? `${covered} of 80 channels are inside the span both views share (Compare). For the whole band: Two views › Extend, A 2422 and B 2462 MHz.`
+                ? `${covered} of 80 channels are inside the span ${p.fleet ? 'the adapters share.' : 'both views share (Compare). For the whole band: Two views › Extend, A 2422 and B 2462 MHz.'}`
                 : heard.length > 1
-                  ? `${covered} of 80 channels are inside the two spans: ${heard.map((v) => `${SLOT_NAME[v.slot]} ${count(v)}`).join(', ')}.${outside}`
-                : `${covered} of 80 channels are inside ${names}’s span${covered === 40 ? ', so half the hops are missed' : ''}.${outside || ' A second adapter sees the rest: Two views › Extend, A 2422 and B 2462 MHz.'}`}
+                  ? `${covered} of 80 channels are inside the ${heard.length === 2 ? 'two ' : ''}spans: ${heard.map((v) => `${short(v)} ${count(v)}`).join(', ')}.${outside}`
+                : `${covered} of 80 channels are inside ${names}’s span${covered === 40 ? ', so half the hops are missed' : ''}.${outside || (p.fleet ? ' A second adapter in the Fleet can take the rest.' : ' A second adapter sees the rest: Two views › Extend, A 2422 and B 2462 MHz.')}`}
         </span>
+        {heard.length > 0 && spread}
+        {heard.filter((v) => (v.skipped ?? 0) > 1).map((v) => (
+          <span key={v.slot} className="note warn">
+            {called(v, true)} skips {v.skipped} % of its samples: its computer cannot keep up, so it misses packets that were on the air.
+          </span>
+        ))}
       </section>
     </>
   );

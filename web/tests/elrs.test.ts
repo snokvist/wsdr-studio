@@ -304,3 +304,19 @@ test('telemetry through the store: two streams, each with half the packets', () 
   v.add(0, ev(T0 + 1.4, []), 1400);
   assert.equal(v.links(1401)[0].tlm.battery!.volts, 11);
 });
+
+test('any number of streams: each packet once, from the stronger copy, when all have passed it', () => {
+  const s = new ElrsStore(), got: ElrsPacket[] = [];
+  s.listen((p) => got.push(...p));
+  const raw = (t: number, mhz: number, db: number): ElrsRaw => [t, t, mhz, 0x1234, 50, 0, db, 10800, 1, 2, 3, 4, 0];
+  const add = (slot: number, t_utc: number, nowMs: number, ...packets: ElrsRaw[]) => s.add(slot, { t_utc, channels: 40, packets, missed: [0, 0] }, nowMs);
+  for (const slot of [0, 2, 5]) add(slot, 99.9, -100);
+  add(0, 100.05, 0, raw(100, 2410.4, 10));
+  add(2, 100.05, 1, raw(100.0005, 2410.4, 20), raw(100.02, 2450.4, 5));
+  add(5, 100.05, 2, raw(99.9996, 2410.4, 15));
+  add(0, 100.2, 200);
+  add(2, 100.2, 201);
+  assert.equal(got.length, 0); // (stream 5 may still have a better copy)
+  add(5, 100.2, 202);
+  assert.deepEqual(got.map((p) => [p.slot, p.mhz, p.db]), [[2, 2410.4, 20], [2, 2450.4, 5]]);
+});

@@ -17,7 +17,7 @@ import { BandView, PairBar, type FleetKeys, type Pairing } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import { ElrsStore, seedOfPhrase } from './look/elrs';
-import { LOOKS, lookIn } from './look/index';
+import { LOOKS, lookIn, type Listen } from './look/index';
 import type { Look } from './protocol';
 import {
   FFTS, LOCKED, SLOT_NAME, bandOf, bandsOf, baseName, bytes, contMsps, devKey, gappedPct, isDual, loadPrefs, rateOf, savePrefs, searched, snap, spanLabel, tuneTop, type DualMode, type Locks, type Mode, type Prefs, type Scale,
@@ -121,7 +121,8 @@ export default function App() {
   const inBand = mode === 'band';
   const sel = inMap ? mapSlot : dual ? selSlot : 0;
   const look = lookIn(mode, prefs.look); // what is looked for now (the mode may leave the switch's choice out)
-  const now = useRef({ mode, locks, views, look });
+  const [listen, setListen] = useState<Listen | null>(null); // the Fleet's adapters that are searched
+  const now = useRef({ mode, locks, views, look, listen });
   const [pairing, setPairing] = useState<Pairing | null>(null); // a node asking to join: PairBar, in every mode
   // Look for ELRS: the links in views A and B's "elrs" events (the panel shows them, the waterfalls mark their
   // packets), and the user's binding phrase: kept here only, in memory (never in the preferences, a log or a
@@ -135,6 +136,8 @@ export default function App() {
   useEffect(() => {
     if (look !== 'elrs') elrs.clear(); // (the links of an earlier search are not this one's)
   }, [look, elrs]);
+  const heardOn = inBand ? listen?.views.map((v) => v.stream).join() ?? '' : null;
+  useEffect(() => elrs.clear(), [heardOn, elrs]); // (nor are other adapters')
 
   useEffect(() => {
     hub.start();
@@ -145,7 +148,10 @@ export default function App() {
         else if (e.type === 'pairing') setPairing(e);
         else if (e.type === 'caps' && e.slot !== undefined)
           setOpenKey((k) => k.map((x, i) => (i === e.slot ? (e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : null) : x)));
-        else if (e.type === 'elrs' && e.slot < SLOT_NAME.length && now.current.look === 'elrs') elrs.add(e.slot, e, performance.now()); // (the fleet's streams: not the views')
+        else if (e.type === 'elrs' && now.current.look === 'elrs') {
+          const slot = e.slot < SLOT_NAME.length ? e.slot : now.current.listen?.views.findIndex((v) => v.stream === e.slot) ?? -1; // (a view's, or the Fleet's)
+          if (slot >= 0) elrs.add(slot, e, performance.now());
+        }
         else if (e.type === 'recorded' && e.slot !== undefined && e.slot < SLOT_NAME.length && (!handles.current[e.slot] || leaving.current > 0))
           // a view that is not shown (it was stopped on leaving the two-view modes): its note goes to one that is
           handles.current.find((h, i) => h && i !== e.slot)?.notice(`View ${SLOT_NAME[e.slot]}'s recording saved: ${baseName(e.file)} · ${bytes(e.bytes)}`);
@@ -262,7 +268,7 @@ export default function App() {
   }, []);
   // the latest state and functions for those callbacks, after every render
   useEffect(() => {
-    now.current = { mode, locks, views, look };
+    now.current = { mode, locks, views, look, listen };
     fwd.current = forward;
     autoFit.current = fit;
   });
@@ -631,10 +637,12 @@ export default function App() {
   const panoNote = views.some((v) => v?.open) ? null : 'Stopped. Press ▶ Start in a view’s header.';
   // Look for: the options a mode leaves out (Seg greys them out, with why), and the family's panel, if it has one
   const lookOff: Partial<Record<Look, string>> =
-    inMap || inBand
-      ? Object.fromEntries(LOOKS.map((l) => [l.id, `Signals are looked for in Single and Two views, not in ${inMap ? 'the Sweep' : 'the Fleet'}`]))
-      : mode === 'panorama'
-        ? Object.fromEntries(LOOKS.filter((l) => l.id !== 'off' && l.id !== 'elrs').map((l) => [l.id, 'Not in Extend: its stitched picture marks ELRS only (Single and Compare mark these)']))
+    inMap
+      ? Object.fromEntries(LOOKS.map((l) => [l.id, 'Signals are looked for in Single, Two views and the Fleet, not in the Sweep']))
+      : mode === 'panorama' || inBand
+        ? Object.fromEntries(LOOKS.filter((l) => l.id !== 'off' && l.id !== 'elrs').map((l) => [l.id, inBand
+            ? 'Not in the Fleet: it looks for ELRS only'
+            : 'Not in Extend: its stitched picture marks ELRS only (Single and Compare mark these)']))
         : {};
   const Dock = LOOKS.find((l) => l.id === look)?.Panel;
   const selSpan = views[sel];
@@ -876,7 +884,7 @@ export default function App() {
                 </div>
               </section>
               {/* Look for (the top bar): a span it cannot search, else the Wi-Fi marks' colours */}
-              {look !== 'off' && (notSearched || look === 'all' || look === 'wifi') && (
+              {look !== 'off' && !inBand && (notSearched || look === 'all' || look === 'wifi') && (
                 <section className="sbgroup" aria-label="Look for">
                   <h3>
                     Look for<small>{LOOKS.find((l) => l.id === look)?.label}</small>
@@ -955,7 +963,8 @@ export default function App() {
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}
                 toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })}
                 devices={devices} fleetLocal={prefs.fleetLocal}
-                updateFleetLocal={(f) => updatePrefs((old) => ({ fleetLocal: f(old.fleetLocal) }))} />
+                updateFleetLocal={(f) => updatePrefs((old) => ({ fleetLocal: f(old.fleetLocal) }))} look={look} setListen={setListen}
+                ears={prefs.fleetEars} setEars={(x) => updatePrefs({ fleetEars: x })} />
             )}
             {inMap && (
               <SpectralMap
@@ -1017,13 +1026,14 @@ export default function App() {
         {Dock && (
           <aside className="dock" aria-label="What Look for found">
             <Dock
-              views={views.flatMap((v, i) =>
+              views={inBand ? listen?.views ?? [] : views.flatMap((v, i) =>
                 v && (i === 0 || dual)
                   ? [{ slot: i, centre: v.centre, fs: v.fsNow, open: v.open, gapped: v.gapped, bands: bandsOf(devices.find((d) => devKey(d) === v.selKey)) }]
                   : [],
               )}
-              extend={mode === 'panorama'}
-              tune={(f) => (views[0]?.locked ? handles.current[0]?.notice(LOCKED) : handles.current[0]?.tune(f))}
+              extend={mode === 'panorama' || (inBand && (listen?.views.length ?? 0) > 1)}
+              fleet={inBand}
+              tune={inBand ? listen?.tune : (f) => (views[0]?.locked ? handles.current[0]?.notice(LOCKED) : handles.current[0]?.tune(f))}
               elrs={elrs}
               phrase={phrase}
               setPhrase={setPhrase}

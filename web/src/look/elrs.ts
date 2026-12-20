@@ -189,13 +189,14 @@ type Stream = { tUtc: number; at: number; ev: { tUtc: number; n: [number, number
 // (rd: its telemetry's reader; read: the last packet that went to it)
 type State = Pick<ElrsLink, 'id' | 'rate' | 'colour' | 'sticks' | 'arm' | 'sw' | 'us'> & { last: number; rd: TelemetryReader; read: number };
 
-// The links in the events of streams 0 and 1 (views A and B). All link timing is on the events' UTC clock;
-// nowMs (any steady clock, the same in every call) only tells how long ago a stream's last event came.
+// The links in the events of the streams that listen: views A and B (0 and 1), or any number of the Fleet's adapters.
+// All link timing is on the events' UTC clock; nowMs (any steady clock, the same in every call) only tells how long ago
+// a stream's last event came.
 export class ElrsStore {
   private seed: number | null = null;
-  private streams: Stream[] = [];
+  private streams = new Map<number, Stream>(); // by slot, from its first event on
   private pk: ElrsPacket[] = [];   // the links' packets, merged: each link's last 5 s
-  private wait: ElrsPacket[] = []; // ... those the other stream's copy may still replace: not handed out yet
+  private wait: ElrsPacket[] = []; // ... those another stream's copy may still replace: not handed out yet
   private byId = new Map<number, State>();
   private subs = new Set<(p: ElrsPacket[]) => void>();
 
@@ -205,7 +206,7 @@ export class ElrsStore {
 
   // Forget the links (another look, or a mode that looks for nothing)
   clear() {
-    this.streams = [0, 1].map(() => ({ tUtc: 0, at: -Infinity, ev: [] }));
+    this.streams.clear();
     this.pk = [];
     this.wait = [];
     this.byId.clear();
@@ -230,20 +231,20 @@ export class ElrsStore {
   // The streams' clock: how far the scanning has got (the slower of the streams that deliver); with none
   // delivering (stopped) it runs on by the caller's clock, so the links are lost and then go.
   private clock(nowMs: number) {
-    const live = this.streams.filter((s) => nowMs - s.at < SILENT_MS);
+    const all = [...this.streams.values()], live = all.filter((s) => nowMs - s.at < SILENT_MS);
     if (live.length) return Math.min(...live.map((s) => s.tUtc));
-    return Math.max(0, ...this.streams.filter((s) => Number.isFinite(s.at)).map((s) => s.tUtc + (nowMs - s.at) / 1000));
+    return Math.max(0, ...all.map((s) => s.tUtc + (nowMs - s.at) / 1000));
   }
 
   private prune(now: number) {
     for (const [id, l] of this.byId) if (now - l.last > GONE) this.byId.delete(id);
     this.pk = this.pk.filter((p) => p.tUtc >= (this.byId.get(p.id)?.last ?? Infinity) - HOPS);
-    for (const s of this.streams) s.ev = s.ev.filter((e) => e.tUtc > now - 2);
+    for (const s of this.streams.values()) s.ev = s.ev.filter((e) => e.tUtc > now - 2);
   }
 
   add(slot: number, e: ElrsEvent, nowMs: number) {
-    const s = this.streams[slot];
-    if (!s) return;
+    let s = this.streams.get(slot);
+    if (!s) this.streams.set(slot, (s = { tUtc: 0, at: -Infinity, ev: [] }));
     s.tUtc = e.t_utc;
     s.at = nowMs;
     const n: [number, number] = [0, 0];
@@ -291,8 +292,8 @@ export class ElrsStore {
     s.ev.push({ tUtc: e.t_utc, n, missed: e.missed });
     const done: ElrsPacket[] = [], wait: ElrsPacket[] = [];
     for (const p of this.wait) {
-      const o = this.streams[p.slot ^ 1];
-      (nowMs - o.at > SILENT_MS || o.tUtc >= p.tUtc + SETTLE ? done : wait).push(p);
+      const passed = [...this.streams].every(([k, o]) => k === p.slot || nowMs - o.at > SILENT_MS || o.tUtc >= p.tUtc + SETTLE);
+      (passed ? done : wait).push(p);
     }
     this.wait = wait;
     this.prune(this.clock(nowMs));
@@ -326,7 +327,7 @@ export class ElrsStore {
       }
       const r = l.rate === 50 ? 0 : 1;
       let got = 0, missed = 0;
-      for (const s of this.streams)
+      for (const s of this.streams.values())
         for (const e of s.ev) {
           got += e.n[r];
           missed += e.missed[r];

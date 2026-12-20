@@ -1121,10 +1121,13 @@ int main(int argc, char **argv) {
           auto devs = scan_devices();
           net::post(io, [&, devs = std::move(devs)] { lend_open(devs); });
         });
-    } else if (now - hub_seen > std::chrono::seconds(30)) {
+    } else {
       for (const auto &[i, e] : engs)
-        if (i >= kSlots && e->state() != "closed")
-          e->submit({{"cmd", "close"}}, nullptr);
+        if (i >= kSlots && e->state() != "closed") {
+          e->submit({{"cmd", "dsp"}, {"look", "off"}}, nullptr); // (nobody reads what it finds)
+          if (now - hub_seen > std::chrono::seconds(30))
+            e->submit({{"cmd", "close"}}, nullptr);
+        }
     }
     lend_timer.expires_after(std::chrono::seconds(3));
     lend_timer.async_wait([&](const boost::system::error_code &ec) {

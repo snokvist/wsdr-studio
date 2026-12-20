@@ -77,8 +77,18 @@ A node sends spectrum rows, not samples. To leave room for several adapters on a
 share of the samples of a continuous span: 1 in 8 at 80 MS/s, 1 in 4 at 40, 1 in 2 at 20, all from 10 down. Average
 levels are the same; the peak trace of noise reads about 0.5 to 1.5 dB lower, and a burst shorter than about 1 ms (2 ms
 with an FFT of 16384) can fall between. **Full receive** on the adapter's line in Fleet uses every sample instead, until
-the node restarts; a small board may then not keep up with two adapters at 40 MS/s. Looking for signals
-(Wi-Fi frames and the rest) is off unless asked for.
+the node restarts; a small board may then not keep up with two adapters at 40 MS/s.
+
+With **Look for: ELRS** in Fleet, adapters that stay on 2.4 GHz are searched for ExpressLRS links. They get every sample: the
+share above is the picture's only. The **ELRS** switch on an adapter's line in Fleet says whether it listens; it is there for
+those that carry 20 MHz or more without gaps (USB 3, or a PCIe card). Each node decodes its own and sends the packets'
+contents (sticks, switches, telemetry), not samples. The ELRS panel merges them, each packet once: adapters on different
+spans cover more of the band (two 40 MHz spans at 2422 and 2462 MHz have 78 of the 80 hop channels), and adapters on the
+same span miss less.
+
+- A small board has room for one listening adapter at 40 MS/s. The panel says when one skips samples.
+- The hosts' clocks must agree within about 2 ms (NTP). 50 ms apart, a link between two hosts loses a fifth of its packets
+  in the panel; some seconds apart, nearly all.
 
 ## When it does not join
 

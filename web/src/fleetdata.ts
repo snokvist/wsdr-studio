@@ -9,7 +9,7 @@
 // agree) with the adapter's fixed gain taken off: dB per MHz at the input, comparable between adapters to
 // within their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
 import type { Band } from './channels';
-import type { Row } from './protocol';
+import type { Look, Rate, Row } from './protocol';
 import { chipNotchHalf, jaguar3, mtCard, rateOf } from './util';
 
 export const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
@@ -41,6 +41,12 @@ export type Station = {
   df: number; // its last row's bin width (Hz; 0: none yet)
   gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
   cu: boolean; usb3: boolean; shipUs: number; // 8822C / 8822E (a centre notch in its gapped spans); its link (caps)
+  look?: Look; // what its samples are searched for (settings)
+  centre: number; // its span's centre now (Hz; 0 unknown)
+  searchable: boolean; // it carries a span that Look for can search: 20 MHz or more without gaps (caps)
+  // % of its banks its host had no time for, smoothed over some seconds; and the totals it is made of: the search's
+  // (elrs event; undefined: none yet), and at the last status the banks and those lost
+  skipped: number; dropped?: number; was: { banks: number; lost: number } | null;
   light?: boolean; // its rows come from a share of the samples (settings; undefined: it can't be changed)
   gapped: boolean; // its last row was a gapped capture (takes its span in short slices)
   spanLo: number; spanHi: number; // where its last row's kept part is (Hz): where a sweep is now
@@ -51,7 +57,7 @@ export function newStation(stream: number, n: number): Station {
     stream, label: `stream ${stream}`, name: `#${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], mt: 0,
     val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0,
     rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN),
-    run: '', runAt: 0, fs: 0, df: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
+    run: '', runAt: 0, fs: 0, df: 0, centre: 0, searchable: false, skipped: 0, was: null, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
   };
 }
 
@@ -182,6 +188,7 @@ export function stationEvent(s: Station, e: any) {
       s.cu = jaguar3(e.chip ?? '');
       s.usb3 = !!e.superspeed;
       s.shipUs = e.ship_us ?? 0;
+      s.searchable = (e.rates ?? []).some((r: Rate) => r.fs >= 20e6 && !r.gapped);
     }
     // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
     const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
@@ -190,15 +197,27 @@ export function stationEvent(s: Station, e: any) {
     s.detail = e.open ? [e.mac, !e.node && e.bus >= 0 ? `bus ${e.bus}` : '', `stream ${e.slot}`].filter(Boolean).join(' · ') : e.detached ? 'not on any node now' : 'no adapter open';
   } else if (e.type === 'settings') {
     s.light = e.dsp?.light;
+    s.look = e.dsp?.look;
     if (!e.rx) return;
     s.gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
     s.gainSet = e.rx.agc ? 'AGC' : `${e.rx.gain_db ?? 0} dB`;
     if (typeof e.rx.rate_sel === 'number') s.fs = rateOf(e.rx.rate_sel);
   } else if (e.type === 'status') {
     s.sweeping = !!e.rx?.sweep;
+    s.centre = e.rx?.centre ?? 0;
+    const banks = e.rx?.banks ?? 0, lost = (e.ring_dropped ?? 0) + (s.dropped ?? 0);
+    const n = s.was ? banks - s.was.banks : 0;
+    if (n > 0) s.skipped += 0.2 * ((100 * Math.max(0, lost - s.was!.lost)) / n - s.skipped);
+    s.was = { banks, lost };
+  } else if (e.type === 'elrs') {
+    if (s.dropped === undefined) s.was = null; // (what it lost before is not new)
+    s.dropped = e.dropped ?? 0;
   }
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+// An adapter that can be searched in the Fleet (for ELRS, the only look there): on 2.4 GHz, over a continuous span
+export const canListen = (s: Station) => s.open && s.searchable && s.bands.includes('2.4');
 
 // The merged value of MHz k: the max over stations heard within the age window (NaN: none), and whose.
 export function mergedFrom(list: Station[], k: number, now: number, win: number): [number, Station | null] {
