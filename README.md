@@ -10,8 +10,8 @@ It can also look for signals in the samples and mark them on the waterfall (Look
 with who sent them and their constellation; Bluetooth and other narrow bursts; analog video, with its
 picture; and ExpressLRS radio-control links, with their sticks, switches and telemetry.
 
-**Latest release:** [0.5.0](https://github.com/snokvist/wsdr-studio/releases/tag/v0.5.0) (2026-12-20),
-which added the MediaTek MT7922 and MT7921 cards. Each release's notes on the
+**Latest release:** [0.6.0](https://github.com/snokvist/wsdr-studio/releases/tag/v0.6.0) (2026-12-20),
+which added Look for ELRS in Fleet, with the adapters you choose. Each release's notes on the
 [Releases](https://github.com/snokvist/wsdr-studio/releases) page say what changed.
 
 - **How it works:** it uses the receive path from [wifi-sdr](https://github.com/snokvist/wifi-sdr),
