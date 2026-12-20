@@ -591,7 +591,7 @@ export function BandView(p: {
   };
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
-    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || jobOf(s) === 'watch').map((s) => s.stream));
+    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || (jobOf(s) === 'watch' && s.stream === watch?.stream)).map((s) => s.stream)); // (as the finder: not the others merged into the picture)
     const most = Math.max(0, ...[...does.values()].map((d) => (d.job === 'analog' ? d.centres.length : 0)));
     p.analog.keep = Math.max(15, (2 * most * p.period) / 1e3);
   });
@@ -636,7 +636,9 @@ export function BandView(p: {
       p.setListen(listen);
     }
     for (const s of stations) {
-      const job = jobOf(s), want: Look = job === 'analog' || job === 'watch' ? 'analog' : job === 'elrs' && !s.sweeping ? 'elrs' : 'off';
+      // (the analog finder on the picture's adapter, which keeps its channel lit, and not on the others merged into it:
+      // 10 % of a core each)
+      const job = jobOf(s), want: Look = job === 'analog' || (job === 'watch' && s.stream === watch?.stream) ? 'analog' : job === 'elrs' && !s.sweeping ? 'elrs' : 'off';
       if (!s.open || s.look === undefined || s.look === want) asked.current.delete(s.stream);
       else if (asked.current.get(s.stream) !== want) {
         asked.current.set(s.stream, want);

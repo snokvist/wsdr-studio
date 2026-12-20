@@ -28,6 +28,10 @@ ELRS and spectrum adapters keep their jobs.
 - **In Studio** (`src/video.cpp`, `src/video.h`). Fleet's Watch opens the picture's adapter as the lead of a merge and
   the others with the same key; they come and go without the lead's picture starting again. A decoder still searching
   gives nothing to it. The video panel shows how many adapters were merged and this one's share.
+- **Cost.** Each adapter's decoder (both antennas, 40 MS/s) takes about 40 % of a core; the merge and line quality
+  2–3 % more. The analog finder runs only on the picture's adapter, which keeps the channel lit, not on the others
+  merged into it (10 % of a core each). Live, two RTL8812BUs: 159 % of a core for the backend with one on the picture
+  and the other on spectrum, 207 % with both merged.
 
 `src/kp/` is written to be offered to fpvDROID as it is (`src/kp/README.md`).
 
