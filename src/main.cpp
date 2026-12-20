@@ -517,11 +517,12 @@ int main(int argc, char **argv) {
     engs[i]->set_light(a.node); // (small boards: both of a node's adapters must fit)
   };
   // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,
-  // "adapters":{mac:"out"|{"stretches":[...],"chans":[...]}}} shares a range between the fleet's adapters
+  // "adapters":{mac:"out"|{"stretches":[...],"chans":[...]}|{"centres":[...]}}} shares a range between the fleet's adapters
   // (this host's streams kSlots.. and the hub's nodes'; never views A and B), sweeping on one grid, and
   // plans again (a new version) whenever that set of adapters changes. By MAC in "adapters", an adapter is
   // left out, or sweeps stretches of its own instead (on the same grid; they may overlap the shared range
-  // or another's); the rest share the range. {"cmd":"plan","stop":true} ends it. With "dry_run":true it
+  // or another's), or takes just these steps on its widest span without gaps (one: it stays there; the Fleet's ELRS and
+  // analog jobs); the rest share the range. {"cmd":"plan","stop":true} ends it. With "dry_run":true it
   // only answers what it would do (the same build: what the UI previews is what runs).
   using Stretches = std::vector<std::pair<double, double>>;
   struct ActivePlan {
@@ -529,6 +530,7 @@ int main(int argc, char **argv) {
     Stretches stretches;
     std::set<std::string> out;            // MACs left out
     std::map<std::string, Stretches> own; // MAC -> the stretches that adapter sweeps on its own
+    std::map<std::string, std::vector<double>> steps; // MAC -> the steps that adapter was given
     double period_ms = 300;
     double t0 = 0; // the grid's start (UTC s): kept while the period is, so a re-plan moves only what changed
     json chans = json::array(); // the UI's picks the stretches came from (echoed for its Revert; the hub does not read them)
@@ -549,6 +551,7 @@ int main(int argc, char **argv) {
   struct FleetAdapter {
     PlanAdapter a;
     std::string mac, part;
+    double cont = 0; // its widest span without gaps
   };
   const auto plan_adapters = [&](const std::set<std::string> &out) {
     std::vector<FleetAdapter> v;
@@ -573,7 +576,7 @@ int main(int argc, char **argv) {
         adapter_span(pa, cont, gapped);
         if (pa.fs < 1e6)
           return;
-        v.push_back({pa, mac, std::to_string(s) + ":" + std::to_string(pa.fs) + (pa.gapped ? "g:" : ":") + mac});
+        v.push_back({pa, mac, std::to_string(s) + ":" + std::to_string(pa.fs) + (pa.gapped ? "g:" : ":") + mac, cont});
       } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
       }
     };
@@ -623,7 +626,8 @@ int main(int argc, char **argv) {
     std::string sig;
     std::map<int, std::string> shares, parts;
   };
-  const auto build = [&](const Stretches &stretches, const std::set<std::string> &out, const std::map<std::string, Stretches> &own) {
+  const auto build = [&](const Stretches &stretches, const std::set<std::string> &out, const std::map<std::string, Stretches> &own,
+                         const std::map<std::string, std::vector<double>> &steps) {
     Built b;
     const auto add = [&](const Assignment &x, bool alone) {
       json c = json::array();
@@ -635,10 +639,14 @@ int main(int argc, char **argv) {
       b.list.push_back(std::move(a));
     };
     std::vector<PlanAdapter> ad;
-    for (const auto &[a, mac, part] : plan_adapters(out)) {
+    for (const auto &[a, mac, part, cont] : plan_adapters(out)) {
       b.sig += part + ";";
       b.parts[a.stream] = part;
-      if (const auto o = own.find(mac); !mac.empty() && o != own.end()) {
+      if (const auto c = steps.find(mac); !mac.empty() && c != steps.end()) {
+        b.shares[a.stream] = "";
+        if (const double fs = std::min(cont, 40e6); fs > 0)
+          add({a.stream, static_cast<int>(std::lround(std::log2(80e6 / fs))), fs, c->second.front() - fs / 2, c->second.back() + fs / 2, c->second, false}, true);
+      } else if (const auto o = own.find(mac); !mac.empty() && o != own.end()) {
         b.shares[a.stream] = "";
         if (const auto x = own_share(o->second, a))
           add(*x, true);
@@ -655,7 +663,7 @@ int main(int argc, char **argv) {
   // Plans again and sends each adapter its share: all of them when the plan starts or its period changes
   // (a new grid), else only those whose share changed or that came back. Those left without one stop.
   const auto apply_plan = [&](bool all) {
-    Built b = build(pl.stretches, pl.out, pl.own);
+    Built b = build(pl.stretches, pl.out, pl.own, pl.steps);
     pl.version++;
     if (all) // (the second after next: every adapter has the command by then)
       pl.t0 = wsdr::SweepGrid::default_t0();
@@ -961,6 +969,7 @@ int main(int argc, char **argv) {
         // adapters: by MAC, "out" or its own {stretches, chans}
         std::set<std::string> out;
         std::map<std::string, Stretches> own;
+        std::map<std::string, std::vector<double>> steps;
         json adapters = cmd.value("adapters", json::object());
         bool good = adapters.is_object() && adapters.size() <= 64;
         if (!good)
@@ -971,15 +980,20 @@ int main(int argc, char **argv) {
             good = false;
           else if (v == "out")
             out.insert(mac);
-          else if (v.is_object() && v.contains("stretches") && parse(v["stretches"], os) && !os.empty() && chans_ok(v.value("chans", json::array())))
+          else if (v.is_object() && v.contains("centres") && v["centres"].is_array() && !v["centres"].empty() && v["centres"].size() <= kSweepMaxCentres &&
+                   std::all_of(v["centres"].begin(), v["centres"].end(), [](const json &x) { return x.is_number() && x >= 2.3e9 && x <= 6.46e9; })) {
+            auto &c = steps[mac] = v["centres"].get<std::vector<double>>();
+            std::sort(c.begin(), c.end());
+            v = {{"centres", c}};
+          } else if (v.is_object() && v.contains("stretches") && parse(v["stretches"], os) && !os.empty() && chans_ok(v.value("chans", json::array())))
             v = {{"stretches", os}, {"chans", v.value("chans", json::array())}}, own[mac] = std::move(os);
           else
             good = false;
         }
         if (!good)
-          return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs, chans}");
+          return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs, chans} or {centres: Hz}");
         Stretches st;
-        if (!cmd.contains("stretches") || !parse(cmd["stretches"], st) || (st.empty() && own.empty()))
+        if (!cmd.contains("stretches") || !parse(cmd["stretches"], st) || (st.empty() && own.empty() && steps.empty()))
           return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6, 5.0-6.2 or 5.925-6.46 GHz");
         const double period = cmd.contains("period_ms") && cmd["period_ms"].is_number() ? cmd["period_ms"].get<double>() : 300;
         if (period < 100 || period > 60000)
@@ -988,17 +1002,18 @@ int main(int argc, char **argv) {
         if (!chans_ok(chans))
           return refuse("bad_request", "chans must be at most 64 channel numbers");
         if (cmd.value("dry_run", false)) { // (touches nothing): the assignments, and how many adapters could
-          const Built b = build(st, out, own); // share the range
+          const Built b = build(st, out, own, steps); // share the range
           r["able"] = b.able;
           r["assignments"] = b.list;
           return reply(r);
         }
         // all: a new grid (started, or a new period), or the same plan again: every adapter is put back on it
-        const bool all = !pl.on || period != pl.period_ms || (st == pl.stretches && out == pl.out && own == pl.own);
+        const bool all = !pl.on || period != pl.period_ms || (st == pl.stretches && out == pl.out && own == pl.own && steps == pl.steps);
         pl.stretches = std::move(st);
         pl.out = std::move(out);
         pl.chans = chans;
         pl.own = std::move(own);
+        pl.steps = std::move(steps);
         pl.adapters = std::move(adapters);
         pl.period_ms = period;
         pl.on = true;
@@ -1171,7 +1186,7 @@ int main(int argc, char **argv) {
         if (pl.on) { // an adapter came or went (plugged, unplugged, a node joined or left): plan again
           std::string sig;
           std::set<int> here;
-          for (const auto &[a, mac, part] : plan_adapters(pl.out))
+          for (const auto &[a, mac, part, cont] : plan_adapters(pl.out))
             sig += part + ";", here.insert(a.stream);
           bool left = false;
           for (const auto &[s, share] : pl.shares)

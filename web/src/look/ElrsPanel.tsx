@@ -4,7 +4,6 @@
 // that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second,
 // the sticks as their packets come.
 import { Fragment, useEffect, useId, useState } from 'react';
-import { EDGE } from '../fleetdata';
 import { SLOT_NAME, mhz, searched, spanLabel } from '../util';
 import { LINK_COLOUR, type ElrsLink, type ElrsStore } from './elrs';
 import type { LookPanelProps, LookView } from './index';
@@ -108,16 +107,10 @@ export function ElrsPanel(p: LookPanelProps) {
   const sameSpan = heard.length > 1 && spans.length === 1;
   const out = cells.flatMap((inside, k) => (inside ? [] : [(2400.4 + k).toFixed(1)]));
   const outside = out.length && out.length <= 4 ? ` Outside ${heard.length > 1 ? 'them' : 'it'}: ${out.join(' and ')} MHz.` : '';
-  // the Fleet's: there is no sidebar for its adapters, so the panel tunes them, over as much of the band as they
-  // have, or when one is where it hears nothing; with three, also when all are weak in the middle (at their spans' edges)
-  const three = p.fleet && open.length > 2;
-  const spread = p.fleet && p.tune && open.length && (covered < (p.extend ? 78 : 40) || heard.length < open.length || (three && !heard.some((v) => Math.abs(v.centre - 2442e6) < EDGE * v.fs))) ? (
-    <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>{three ? 'Tune them to 2422, 2442 and 2462 MHz' : p.extend ? 'Tune them to 2422 and 2462 MHz' : 'Tune it to 2442 MHz'}</button>
-  ) : null;
   const [dot, state] = links.length
     ? links.every((l) => l.lost) ? (heard.length ? ['dot warn', 'no packets'] : ['dot', open.length ? 'not listening' : 'stopped']) : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
-    : ['dot', !open.length ? (p.fleet ? 'no adapter' : 'stopped') : open.every((v) => v.sweeping) ? 'sweeping' : !on24.length ? 'not on 2.4 GHz' : !heard.length ? 'span not searched' : 'searching…'];
-  const head = (
+    : ['dot', !open.length ? 'stopped' : !on24.length ? 'not on 2.4 GHz' : !heard.length ? 'span not searched' : 'searching…'];
+  const head = !p.fleet && (
     <div className="dock-head">
       <h2>ELRS</h2>
       <span className="muted">radio control · 2.4 GHz</span>
@@ -130,21 +123,12 @@ export function ElrsPanel(p: LookPanelProps) {
   );
   // No link, and no view that could find one: say why, and what to do
   const a = p.views[0];
+  if (p.fleet && !links.length && !heard.length) return <><span className="note" role="status">Tuning to 2.4 GHz…</span>{p.children}</>;
   if (!links.length && !heard.length)
     return (
       <>
         {head}
-        {!open.length && p.fleet ? (
-          <div className="card" role="status">
-            <h2>No adapter listens</h2>
-            <p>Switch ELRS on for one or more adapters in the Fleet’s table. It is there for those that receive 2.4 GHz. Two with 40 MHz have the whole band; two on the same span miss less.</p>
-          </div>
-        ) : open.length > 0 && open.every((v) => v.sweeping) ? (
-          <div className="card" role="status">
-            <h2>{called(open[0], true)} is sweeping</h2>
-            <p>ELRS needs adapters that stay on one span. Take them out of the plan (out in the Fleet’s table, then apply).</p>
-          </div>
-        ) : !open.length ? (
+        {!open.length ? (
           <div className="card" role="status">
             <h2>Stopped</h2>
             <p>ELRS links are looked for while a view runs. Press ▶ Start in the view’s header.</p>
@@ -159,7 +143,7 @@ export function ElrsPanel(p: LookPanelProps) {
             {a && !a.bands.includes('2.4') ? (
               <p>View A’s adapter receives 5 GHz only: it cannot be tuned there.</p>
             ) : (
-              spread ?? (!p.fleet && <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>Tune A to {p.extend ? 2422 : 2442} MHz</button>)
+              <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>Tune A to {p.extend ? 2422 : 2442} MHz</button>
             )}
           </div>
         ) : (
@@ -167,17 +151,14 @@ export function ElrsPanel(p: LookPanelProps) {
             <h2>ELRS needs a span without gaps</h2>
             <p>
               {on24.map((v) => `${called(v, true)} shows ${spanLabel(v.fs)}${v.gapped ? ', gapped' : ''}`).join(', ')}. A packet is longer
-              than a slice between two gaps{p.fleet ? '.' : ': pick 40 MHz in the sidebar’s Span list, or 80 MHz on an MT7922.'}
+              than a slice between two gaps: pick 40 MHz in the sidebar’s Span list, or 80 MHz on an MT7922.
             </p>
-            {spread}
           </div>
         )}
-        {!p.fleet && (
-          <span className="note">
-            One adapter at 2442 MHz with a 40 MHz span has 40 of the 80 hop channels. An MT7922 there with an 80 MHz span has 78, as have two adapters
-            in Two views › Extend, A 2422 and B 2462 MHz.
-          </span>
-        )}
+        <span className="note">
+          One adapter at 2442 MHz with a 40 MHz span has 40 of the 80 hop channels. An MT7922 there with an 80 MHz span has 78, as have two adapters
+          in Two views › Extend, A 2422 and B 2462 MHz.
+        </span>
       </>
     );
 
@@ -185,6 +166,26 @@ export function ElrsPanel(p: LookPanelProps) {
   const tlm = sel?.tlm ?? { other: [] };
   const dim = lost ? ' dim' : '';
   const top = Math.max(1, ...(sel?.hops ?? []));
+  const phrase = (
+    <>
+      <div className="row">
+        <label htmlFor={id}>Your binding phrase</label>
+        <input id={id} className="phrase" type="text" autoComplete="off" spellCheck={false} placeholder="optional" value={p.phrase}
+          aria-describedby={`${id}-note`} onChange={(e) => setPhrase(e.target.value)} />
+        {p.phrase && <button onClick={() => setPhrase('')}>Forget</button>}
+      </div>
+      {p.phrase && links.length > 0 && !mine ? (
+        <span id={`${id}-note`} className="note warn">
+          No decoded link matches it.
+        </span>
+      ) : (
+        <span id={`${id}-note`} className="note">
+          {mine ? `It matches the ${mine.rate} Hz link, marked “yours”.` : p.phrase ? 'It marks your link “yours” once that is found.' : 'Marks your own link “yours” among those found.'}{' '}
+          Kept until the app closes; never saved.
+        </span>
+      )}
+    </>
+  );
   const whose = lost ? 'last values' : `${sel?.yours ? 'your link' : mine ? 'not yours' : 'not known to be yours'} · Mode 2, AETR`;
   // the most two adjoining 40 MHz spans or one of 80 MHz have is 78: with fewer in view, the share seen says of which
   const part = !heard.length || covered >= 78 ? '' : ` · ${names} ${heard.length > 1 ? 'have' : 'has'} ${covered === 40 ? 'half the channels' : `${covered} of the 80 channels`}`;
@@ -227,23 +228,9 @@ export function ElrsPanel(p: LookPanelProps) {
             ))}
           </tbody>
         </table>
-        <div className="row">
-          <label htmlFor={id}>Your binding phrase</label>
-          <input id={id} className="phrase" type="text" autoComplete="off" spellCheck={false} placeholder="optional" value={p.phrase}
-            aria-describedby={`${id}-note`} onChange={(e) => setPhrase(e.target.value)} />
-          {p.phrase && <button onClick={() => setPhrase('')}>Forget</button>}
-        </div>
-        {p.phrase && links.length > 0 && !mine ? (
-          <span id={`${id}-note`} className="note warn">
-            No decoded link matches it.
-          </span>
-        ) : (
-          <span id={`${id}-note`} className="note">
-            {mine ? `It matches the ${mine.rate} Hz link, marked “yours”.` : p.phrase ? 'It marks your link “yours” once that is found.' : 'Marks your own link “yours” among those found.'}{' '}
-            Kept until the app closes; never saved.
-          </span>
-        )}
+        {!p.fleet && phrase}
       </section>
+      {p.children}
       {sel ? (
         <>
           {lost &&
@@ -435,13 +422,13 @@ export function ElrsPanel(p: LookPanelProps) {
                   ? `${covered} of 80 channels are inside the ${heard.length === 2 ? 'two ' : ''}spans: ${heard.map((v) => `${short(v)} ${count(v)}`).join(', ')}.${outside}`
                 : `${covered} of 80 channels are inside ${names}’s span${covered === 40 ? ', so half the hops are missed' : ''}.${outside || (p.fleet ? ' A second adapter in the Fleet can take the rest.' : ' A second adapter sees the rest: Two views › Extend, A 2422 and B 2462 MHz.')}`}
         </span>
-        {heard.length > 0 && spread}
         {heard.filter((v) => (v.skipped ?? 0) > 1).map((v) => (
           <span key={v.slot} className="note warn">
             {called(v, true)} skips {v.skipped} % of its samples: {v.host ?? 'this PC'} cannot keep up, so it misses packets that were on the air.
           </span>
         ))}
       </section>
+      {p.fleet && <section className="sbgroup">{phrase}</section>}
     </>
   );
 }

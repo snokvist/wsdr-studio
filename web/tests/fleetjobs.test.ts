@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { assign, jobState, scanSteps, type Adapter, type Job, type Want } from '../src/fleetjobs';
+
+const bu = (stream: number, node = ''): Adapter => ({ stream, mac: `m${stream}`, node, bands: ['2.4', '5'], widest: 40e6, top: 6165e6 });
+const mt = (stream: number, node = 'n1'): Adapter => ({ ...bu(stream, node), top: 5850e6 });
+const small = (stream: number, node = 'n2'): Adapter => ({ ...bu(stream, node), widest: 5e6 });
+const want = (s: string): Want => ({ elrs: s.includes('e'), analog: s.includes('a'), low: s.includes('l') });
+// each adapter's job by its stream: ELRS with its MHz, analog with its first-last MHz
+const jobs = (all: Adapter[], w: string, set: Record<string, Job> = {}) =>
+  [...assign(all, set, want(w))].map(([s, d]) => `${s}:${'centres' in d ? `${d.job} ${[...new Set([d.centres[0], d.centres.at(-1)!])].map((f) => f / 1e6).join('-')}` : d.job}`).join(' ');
+
+test('ELRS alone: one in the middle, two over the whole band, a third between them, more show the spectrum', () => {
+  assert.equal(jobs([bu(2)], 'e'), '2:elrs 2442');
+  assert.equal(jobs([bu(2), bu(3)], 'e'), '2:elrs 2422 3:elrs 2462');
+  assert.equal(jobs([bu(2), bu(3), bu(4), bu(5)], 'e'), '2:elrs 2422 3:elrs 2462 4:elrs 2442 5:spectrum');
+});
+test('analog alone: the steps shared out, the low ones to the card that does not reach the top', () => {
+  assert.equal(jobs([bu(2)], 'a'), '2:analog 5645-5945');
+  assert.equal(jobs([bu(2), bu(3), mt(16)], 'a'), '2:analog 5770-5845 3:analog 5870-5945 16:analog 5645-5745');
+  assert.equal(jobs([mt(16)], 'a'), '16:analog 5645-5845');
+  const steps = [...assign([bu(2), bu(3), mt(16)], {}, want('al')).values()].flatMap((d) => ('centres' in d ? d.centres : []));
+  assert.deepEqual(steps.sort((a, b) => a - b), scanSteps(true)); // (every step once)
+  assert.equal(scanSteps(true)[0], 5370e6);
+});
+test('both: the card that cannot scan to the top goes to ELRS, the scan keeps one that can', () => {
+  assert.equal(jobs([bu(2), bu(3), mt(16)], 'ea'), '2:elrs 2462 3:analog 5645-5945 16:elrs 2422');
+  assert.equal(jobs([bu(2), bu(3)], 'ea'), '2:elrs 2442 3:analog 5645-5945');
+  assert.equal(jobs([bu(2), small(16)], 'ea'), '2:analog 5645-5945 16:elrs 2442');
+  assert.equal(jobs([bu(2)], 'ea'), '2:elrs 2442');
+});
+test('a node searches with one adapter; a narrow one listens only where there is no wide one', () => {
+  assert.equal(jobs([bu(16, 'n1'), mt(17)], 'e'), '16:spectrum 17:elrs 2442');
+  assert.equal(jobs([bu(2), small(16)], 'e'), '2:elrs 2442 16:spectrum');
+  assert.equal(jobs([small(16)], 'ea'), '16:elrs 2442');
+});
+test('a job set by hand holds, while its switch is on', () => {
+  assert.equal(jobs([bu(2), bu(3)], 'ea', { m2: 'analog' }), '2:analog 5645-5945 3:elrs 2442');
+  assert.equal(jobs([bu(2), bu(3)], 'e', { m2: 'spectrum', m3: 'off' }), '2:spectrum 3:off');
+  assert.equal(jobs([bu(2), bu(3)], 'e', { m2: 'analog' }), '2:elrs 2422 3:elrs 2462');
+  assert.equal(jobs([bu(16, 'n1'), mt(17)], 'e', { m16: 'elrs' }), '16:elrs 2442 17:spectrum');
+});
+test('what the switches say', () => {
+  const all = [bu(2), bu(3), mt(16)], does = assign(all, {}, want('ea'));
+  assert.equal(jobState(all, does, 'elrs', 300).text, '2 adapters · 78 of the 80 channels');
+  assert.equal(jobState(all, does, 'analog', 300).text, '1 adapter · 5645–5945 MHz every 3.9 s');
+  assert.match(jobState([bu(2)], assign([bu(2)], {}, want('ea')), 'analog', 300).why, /No adapter is free/);
+});

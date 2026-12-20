@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canListen, earsOf, levelsCompare, newPass, newStation, stationEvent, trackPass, weakest } from '../src/fleetdata';
+import { levelsCompare, newPass, newStation, stationEvent, trackPass, weakest } from '../src/fleetdata';
 import type { Row } from '../src/protocol';
 
 test('a closed adapter keeps its bands and link', () => {
@@ -22,30 +22,6 @@ test("a node's light rows: as its settings say, unknown from an older node", () 
   assert.equal(s.light, true);
   stationEvent(s, { type: 'settings', slot: 16, dsp: { ...dsp, light: false }, rx: { gain_db: 20, agc: false, rate_sel: 1 } });
   assert.deepEqual([s.light, s.gainSet], [false, '20 dB']);
-});
-
-test('which adapters can be searched in the Fleet: those that receive 2.4 GHz', () => {
-  const can = (caps: object) => { const s = newStation(16, 1); stationEvent(s, { type: 'caps', slot: 16, open: true, bands: ['2.4', '5'], ...caps }); return canListen(s); };
-  assert.ok(can({}));
-  assert.ok(!can({ bands: ['5'] }) && !can({ open: false }));
-});
-
-test('who listens for ELRS in the Fleet: those chosen, or the widest of each host', () => {
-  const add = (slot: number, node: string, fs: number, bands = ['2.4', '5']) => {
-    const s = newStation(slot, 1);
-    stationEvent(s, { type: 'caps', slot, open: true, node, mac: `m${slot}`, bus: 1, bands, rates: [{ fs, gapped: false }] });
-    return s;
-  };
-  const all = [add(16, 'a', 2.5e6), add(17, 'a', 40e6), add(18, 'b', 2.5e6), add(19, 'c', 40e6, ['5']), add(2, '', 40e6), add(3, '', 40e6)];
-  const who = (chosen: string[] | null) => earsOf(all, chosen).map((s) => s.stream);
-  assert.deepEqual(who(null), [2, 17, 18]);
-  assert.deepEqual(who(['m16', 'm3', 'm19']), [3, 16]);
-  assert.deepEqual(who([]), []);
-  all[4].sweeping = true;
-  all[1].centre = 5180e6;
-  assert.deepEqual(who(null), [3, 16, 18]);
-  all[0].sweeping = true; // (none of its host could: the widest)
-  assert.deepEqual(who(null), [3, 17, 18]);
 });
 
 test('samples a host had no time for, before the search and in it: both counts are totals', () => {

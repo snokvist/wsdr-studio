@@ -2,6 +2,7 @@
 // Formatting, the tuning grid, adapter capabilities and the viewer's preferences.
 import type { Range } from './bands';
 import { bandOfChan, type Band, type Channel } from './channels';
+import type { Job, Want } from './fleetjobs';
 import type { Device, Look, Rate } from './protocol';
 
 export const FFTS = [1024, 2048, 4096, 8192, 16384];
@@ -115,9 +116,11 @@ export type Prefs = {
   showAvg: boolean; showPeak: boolean;            // traces drawn
   mapRange: Range; mapDwell: number; mapGapped: boolean; // Spectral Map: what it sweeps, ms per step, gapped steps allowed
   bandRange: Range; bandPeriod: number;           // Fleet: the range shown, ms per sweep step
-  fleetLocal: string[];                           // Fleet: this PC's adapters in it (bus-port), opened again on entering
-  fleetEars: string[] | null;                     // Fleet's Look for: the adapters that listen, by MAC (null: none chosen yet, see earsOf)
-  fleetPlan: { chans: number[] | null; who: Record<string, 'out' | number[]> }; // Fleet's plan: the split's channels (null: all of 5 GHz); by MAC, left out or its own channels
+  fleetSidebar: boolean;                          // the sidebar shown in Fleet
+  fleetLook: Want;                                // Fleet's Look for: what the adapters on Auto are set up for (fleetjobs.ts)
+  fleetJobs: Record<string, Job>;                 // ... and those given a job by hand, by MAC
+  fleetOff: string[];                             // ... this PC's that it leaves alone (bus-port)
+  fleetPlan: { chans: number[] | null; who: Record<string, number[]> }; // Fleet's spectrum sweep: the shared channels (null: all of 5 GHz); by MAC, an adapter's own
   look: Look;                                     // what the samples are searched for (the top bar's Look for)
   recFormat: RecFormat;                           // what ● Rec writes
 };
@@ -135,7 +138,7 @@ export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', twoLast: 'panorama', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
-    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], fleetEars: null, fleetPlan: { chans: null, who: {} }, look: 'off',
+    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetSidebar: false, fleetLook: { elrs: false, analog: false, low: false }, fleetJobs: {}, fleetOff: [], fleetPlan: { chans: null, who: {} }, look: 'off',
     recFormat: 'sigmf',
   };
   try {
@@ -149,7 +152,9 @@ export function loadPrefs(): Prefs {
     if (p.recFormat !== 'pk48') delete p.recFormat;
     if (p.look === undefined && p.wifiMarks) p.look = 'all'; // before Look for: the "Mark signals" switch
     delete p.wifiMarks;
-    if (!p.fleetEars?.length) delete p.fleetEars; // (none on: as when none was chosen yet)
+    delete p.fleetLocal; // before: this PC's adapters were added to the Fleet one by one,
+    delete p.fleetEars; // and the ones to search picked there
+    if (p.fleetPlan?.who) p.fleetPlan.who = Object.fromEntries(Object.entries(p.fleetPlan.who).filter(([, w]) => Array.isArray(w)));
     return { ...d, ...p, fleetPlan: { ...d.fleetPlan, ...p.fleetPlan } }; // (a test build's prefs had no who)
   } catch {
     return d;

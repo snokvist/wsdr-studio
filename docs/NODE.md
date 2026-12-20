@@ -2,7 +2,7 @@
 
 A node is a Linux host, such as a Raspberry Pi-class board, the Cardputer Zero or a spare PC, with one or more of the
 adapters (RTL8812BU, 8812CU, 8812EU; also an [MT7921 or MT7922 card](#an-mt7921-or-mt7922-card)). It runs the studio's backend as a service. It joins a hub, which is the
-studio on your PC, and its adapters then show up in the hub's Fleet view, where the plan tunes them. The studio
+studio on your PC, and its adapters then show up in the hub's Fleet view, where it gives them their jobs. The studio
 starts listening for nodes when you first press **Add a node**, and at every start once a node is paired
 (`--hub` starts it at launch).
 A node has no window of its own.
@@ -32,7 +32,7 @@ How it works: the two sides run an X25519 exchange in which the node commits to 
 derive the code from it. Someone in between would make the two sides show different codes. Each node
 then has a secret of its own, derived on both sides and never sent: the hub keeps it in
 `~/.config/wsdr-studio/nodes.json`, the node in `/var/lib/wsdr-node/wsdr-studio/node-secret` (both 0600).
-**Forget node**, on the node's rows in Fleet (or **Forget** after its name under "Paired, offline" when it is
+**Forget node**, on the node's rows in Fleet (More) (or **Forget** after its name under "Paired, offline" when it is
 not connected), removes it from the hub: it cannot join again until it is paired again.
 Once a node is paired, the studio listens for its nodes every time it starts.
 
@@ -76,19 +76,20 @@ Restart the service after a change: `sudo systemctl restart wsdr-node`.
 A node sends spectrum rows, not samples. To leave room for several adapters on a small board it makes them from an even
 share of the samples of a continuous span: 1 in 8 at 80 MS/s, 1 in 4 at 40, 1 in 2 at 20, all from 10 down. Average
 levels are the same; the peak trace of noise reads about 0.5 to 1.5 dB lower, and a burst shorter than about 1 ms (2 ms
-with an FFT of 16384) can fall between. **Full receive** on the adapter's line in Fleet uses every sample instead, until
+with an FFT of 16384) can fall between. **Full receive** (the adapter's line in Fleet, More) uses every sample instead, until
 the node restarts; a small board may then not keep up with two adapters at 40 MS/s.
 
-With **Look for: ELRS** in Fleet, adapters that stay on 2.4 GHz are searched for ExpressLRS links. They get every
-sample: the share above is the picture's only. The **ELRS** switch on an adapter's line in Fleet says whether it
-listens; it is there for those that receive 2.4 GHz. Until you choose, one adapter of each host listens, the one with
-the widest span. On USB 2 the span without gaps is 2.5 or 5 MHz, 2 or 4 of the 80 hop channels: with 2, about 6 packets
+With **ELRS** switched on in Fleet, its adapters on that job stay on 2.4 GHz and are searched for ExpressLRS links. They get
+every sample: the share above is the picture's only. On Auto a node searches with one adapter, for ELRS or analog
+video; its line in Fleet sets another. On USB 2 the span without gaps is 2.5 or 5 MHz, 2 or 4 of the 80 hop channels: with 2, about 6 packets
 a second of a 250 Hz link, 1 of a 50 Hz one. (A node of version 0.6.0 or older finds none there.) With 2.5 MHz alone the
 panel's "decoded" share says nothing: bursts that did not decode are not counted there. Each node decodes its own and
 sends the packets' contents (sticks, switches, telemetry), not samples. The ELRS panel merges them, each packet once:
 adapters on different spans cover more of the band (two 40 MHz spans at 2422 and 2462 MHz have 78 of the 80 hop
 channels; a third at 2442 MHz hears the middle, where both are weak), and adapters on the same span miss less.
 
+- With **Analog video** on, a node's adapter that shows 40 MHz without gaps may take a part of the scan. A Radxa X2L
+  did that on its MT7921 with 1.2 to 1.6 of its 4 cores.
 - A small board has room for one listening adapter at 40 MS/s. The panel says when one skips samples.
 - For this the hosts' clocks need not agree: the studio asks each node for its time every 2 s and corrects its packets'
   times, to half the link's round trip or better (a slow Wi-Fi link may be too slow for the 2 ms this takes). A node of

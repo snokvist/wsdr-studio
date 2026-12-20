@@ -240,10 +240,10 @@ unless noted.
      - Keeping each adapter in its bring-up band (IQK).
 6. **Fleet view: built** (`web/src/BandView.tsx`, mode **Fleet**; first called Band).
    - **Ownership (mode rework, 2026-12-05):** streams 0 and 1 are views A and B and are never planned.
-     The fleet is this PC's adapters added to it in the Fleet view (opened on streams 2-15) and every
+     The fleet is every adapter of this PC (opened on streams 2-15, but for those switched off) and every
      node's adapters (16+); the plan takes only these (`plan_adapters`). Switching mode closes the old
      mode: entering Fleet stops views A and B, leaving it stops the plan and closes this PC's fleet
-     adapters (kept in the prefs, `fleetLocal`, and opened again on coming back). A switch that would end a
+     adapters. A switch that would end a
      recording asks first. The per-adapter ▶ Sweep went: one adapter sweeping is a plan of one.
    - **Data:** every live row of every fleet stream, as Panorama takes them. Each adapter
      keeps, per MHz, the newest power in that MHz and when it was heard.
@@ -277,24 +277,26 @@ unless noted.
        heard there most recently; buttons switch to the others that heard it, remote ones included. A
        sweeping adapter's rows count only while its step holds the frequency. It only watches.
    - **Controls:**
-     - ▶ Plan / ■ Stop plan (Space) starts with the last settings, kept in the prefs (`fleetPlan`,
-       `bandPeriod`).
-     - **Plan ▾** opens the plan's settings (`PlanDrawer.tsx`; Esc closes it):
-       - one row of channel cells per assignment, on the same columns, laid out as the ruler lays
-         them out: **Split** (shared between the adapters on split) and one row per adapter on its own
-         channels. Group toggles and the five ranges as presets act on the picked row. Each row is on
-         one band; the cells show the picked row's band. At most 16 stretches a row.
-       - "Own channels for: + adapter" puts an adapter on its own channels, starting from its share.
-       - the step time (150 / 300 / 500 / 1000 ms, each with the revisit it gives).
-       - a preview from a dry run: "2 adapters · 3 steps each · each MHz revisited every 0.9 s".
-       - while a plan runs, changed settings show Apply / Revert.
-     - The table's **In plan** column (split / own / out, kept by MAC) puts an adapter on the split,
-       on its own channels (opening its row) or out; with a plan running, a change shows
-       "changed · apply…". An 8812EU on split shows "no 2.4 GHz" for a 2.4 GHz split.
-     - Above the plot, each adapter's share is a bar in its colour: the split's on one line, own ones
-       on lines above it.
-     - The view fits the plan when it starts or its channels change; the range buttons then only change
-       what is shown.
+     - **Jobs** (`web/src/fleetjobs.ts`). Two switches in the panel (**Look for**: ELRS, Analog video) say what the
+       fleet is for; each adapter on Auto gets a job from them, and its line can set one by hand (ELRS, Analog,
+       Spectrum, Off; kept by MAC, `fleetJobs`). The page sends the plan whenever this changes; there is no start or stop.
+       - ELRS: one adapter stays at 2442 MHz, two at 2422 and 2462, a third at 2442 between them (with Analog on, two
+         at most). Adapters that show 40 MHz first; of those, ones the scan has less use for.
+       - Analog: the rest scan 5645-5945 MHz in 25 MHz steps (the low band, from 5370, as an option), shared out between
+         them; the low steps go to a card that does not tune to the top. It takes 40 MHz without gaps.
+       - A node searches with one adapter. Where there are adapters for one of the two only, one switch turns the other off.
+       - The others are on Spectrum: they share the sweep's channels, or sweep their own.
+     - In the hub's `plan`, an ELRS or analog adapter is given its steps (`{"centres":[...]}`, on its widest span
+       without gaps); a Spectrum one nothing (it shares), or stretches of its own.
+     - **Analog transmitters found** (`web/src/look/analog.ts`): the finder's marks, joined with the rows (where the
+       adapter was tuned, how strong it was). Left out: a mark whose sync tip or white is at the span's edge (its
+       frequency is wrong), and one seen once. A signal 34 to 42 MHz from a stronger one is probably its copy made in
+       the adapter, if it is 18 dB weaker, on a MediaTek card 5 dB (measured with one strong transmitter near by,
+       2026-12-20: 21 to 38 dB on two 8812BUs, 7 to 10 on an MT7921): it is named under its transmitter, not listed.
+       Raceband channels are 37 MHz apart, so a MediaTek card may take a weaker neighbour for a copy.
+     - The sidebar has the sweep's channels (**Change…**, `PlanDrawer.tsx`: one row of cells for the shared ones and one per adapter
+       on its own; at most 16 stretches a row) and the step time, which is the analog scan's too.
+     - Above the plot, each adapter's share is a bar in its colour: the shared ones on one line, own ones on lines above it.
    - **An A − B readout** gives the median difference of two adapters within the window, with signals
      (6 dB over each one's own floor) and the noise floor kept apart.
    - **Levels across rates and units** (2026-12-05, 8812BU at 20 dB fixed gain, Mean detector unless
