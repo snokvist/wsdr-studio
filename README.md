@@ -264,15 +264,17 @@ The window needs at least 1280 × 720.
   taken for signals.
 - **Overview** (the screen icon, top right; or http://127.0.0.1:8073/overview in any browser on
   this PC): a view-only page of what runs, for a second screen or a wall: each adapter's spectrum
-  and the max, the heat lanes and the last 5 minutes as a waterfall (both max or mean; where two
-  adapters overlap, a lane of their difference), over only the range that runs. An adapter's part of the
-  waterfall holds its newest value until it comes back (a sweep's pass; a node's link pausing a few
-  seconds), so its rows are whole. Point at an area for its tools: move
-  it up or down, and drag the dividers to size the areas (kept on this PC). While ELRS is looked for, the
-  links heard show beside the waterfall: sticks, level, share of packets seen, battery, armed or not; its
-  **ELRS** button hides them. Double-click or F: full screen. It changes nothing: the app runs the radios. Its waterfall
-  starts when the page opens.
-  Where an MT7922 and another adapter overlap it says that their levels do not compare.
+  and the max, the last 5 minutes as a waterfall, and the heat lanes (both max or mean; where two
+  adapters overlap, a lane of their difference), over only the range the adapters are tuned to. Everything has a fixed
+  place: nothing moves when an adapter or a link comes or goes, and a colour always means the same level (-90 to
+  -10 dB). It fits windows from 1280x800 (1280x700 with a browser's bars) to 1920x1080; on a larger one it is
+  centred. Six adapters have a lane; more count in the max and the waterfall. While ELRS is looked for, up to three
+  links show on the right: sticks, level, share of packets seen, battery, armed or not. **2.4 GHz** and
+  **5 / 6 GHz** hide or show a band here (the radios go on), each with its busiest channel; **reset** shows both and
+  starts the picture afresh. Point at the plots for levels, and at the waterfall for the time. Double-click or F:
+  full screen. An adapter's part of the waterfall holds its newest value until it comes back (a sweep's pass; a
+  node's link pausing a few seconds), so its rows are whole. It changes nothing: the app runs the radios. Its
+  waterfall starts when the page opens.
 - **Keyboard** (? shows the list): ←/→ tune 5 MHz (Shift 20), [ ] span, digits or Enter type a
   frequency, A / B select the view, Space Start/Stop, Ctrl+R record.
 - **Unplugged** while streaming: the view says so, keeps its picture and starts again by itself when
@@ -380,6 +382,7 @@ The backend listens on 127.0.0.1 only and checks every request's `Host` header a
 | `external/wifi-sdr` | the receive core (submodule; brings devourer) |
 | `docs/` | design and build plan; `FPV.md`: analog FPV video (what the adapters can do, the analog video mark, the picture); `MULTISTATION.md`: the fleet's plan; `NODE.md`: nodes; `FUTURE-DECODERS.md`: possible future decoders |
 | `third_party/fpvdroid/` | fpvDROID's analog video decoder, vendored unchanged (its README: source commit, licence) |
+| `web/src/fonts/` | Oxanium, the overview's type (SIL OFL 1.1, its text: `web/public/oxanium-OFL.txt`) |
 | `scripts/` | `build-appimage.sh` (the AppImage); `fpv_sim.py` (simulated analog FPV recordings, and a reference decoder for them) |
 | `tests/` | unit tests (C++), the end-to-end checks against a running app (`e2e.mjs` view A, `e2e-dual.mjs` view B); `web/tests` the UI's unit tests (`npm test`) |
 

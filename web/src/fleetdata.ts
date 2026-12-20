@@ -101,10 +101,10 @@ export function clearStation(s: Station, n: number) {
   s.at = new Float64Array(n);
 }
 
-// A live row into its station's cells, `cell` Hz each from lo up (k < n; a value is dB per MHz whatever the cell:
-// 1 MHz in the Fleet view, finer in the overview's narrow views). smooth: the average's smoothing (0..1).
+// A live row into its station's cells. cellOf gives the cell a frequency (Hz) is in, -1 for none; it must rise with the
+// frequency. A value is dB per MHz whatever the cell's width (1 MHz in the Fleet view, finer in the overview). smooth: the average's smoothing (0..1).
 // The cells it wrote, k0..k1 (k0 > k1: none); null: the row was left out (a retune's transient).
-export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: number, cell = 1e6): { k0: number; k1: number } | null {
+export function ingestRow(s: Station, r: Row, cellOf: (f: number) => number, smooth: number): { k0: number; k1: number } | null {
   const fs = r.bins * r.df, c = r.f0 + r.df * (r.bins / 2);
   // the other antenna's row of the same samples (one bank's rows all share tUtc: the antenna tells)
   const same = r.tUtc === s.rowT && r.f0 === s.rowF0 && r.path !== s.rowPath;
@@ -130,7 +130,7 @@ export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: num
   // dB, less the gain
   // (bins run up in frequency, so a row's cells come in order: one running sum, no map)
   const perMhz = 10 * Math.log10(1e6 / r.df);
-  let k = -1, lin = 0, linPk = 0, cnt = 0, k0 = n, k1 = -1;
+  let k = -1, lin = 0, linPk = 0, cnt = 0, k0 = Infinity, k1 = -1;
   const put = () => {
     if (!cnt) return;
     k0 = Math.min(k0, k);
@@ -155,8 +155,8 @@ export function ingestRow(s: Station, r: Row, lo: number, n: number, smooth: num
   for (let i = 0; i < r.bins; i++) {
     const f = r.f0 + i * r.df;
     if (Math.abs(f - c) > EDGE * fs || Math.abs(f - c) < notch) continue;
-    const kk = Math.floor((f - lo) / cell);
-    if (kk < 0 || kk >= n || !Number.isFinite(r.avg[i]) || !Number.isFinite(r.max[i])) continue;
+    const kk = cellOf(f);
+    if (kk < 0 || !Number.isFinite(r.avg[i]) || !Number.isFinite(r.max[i])) continue;
     if (kk !== k) {
       put();
       lin = linPk = cnt = 0;
