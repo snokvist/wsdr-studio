@@ -34,6 +34,7 @@ which added Look for and the ExpressLRS view. Each release's notes on the
     mt-wifi-sdr kernel module: 40 MHz with both antennas, or 80 MHz with one, both continuous; no narrower spans.
     Also 160 MHz with one antenna, gapped: ~57 % of the time is sampled, in pieces of about 0.5 ms.
     It also receives 6 GHz (5925–6440 MHz); at 5 GHz it centres within 5150–5850 MHz.
+    An MT7921 (PCIe) works the same way, without 160 MHz and 6 GHz.
     The app lists it while that module has it (its `sdr-up.sh`, which takes the PC's Wi-Fi and Bluetooth until
     `sdr-down.sh`); the app never switches the card itself.
   - The app shows what the adapter itself sees: the 8822C notches its tuned centre (~±0.6 MHz), the

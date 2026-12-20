@@ -543,7 +543,7 @@ export function BandView(p: {
     }, 200);
     return () => window.clearTimeout(t);
   }, [drawer, previewKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Channels none of these shares hears (past what they tune: ch 177 on an MT7922); as text, '' for none.
+  // Channels none of these shares hears (past what they tune: ch 177 on a MediaTek card); as text, '' for none.
   // Not from an older answer: its shares are of other channels.
   const deafOf = (cs: number[], shares: PlanShare[]) => cs.filter((c) => !shares.some((a) => centre(c) >= a.lo && centre(c) <= a.hi));
   const deafText = (cs: number[], a: PlanShare) => (deafOf(cs, [a]).length ? ` · ch ${chanRuns(deafOf(cs, [a]))} not heard` : '');
@@ -751,7 +751,7 @@ export function BandView(p: {
                 )}
                 {!levelsCompare(cmp.a, cmp.b) && (
                   <span className="amber" title="Each receiver's gain counts from its own lowest gain: at the same setting an MT7922 read 5 to 25 dB lower than an 8812BU, by band and gain (docs/MULTISTATION.md)">
-                    {' · '}an MT7922 and another receiver: levels do not compare
+                    {' · '}an MT7922 or MT7921 and another receiver: levels do not compare
                   </span>
                 )}
               </>

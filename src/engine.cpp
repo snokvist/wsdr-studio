@@ -21,6 +21,7 @@
 #include <filesystem>
 
 #include "logger.h"
+#include "mt_chip.h"
 #include "protocol.h"
 
 namespace studio {
@@ -73,11 +74,11 @@ int paths_from(const json &c) {
   if (s == "ab") return 3;
   throw CmdError("bad_request", "paths must be \"a\", \"b\" or \"ab\"");
 }
-// The highest frequency a command may ask for: the MT7922 also has 6 GHz, up to 6440 MHz
-double max_freq(bool mt) { return mt ? 6.44e9 : 6.2e9; }
+// The highest frequency a command may ask for: on a MediaTek card its highest centre (MT7922 6440 MHz, MT7921 5850)
+double max_freq(uint16_t pid) { return wsdr::mt_pid(pid) ? wsdr::mt_chip(pid).bands.back().hi * 1e6 : 6.2e9; }
 // What an adapter's front end receives (caps, devices)
-json bands_json(bool five_only, bool mt) {
-  return five_only ? json::array({"5"}) : mt ? json::array({"2.4", "5", "6"}) : json::array({"2.4", "5"});
+json bands_json(bool five_only, uint16_t pid) {
+  return five_only ? json::array({"5"}) : pid == wsdr::kPidMt7922 ? json::array({"2.4", "5", "6"}) : json::array({"2.4", "5"});
 }
 const char *paths_name(int p) { return p == 2 ? "b" : p == 3 ? "ab" : "a"; }
 // The frequency must lie in the band the radio captures around the centre it tunes for it. Outside,
@@ -86,7 +87,7 @@ const char *paths_name(int p) { return p == 2 ? "b" : p == 3 ? "ab" : "a"; }
 // a rate the link does not carry is clamped first). Empty: in reach.
 std::string reach_error(const wsdr::RxSettings &hw, const wsdr::RxCaps &caps) {
   using R = wsdr::Receiver;
-  const bool cu = caps.cu, mt = caps.pid == wsdr::kPidMt7922;
+  const bool cu = caps.cu, mt = wsdr::mt_pid(caps.pid);
   if (R::in_reach(hw, cu, mt))
     return {};
   char m[160];
@@ -387,7 +388,7 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
     Tap *t = tap(c["kind"].get<std::string>());
     if (!t)
       throw CmdError("bad_request", "no tap of kind " + c["kind"].get<std::string>());
-    const double f = num(c, "freq", 0, max_freq(true));
+    const double f = num(c, "freq", 0, max_freq(wsdr::kPidMt7922));
     if (f > 0) {
       const auto r = rx();
       if (!r || !r->is_open())
@@ -481,7 +482,7 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
     const double gain = r->applied_gain_db(s); // (-1: agc)
     wsdr::RecOpts o;
     o.format = format;
-    o.paths = _caps.pid == wsdr::kPidMt7922 && s.rate_sel < 1 ? 1 : _caps.paths; // (from 80 MS/s up: path A only)
+    o.paths = wsdr::mt_pid(_caps.pid) && s.rate_sel < 1 ? 1 : _caps.paths; // (from 80 MS/s up: path A only)
     {
       std::lock_guard<std::mutex> l(_dm); // SigMF: B only when B alone is shown; A otherwise
       o.path = _dsp_cfg.paths == 2 && o.paths > 1 ? wsdr::RecPath::b : wsdr::RecPath::a;
@@ -718,16 +719,16 @@ void Engine::stop_recording(const std::string &why) {
 }
 
 void Engine::open_adapter(uint16_t pid, const json &c) {
-  if (pid != wsdr::kPid8812bu && !wsdr::jaguar3_pid(pid) && pid != wsdr::kPidMt7922)
-    throw CmdError("bad_request", "pid must be 0xb812, 0xc812, 0xa81a or 0x0616 (MT7922)");
+  if (pid != wsdr::kPid8812bu && !wsdr::jaguar3_pid(pid) && !wsdr::mt_pid(pid))
+    throw CmdError("bad_request", "pid must be 0xb812, 0xc812, 0xa81a, 0x0616 (MT7922) or 0x7961 (MT7921)");
   if (rx()) { // a second open (another window, a script): tell clients the old session is gone
     close_adapter("the view was started again (another window?)");
     _cb.event(caps());
   }
   wsdr::RxSettings s;
-  s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, max_freq(pid == wsdr::kPidMt7922)) : 5180e6;
+  s.freq = c.contains("freq") ? num(c, "freq", 2.3e9, max_freq(pid)) : 5180e6;
   s.rate_sel = c.contains("rate_sel") ? integer(c, "rate_sel", pid == wsdr::kPidMt7922 ? -1 : 0, 5)
-                                       : (wsdr::jaguar3_pid(pid) ? 4 : pid == wsdr::kPidMt7922 ? 1 : 2);
+                                       : (wsdr::jaguar3_pid(pid) ? 4 : wsdr::mt_pid(pid) ? 1 : 2);
   int bus = c.contains("bus") ? integer(c, "bus", 0, 255) : -1;
   std::string port;
   if (c.contains("port")) {
@@ -835,7 +836,7 @@ void Engine::open_adapter(uint16_t pid, const json &c) {
   {
     std::lock_guard<std::mutex> l(_sm);
     _cu = wsdr::jaguar3_pid(pid);
-    _mt = pid == wsdr::kPidMt7922;
+    _pid = pid;
     _five_ghz_only = dev.five_ghz_only;
   }
   if (!_claims->take(key(bus, port), _slot)) // its bus may have changed (USB 3 switch)
@@ -926,15 +927,16 @@ void Engine::close_adapter(const std::string &why) {
 // offset_tuning goes to `offset`). Throws on a bad field; changes nothing.
 wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) const {
   wsdr::RxSettings s;
-  bool mt, has160;
+  uint16_t pid;
+  bool has160;
   {
     std::lock_guard<std::mutex> l(_sm);
     s = _view;
-    mt = _mt;
+    pid = _pid;
     has160 = _caps.gapped_min_rate_sel < 0;
   }
   if (c.contains("freq")) {
-    s.freq = num(c, "freq", 2.3e9, max_freq(mt));
+    s.freq = num(c, "freq", 2.3e9, max_freq(pid));
     bool five;
     {
       std::lock_guard<std::mutex> l(_sm);
@@ -944,7 +946,7 @@ wsdr::RxSettings Engine::parse_set(const json &c, std::optional<bool> &offset) c
       throw CmdError("bad_request", "this adapter receives 5 GHz only");
   }
   if (c.contains("rate_sel"))
-    s.rate_sel = integer(c, "rate_sel", mt ? -1 : 0, 5); // 0: 80 MS/s, -1: 160 (the Receiver clamps to its caps)
+    s.rate_sel = integer(c, "rate_sel", pid == wsdr::kPidMt7922 ? -1 : 0, 5); // 0: 80 MS/s, -1: 160 (the Receiver clamps to its caps)
   // a gapped span only when asked for: a span change without it is a continuous one (the widest the
   // adapter carries, if it asks for more); a change of anything else keeps what the view has
   if (c.contains("allow_gapped"))
@@ -1011,7 +1013,7 @@ void Engine::set_view(const wsdr::RxSettings &view, const wsdr::RxSettings &hw) 
   bool cu, mt;
   {
     std::lock_guard<std::mutex> l(_sm);
-    mt = _mt;
+    mt = wsdr::mt_pid(_pid);
     cu = _cu; // (_caps is set once the receiver is open: after this, at a Start)
   }
   const int w = wsdr::Receiver::width_of(hw, cu);
@@ -1061,7 +1063,7 @@ json Engine::caps() const {
     j["adapter"] = _adapter;
     j["mac"] = _caps.mac; // the adapter's efuse MAC: who it is wherever it is plugged ("" if unread)
     j["pid"] = _caps.pid;
-    j["bands"] = bands_json(_five_ghz_only, _mt);
+    j["bands"] = bands_json(_five_ghz_only, _pid);
     j["bus"] = _open_bus;
     j["port"] = _open_port;
     j["chip"] = _caps.chip;
@@ -1104,7 +1106,7 @@ json Engine::status() const {
     {
       std::lock_guard<std::mutex> l(_sm);
       v = _view;
-      mt = _mt;
+      mt = wsdr::mt_pid(_pid);
       cu = _cu;
     }
     const wsdr::RxSettings hw = hw_for(v);
@@ -1148,7 +1150,7 @@ json Engine::devices_json(const std::vector<DeviceInfo> &d) {
                    {"speed_mbps", x.speed_mbps}, {"controller", x.controller}, {"driver", x.driver},
                    {"can_open", x.can_open}, {"max_msps", x.max_msps}, {"gapped_msps", x.gapped_msps},
                    {"min_msps", x.min_msps},
-                   {"bands", bands_json(x.five_ghz_only, x.pid == wsdr::kPidMt7922)}});
+                   {"bands", bands_json(x.five_ghz_only, x.pid)}});
   return {{"type", "devices"}, {"devices", arr}};
 }
 

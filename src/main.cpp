@@ -568,6 +568,7 @@ int main(int argc, char **argv) {
         const auto has = [&](const char *b) { return std::find(bands.begin(), bands.end(), b) != bands.end(); };
         PlanAdapter pa{s, 0, has("2.4"), has("5")};
         pa.has6 = has("6");
+        pa.mt = wsdr::mt_pid(static_cast<uint16_t>(c.value("pid", 0)));
         adapter_span(pa, cont, gapped);
         if (pa.fs < 1e6)
           return;

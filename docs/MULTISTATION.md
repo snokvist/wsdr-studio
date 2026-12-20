@@ -329,7 +329,8 @@ unless noted.
        - An MT7922 and a Realtek adapter do not compare even then: each gain counts from its receiver's
          own lowest one. Measured 2026-12-18 on the same centres (2437, 5190, 5755 MHz; 10, 20, 30 dB),
          the MT7922 read 5 to 25 dB lower than an RTL8812BU, by band and gain, antennas and place
-         included. So there is no fixed correction; the Fleet view says that they do not compare.
+         included. So there is no fixed correction; the Fleet view says that they do not compare. An MT7921
+         has a gain table of its own and was not measured against the others: treated the same.
        - "Gain removed" is only good when the adapters compared run the same setting. The Fleet view
          warns when they don't.
      - **2.4 GHz, ESP32-C3 at 1 m from both** (1 Mb/s ESP-NOW, 5 dBm, 300 frames/s, gain 20, 5 MS/s at

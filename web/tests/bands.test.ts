@@ -97,6 +97,13 @@ test('sweep plans on the MT7922: 6 GHz heard whole; every centre within what it 
   assert.equal(p.centres.length, 14);
 });
 
+test('sweep plans on the MT7921: as the MT7922 at 2.4 and 5 GHz, no 6 GHz', () => {
+  const m21: Device = { ...mt, pid: 0x7961, model: 'MT7921', chip: 'MT7921', bands: ['2.4', '5'] };
+  assert.deepEqual(rangesFor(bandsOf(m21)), ['2.4', '5', 'u12', 'u2e', 'u3']);
+  assert.equal(heardRange('6', m21), '5');
+  for (const r of rangesFor(bandsOf(m21))) assert.deepEqual(sweepPlan(r, m21, false), sweepPlan(r, mt, false));
+});
+
 test('channels 68-96: cells between UNII-2 and UNII-2e, swept straight through', () => {
   for (const r of ['5', 'u12', 'u2e'] as Range[]) {
     const chans = RANGES[r].groups.flatMap((g) => g.chans);

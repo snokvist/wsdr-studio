@@ -2638,7 +2638,7 @@ static void test_planner() {
   CHECK(sp.fs == 2.5e6 && !sp.gapped && plan(u12, {sp}).empty());
   // 6 GHz: only an adapter that has it (the MT7922), within 5925-6440 MHz, every MHz heard
   const std::vector<std::pair<double, double>> g6{{5945e6, 6425e6}};
-  const PlanAdapter mt{2, 40e6, true, true, false, true};
+  const PlanAdapter mt{2, 40e6, true, true, false, true, true};
   CHECK(band_of(5895e6) == Band::g5 && band_of(5945e6) == Band::g6 && band_of(2401e6) == Band::g24);
   CHECK(plan(g6, {{0, 40e6, true, true}}).empty());
   // an adapter without 6 GHz takes what it tunes there (up to 6175 MHz), one without 5 GHz nothing
@@ -2689,6 +2689,14 @@ static void test_planner() {
   // ch 177 alone (5875-5895 MHz): it would hear none of it at 5850 MHz, so it takes nothing
   CHECK(!own_share({{5875e6, 5895e6}}, mt) && own_share({{5875e6, 5895e6}}, {3, 40e6, true, true}));
   CHECK(own_share({{5945e6, 5965e6}}, mt)->centres == std::vector<double>{5955e6}); // 6 GHz ch 1: a stare
+  // an MT7921: the MT7922's limits at 5 GHz, nothing above (the 8812BU hears up to 6174 MHz), and it shares with one
+  const PlanAdapter m21{4, 40e6, true, true, false, false, true};
+  CHECK(plan(g6, {m21}).empty() && plan({{5945e6, 6170e6}}, {m21}).empty() && plan({{6100e6, 6170e6}}, {{0, 40e6, true, true}, m21}).size() == 1);
+  const auto m5 = plan(g5, {m21});
+  CHECK(m5.size() == 1 && m5[0].centres == mt5[0].centres && m5[0].hi == mt5[0].hi);
+  const auto both = plan(g5, {{3, 40e6, true, true}, m21});
+  CHECK(both.size() == 2 && both[0].stream == 4 && both[0].centres == two5[0].centres && both[1].stream == 3 && both[1].centres == two5[1].centres);
+  CHECK(plan({{2401e6, 2483e6}}, {{3, 40e6, true, true}, m21}).size() == 2);
   // only 40 MHz adapters there: as well as the radio tunes, not nothing
   CHECK(!plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}}).empty());
   // under 5 MHz: not planned (its steps would be wider than its span)

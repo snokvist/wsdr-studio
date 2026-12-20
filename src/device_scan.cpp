@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "mt_chip.h"
 #include "receiver.h"
 
 namespace studio {
@@ -80,20 +81,18 @@ std::vector<DeviceInfo> scan_devices() {
   if (list)
     libusb_free_device_list(list, 1);
   libusb_exit(ctx);
-  // A MediaTek MT7922 (M.2) in SDR mode: the mt-wifi-sdr module's device node is there only while the card is
+  // A MediaTek card (MT7922, MT7921) in SDR mode: the mt-wifi-sdr module's device node is there only while the card is
   // switched to it (its tools/sdr-up.sh, which takes the host's Wi-Fi and Bluetooth); studio never switches it.
-  std::error_code ec;
-  if (fs::exists(wsdr::kMt7922Dev, ec)) {
+  if (const uint16_t pid = wsdr::mt_card_pid()) {
     DeviceInfo info;
-    info.pid = wsdr::kPidMt7922;
-    info.model = "MT7922";
-    info.chip = "MT7922";
+    info.pid = pid;
+    info.model = info.chip = wsdr::mt_chip(pid).name;
     info.port = "pci"; // (one card: its claim key "0-pci")
     info.driver = "mt7921_sdr";
     info.can_open = access(wsdr::kMt7922Dev, R_OK) == 0;
     info.max_msps = 80;   // 40 MS/s both chains, 80 MS/s chain 0 (wifi-sdr src/receiver_mt7922.cpp)
     info.min_msps = 40;   // nothing slower
-    info.gapped_msps = 160; // chain 0; PCIe carries a little over half of it
+    info.gapped_msps = pid == wsdr::kPidMt7922 ? 160 : 0; // chain 0; PCIe carries a little over half of it
     out.push_back(info);
   }
   return out;

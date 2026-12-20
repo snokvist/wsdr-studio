@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { newPass, newStation, stationEvent, trackPass, weakest } from '../src/fleetdata';
+import { levelsCompare, newPass, newStation, stationEvent, trackPass, weakest } from '../src/fleetdata';
 import type { Row } from '../src/protocol';
 
 test('a closed adapter keeps its bands and link', () => {
@@ -11,6 +11,12 @@ test('a closed adapter keeps its bands and link', () => {
   assert.deepEqual([s.open, s.bands, s.cu, s.usb3, s.shipUs], [false, ['2.4', '5', '6'], true, true, 90]);
   stationEvent(s, { type: 'caps', slot: 2, open: true, pid: 0xa81a }); // (another one there; a node of before caps had bands)
   assert.deepEqual([s.bands, s.usb3], [['5'], false]);
+});
+
+test('levels compare between Realtek adapters, not with a MediaTek card', () => {
+  const st = (pid: number) => { const s = newStation(2, 1); stationEvent(s, { type: 'caps', slot: 2, open: true, pid }); return s; };
+  assert.ok(levelsCompare(st(0xb812), st(0xc812)) && levelsCompare(st(0x7961), st(0x7961)));
+  assert.ok(!levelsCompare(st(0x7961), st(0xb812)) && !levelsCompare(st(0x7961), st(0x0616)));
 });
 
 test('how long a sweep takes to come back', () => {

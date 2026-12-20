@@ -30,6 +30,8 @@ ProtectHome=yes
 PrivateTmp=yes
 DevicePolicy=closed
 DeviceAllow=char-usb_device rw
+# (a MediaTek card in SDR mode: /dev/mt7921_sdr, a misc device that may appear after the service has started)
+DeviceAllow=char-misc rw
 
 [Install]
 WantedBy=multi-user.target

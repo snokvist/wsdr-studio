@@ -40,7 +40,7 @@ export const mhz = (hz: number, d = 1) => (hz / 1e6).toFixed(d);
 export const searched = (look: Look, fs: number, gapped: boolean) => !gapped && (fs === 20e6 || fs === 40e6 || (look === 'elrs' && fs === 80e6));
 export const spanLabel = (fs: number) => `${fs / 1e6} MHz`;
 export const devKey = (d: Device) => `${d.bus}-${d.port}`;
-// (the MT7922 is a PCIe card, listed with port "pci": no USB link or bus)
+// (the MT7922 and MT7921 are PCIe cards, listed with port "pci": no USB link or bus)
 export const devLabel = (d: Device) =>
   d.port === 'pci' ? `${d.model} · PCIe` : `${d.model} · ${d.speed_mbps >= 5000 ? 'USB 3' : 'USB 2'} · bus ${d.bus}`;
 export const devTitle = (d: Device) =>
@@ -63,8 +63,10 @@ export const snap = (f: number, top = 6165e6) => {
   }
   return Math.min(top, Math.max(5080e6, Math.round(f / 5e6) * 5e6));
 };
-// The highest centre an adapter tunes: the MT7922 goes on into 6 GHz, to 6440 MHz
-export const tuneTop = (pid: number | undefined) => (pid === 0x0616 ? 6440e6 : 6165e6);
+// The MediaTek cards (MT7922, MT7921): other tuning limits, one antenna from 80 MHz up
+export const mtCard = (pid: number | undefined) => pid === 0x0616 || pid === 0x7961;
+// The highest centre an adapter tunes: the MT7922 goes on into 6 GHz, to 6440 MHz; the MT7921 stops at 5850
+export const tuneTop = (pid: number | undefined) => (pid === 0x0616 ? 6440e6 : pid === 0x7961 ? 5850e6 : 6165e6);
 // (5: all above 2.4 GHz, 6 GHz too: one front end as far as tuning goes)
 export const bandOf = (f: number): '2.4' | '5' => (f < 3.7e9 ? '2.4' : '5');
 export const bandOfChans = (c: number[]) => (c.length ? bandOfChan(c[0]) : null); // (picked channels are on one band)

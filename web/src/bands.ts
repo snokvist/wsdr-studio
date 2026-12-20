@@ -5,7 +5,7 @@
 // receives there, so they get cells too, marked as outside Wi-Fi.
 import type { Device } from './protocol';
 import { centre, chName, six20, type Band } from './channels';
-import { bandsOf, snap, tuneTop } from './util';
+import { bandsOf, mtCard, snap, tuneTop } from './util';
 
 export type Range = '2.4' | '5' | 'u12' | 'u2e' | 'u3' | '6';
 // half: a cell's half-width (Hz); out: no Wi-Fi channels (receive only, nothing to join there)
@@ -129,8 +129,8 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
   const step = Math.max(5e6, Math.floor((fs * 0.875) / 5e6) * 5e6);
   const stretches = stretchesOf(range);
   // 2.4 GHz: any span centres on any channel; 5 GHz: a 40 MHz span within 5090-6155 MHz, an 80 MHz
-  // one within 5110-6135 MHz; the MT7922: any within 5150-5850 or 5925-6440 MHz
-  const top = tuneTop(dev.pid), mt = bandsOf(dev).includes('6');
+  // one within 5110-6135 MHz; a MediaTek card: any within 5150-5850 or (MT7922) 5925-6440 MHz
+  const top = tuneTop(dev.pid), mt = mtCard(dev.pid);
   const clamp = (c: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, c));
   const tunable = (c: number) =>
     c < 3.7e9 ? c : mt ? (c < 5925e6 ? clamp(c, 5150e6, 5850e6) : clamp(c, 5925e6, 6440e6))
