@@ -9,8 +9,8 @@
 // which reads as very noisy.
 //
 // The moments are kept per block of about 6.4 us with the time each block's last sample was taken (the time given
-// to FrontEnd::decode with each block, on the same clock), for the last 80 ms or so, as running sums, so a line's
-// are found by two binary searches. A picture's rows are placed in time by its LineTimes: the decoder draws its
+// to FrontEnd::decode with each block, on the same clock), for the last 80 ms or so; a line's first block is found
+// by a binary search. A picture's rows are placed in time by its LineTimes: the decoder draws its
 // lines at an even pace between t_first and t_last.
 #pragma once
 #include <complex>
@@ -43,11 +43,13 @@ public:
   static constexpr double kLag = 80e-6;
   // A line of video (NTSC 63.6 us, PAL 64): the stretch of samples a line is made of.
   static constexpr double kLine = 64e-6;
+  // A capture time this far before the last block's is a step of the clock, not the stamps' jitter (s).
+  static constexpr double kStepBack = 1e-3;
 
 private:
   struct Block {
     double t;        // when its last sample was taken
-    double c2, c4;   // the running sums of the blocks' moments (their samples', the DC taken out) before it
+    float m2, m4;    // the moments of its samples, the DC taken out
   };
   // The first block at or after t, counting from the oldest (_count: none)
   size_t find(double t) const;
@@ -58,7 +60,6 @@ private:
   size_t _next = 0, _count = 0;
   std::complex<float> _dc{};  // the stream's DC, a slow mean
   bool _have = false;         // _dc has a value (and the history runs on without a hole)
-  double _c2 = 0, _c4 = 0;      // the running sums after the newest block
   double _sum2 = 0, _sum4 = 0;  // the block under way ...
   size_t _in = 0;               // ... and its samples so far
 };

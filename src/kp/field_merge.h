@@ -43,6 +43,10 @@ public:
   // Merged pictures go to the sink, on this thread: each row the mean of the adapters' rows, weighted by
   // 1 / (N / S)^2.
   void field(int source, const Frame &f, std::span<const float> q);
+  // Adapter `source` has no field of the moment t (its decoder lost the signal): not waited for.
+  void none(int source, double t);
+  // Adapter `source` gives no more fields (its decoder is gone): not waited for from now on.
+  void leave(int source);
   // How much of the last merged picture each adapter gave: its share of the weight over all rows, [0, 1].
   std::span<const float> shares() const { return _shares; }
 
@@ -59,6 +63,7 @@ private:
   };
   void emit(const Pending &p);
   bool ready(const Pending &p) const;
+  void flush();
 
   FrameSink _sink;
   int _n;

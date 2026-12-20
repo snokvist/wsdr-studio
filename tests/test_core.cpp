@@ -2086,7 +2086,8 @@ static void test_tap() {
 // The field merge (src/kp/field_merge.h) on made-up fields: two adapters' rows averaged by 1 / (N/S)^2; the merged
 // fields go out in time order, each once both have given theirs, also when one adapter's decoder runs more than a
 // field behind; a field that comes after its moment went out is left out; one that stops giving fields is not waited
-// for; a field of another size, or without capture times, is left out.
+// for (at once when it says it has no field, or has gone; else after 0.1 s); a field of another size, or without
+// capture times, is left out.
 static void test_field_merge() {
   const int w = 4, h = 2;
   std::vector<uint8_t> a(w * h * 4, 100), b(w * h * 4, 200), small(2 * h * 4, 50);
@@ -2116,14 +2117,24 @@ static void test_field_merge() {
   CHECK(got.size() == 5 && got[3].first == 1.04 && got[4].first == 1.06 && row(0) == 150);
   m.field(1, frame(b, w, 1.0801), even);
   CHECK(got.size() == 6 && row(0) == 150);
-  // Adapter 1 stops: once its last field is 0.1 s old, adapter 0's go out alone
-  for (int k = 1; k <= 6; k++)
-    m.field(0, frame(a, w, 1.08 + 0.02 * k), even);
-  CHECK(got.size() >= 7 && row(0) == 100);
+  // Adapter 1's decoder loses the signal and says so: adapter 0's field goes out alone at once
+  m.field(0, frame(a, w, 1.10), even);
+  CHECK(got.size() == 6);
+  m.none(1, 1.1001);
+  CHECK(got.size() == 7 && row(0) == 100);
+  // It goes: not waited for
+  m.leave(1);
+  m.field(0, frame(a, w, 1.12), even);
+  CHECK(got.size() == 8 && row(0) == 100);
+  // ... and back: waited for again; one that stops without a word, once its last field is 0.1 s old
+  m.field(1, frame(b, w, 1.1401), even);
+  for (int k = 0; k < 7; k++)
+    m.field(0, frame(a, w, 1.14 + 0.02 * k), even);
+  CHECK(got.size() == 15 && got[8].second[0] == 150 && row(0) == 100); // (1.14 merged; 1.16 to 1.26 once it is 0.1 s quiet)
   const size_t n = got.size();
-  m.field(0, frame(a, w, 1.22), even);
-  m.field(1, frame(small, 2, 1.2201), even); // (back, another size: left out of 1.22's, which adapter 0's set)
-  m.field(0, frame(a, w, 1.24), even);
+  m.field(0, frame(a, w, 1.30), even);
+  m.field(1, frame(small, 2, 1.3001), even); // (back, another size: left out of 1.30's, which adapter 0's set)
+  m.field(0, frame(a, w, 1.32), even);
   CHECK(got.size() == n + 1 && row(0) == 100);
   for (size_t i = 1; i < got.size(); i++)
     CHECK(got[i].first > got[i - 1].first);
@@ -2170,6 +2181,11 @@ static void test_line_quality() {
     wrong += (in && rows[k] <= 0.5f) || (out && (rows[k] < 0.08f || rows[k] > 0.12f));
   }
   CHECK(high > 50 && wrong == 0);
+  // A bank stamped 20 us early (the stamps jitter): the history stays
+  const float r1 = q.at(t - 0.006, t - 0.005);
+  t += 8192 / fs - 20e-6;
+  q.feed(x.data(), x.size(), t);
+  CHECK(r1 > 0.08f && r1 < 0.12f && q.at(t - 0.006 - 8192 / fs + 20e-6, t - 0.005 - 8192 / fs + 20e-6) == r1);
   // A hole of 4 banks
   q.lost();
   for (auto &v : x)

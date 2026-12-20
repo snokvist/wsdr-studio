@@ -42,11 +42,17 @@ void LineQuality::feed(const std::complex<float> *x, size_t n, double t_end) {
     _in += m;
     i += m;
     if (_in == _len) {
-      const double inv = 1.0 / static_cast<double>(_len), t = t_end - static_cast<double>(n - i) / _fs;
-      if (_count && t <= block(_count - 1).t) _count = 0;  // (the clock stepped back: the blocks before are dropped)
-      _ring[_next] = {t, _c2, _c4};
-      _c2 += _sum2 * inv;
-      _c4 += _sum4 * inv;
+      const double inv = 1.0 / static_cast<double>(_len);
+      double t = t_end - static_cast<double>(n - i) / _fs;
+      // The blocks stay in time order: a capture time a little before the last block's (the stamps of the adapter's
+      // banks jitter by tens of us) is taken as just after it; a step of the clock back drops the blocks before
+      if (_count && t <= block(_count - 1).t) {
+        if (t < block(_count - 1).t - kStepBack)
+          _count = 0;
+        else
+          t = block(_count - 1).t + 1e-9;
+      }
+      _ring[_next] = {t, static_cast<float>(_sum2 * inv), static_cast<float>(_sum4 * inv)};
       _next = (_next + 1) % _ring.size();
       _count = std::min(_count + 1, _ring.size());
       _sum2 = _sum4 = 0;
@@ -66,14 +72,16 @@ size_t LineQuality::find(double t) const {
 }
 
 float LineQuality::at(double t0, double t1) const {
-  // The blocks that ended in [t0, t1], [a, b): the running sums after the last of them less those before the first.
-  // Fewer than 3/4 of the blocks such a stretch holds (samples lost: a line the decoder did not draw, keeping the
-  // picture before's) is not known.
-  const size_t a = find(t0), b = find(std::nextafter(t1, t1 + 1));
-  const double k = static_cast<double>(b - a), whole = (t1 - t0) * _fs / static_cast<double>(_len);
-  if (b <= a || k < 0.75 * whole) return kNone;
-  const double m2 = ((b < _count ? block(b).c2 : _c2) - block(a).c2) / k, m4 = ((b < _count ? block(b).c4 : _c4) - block(a).c4) / k;
-  if (m2 <= 0) return kNone;
+  // The blocks that ended in [t0, t1] (about 10 for a line). Fewer than 3/4 of the blocks such a stretch holds
+  // (samples lost: a line the decoder did not draw, keeping the picture before's) is not known.
+  double m2 = 0, m4 = 0, k = 0;
+  for (size_t j = find(t0); j < _count && block(j).t <= t1; j++, k++) {
+    m2 += block(j).m2;
+    m4 += block(j).m4;
+  }
+  if (k < 0.75 * (t1 - t0) * _fs / static_cast<double>(_len) || m2 <= 0) return kNone;
+  m2 /= k;
+  m4 /= k;
   const double s = m2m4_signal(m2, m4);
   if (s <= m2 / kNone) return kNone;
   return static_cast<float>(std::min((m2 - s) / s, static_cast<double>(kNone)));

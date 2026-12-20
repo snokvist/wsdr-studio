@@ -124,6 +124,7 @@ public:
   void leave(int i, const BinarySink *lead) {
     std::lock_guard<std::mutex> l(_m);
     _used[i] = false;
+    _merge.leave(i);
     if (lead && _lead == lead)
       _lead = nullptr;
   }
@@ -136,16 +137,20 @@ public:
     }
     _merge.field(i, f, q);
   }
-  // Place i's share of the last merged field, and how many places gave to it; -1: none merged yet
+  // Place i has no field of the moment t (its decoder lost the signal)
+  void none(int i, double t) {
+    std::lock_guard<std::mutex> l(_m);
+    _merge.none(i, t);
+  }
+  // Place i's share of the last merged field, and how many places gave to it (0: none merged yet)
   std::pair<double, int> share(int i) {
     std::lock_guard<std::mutex> l(_m);
     const auto sh = _merge.shares();
-    return {_merged ? sh[i] : -1, static_cast<int>(std::count_if(sh.begin(), sh.end(), [](float x) { return x > 0; }))};
+    return {sh[i], static_cast<int>(std::count_if(sh.begin(), sh.end(), [](float x) { return x > 0; }))};
   }
 
 private:
   void out(const kp::Frame &f) {
-    _merged = true;
     if (_lead)
       (*_lead)(encode_video(f, _seq++, now_s(), _lock, _colour));
   }
@@ -153,7 +158,7 @@ private:
   std::mutex _m;
   kp::FieldMerge _merge; // (its sink: out(), under _m)
   const BinarySink *_lead = nullptr;
-  bool _used[kMost] = {}, _merged = false;
+  bool _used[kMost] = {};
   uint32_t _seq = 0;
   float _lock = 0;
   bool _colour = false;
@@ -225,7 +230,7 @@ public:
     }
     if (_group) { // its share of the last merged field, and of how many adapters that was
       const auto [share, of] = _group->share(_place);
-      if (share >= 0)
+      if (of > 0)
         j["merge"] = {{"share", share}, {"of", of}};
     }
     _fields_at = _fields;
@@ -252,6 +257,8 @@ private:
         _group->field(_place, f, _q);
     } else if (!_group || _lead) {
       _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));
+    } else if (f.times.t_first > 0) {
+      _group->none(_place, f.times.t_first); // (searching: the others are not to wait for it)
     }
   }
 

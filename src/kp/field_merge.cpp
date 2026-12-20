@@ -56,6 +56,22 @@ void FieldMerge::field(int source, const Frame &f, std::span<const float> q) {
       std::copy_n(q.begin(), std::min<size_t>(q.size(), f.height), part.q.begin());
     }
   }
+  flush();
+}
+
+void FieldMerge::none(int source, double t) {
+  if (source < 0 || source >= _n) return;
+  _last[source] = std::max(_last[source], t);
+  flush();
+}
+
+void FieldMerge::leave(int source) {
+  if (source < 0 || source >= _n) return;
+  _last[source] = 0;
+  flush();
+}
+
+void FieldMerge::flush() {
   // Out in time order, each moment once no adapter that gives fields is still to give its field of it
   while (!_pending.empty() && (ready(_pending.front()) || _pending.size() > kMostPending)) {
     emit(_pending.front());

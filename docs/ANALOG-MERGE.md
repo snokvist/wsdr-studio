@@ -21,7 +21,8 @@ ELRS and spectrum adapters keep their jobs.
   1 / (N/S)², with N/S no lower than 0.01 for its weight. It works in 16-bit fixed point on the decoder's RGBX picture
   before Studio turns it into Y, U and V (RGB is a fixed matrix of Y, U and V, so the mean is the same picture). The
   merged fields go out in time order, each once every adapter has given its field of that moment or one after it, so an
-  adapter whose decoder runs behind is waited for; one that has given nothing for 0.1 s is not. A field that comes after
+  adapter whose decoder runs behind is waited for; one whose decoder lost the signal says so and is not, nor one
+  that has gone or has given nothing for 0.1 s. A field that comes after
   its moment went out, or of another size (another standard), is left out. The merge costs 0.44 ms a field with two
   adapters and 0.79 ms with four.
 - **In Studio** (`src/video.cpp`, `src/video.h`). Fleet's Watch opens the picture's adapter as the lead of a merge and
