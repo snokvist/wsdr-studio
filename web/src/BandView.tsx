@@ -73,6 +73,7 @@ export function BandView(p: {
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
   const told = useRef(''); // what the panel was last told,
   const asked = useRef(new Map<number, Look>()); // ... and by stream what an adapter was asked to look for, until it says so
+  const askedLight = useRef(new Map<number, boolean>()); // ... and whether to make its rows from a share of the samples
   const [drawer, setDrawer] = useState(false); // the plan's settings shown
   const [link, setLink] = useState(0); // goes up when the hub needs the plan again
   const [more, setMore] = useState(''); // the adapter whose other settings are open
@@ -181,7 +182,10 @@ export function BandView(p: {
       for (const s of st.current.stations.values())
         if (s.open && [s.look, asked.current.get(s.stream)].some((l) => l && l !== 'off')) // (or it has not answered yet)
           void p.hub.request('dsp', { stream: s.stream, look: 'off' }).catch(() => {});
+      for (const s of st.current.stations.values()) // (and this PC's on the picture back to all their samples)
+        if (s.open && !s.node && (s.light || askedLight.current.get(s.stream))) void p.hub.request('dsp', { stream: s.stream, light: false }).catch(() => {});
       asked.current.clear();
+      askedLight.current.clear();
       p.setListen(null);
       p.setWatched(null);
       told.current = '';
@@ -644,6 +648,14 @@ export function BandView(p: {
       else if (asked.current.get(s.stream) !== want) {
         asked.current.set(s.stream, want);
         ask('dsp', { stream: s.stream, look: want }).catch((e: Error) => setNote(`${s.label}: ${e.message}`));
+      }
+      // This PC's adapters on the picture make their rows from a share of the samples, as nodes do (a node's is its
+      // switch): 13 % of a core each at 40 MS/s, their waterfall thinner while it is shown
+      const light = job === 'watch';
+      if (s.node || !s.open || s.light === undefined || s.light === light) askedLight.current.delete(s.stream);
+      else if (askedLight.current.get(s.stream) !== light) {
+        askedLight.current.set(s.stream, light);
+        ask('dsp', { stream: s.stream, light }).catch((e: Error) => setNote(`${s.label}: ${e.message}`));
       }
     }
   });
