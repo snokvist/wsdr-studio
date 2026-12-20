@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The ELRS family's panel (the dock at the right of the plots): the links found, and of the one picked its
 // sticks, switches, telemetry, link figures and hop channels; before any is found, why (stopped, not on 2.4 GHz, a span
-// that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second.
+// that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second,
+// the sticks as their packets come.
 import { Fragment, useEffect, useId, useState } from 'react';
 import { SLOT_NAME, mhz, searched, spanLabel } from '../util';
-import { LINK_COLOUR, type ElrsLink } from './elrs';
+import { LINK_COLOUR, type ElrsLink, type ElrsStore } from './elrs';
 import type { LookPanelProps, LookView } from './index';
 
 const STICKS = ['Roll', 'Pitch', 'Throttle', 'Yaw']; // channels 1-4 (AETR)
@@ -34,13 +35,36 @@ function Gimbal(p: { x: number; y: number; label: string; what: string }) {
     </div>
   );
 }
-// Both sticks from channels 1-4 (Mode 2: throttle and yaw on the left, pitch and roll on the right); the overview shows them too
-export const Sticks = ({ ch: [roll, pitch, throttle, yaw] }: { ch: number[] }) => (
-  <>
-    <Gimbal x={yaw} y={throttle} label={`Left stick: throttle ${throttle}, yaw ${yaw}`} what="throttle · yaw" />
-    <Gimbal x={roll} y={pitch} label={`Right stick: pitch ${pitch}, roll ${roll}`} what="pitch · roll" />
-  </>
-);
+// Both sticks from channels 1-4 (Mode 2: throttle and yaw on the left, pitch and roll on the right), also for the
+// overview; values: with the list of the four numbers. They follow the link's packets, the other figures do not.
+export function Sticks({ elrs, id, values }: { elrs: ElrsStore; id: number; values?: boolean }) {
+  const [ch, setCh] = useState(() => elrs.sticks(id));
+  useEffect(() => {
+    const t = window.setInterval(() => setCh(elrs.sticks(id)), 20); // (the same array until a packet brings another: nothing is drawn then)
+    return () => window.clearInterval(t);
+  }, [elrs, id]);
+  if (!ch) return null;
+  const [roll, pitch, throttle, yaw] = ch;
+  return (
+    <>
+      <Gimbal x={yaw} y={throttle} label={`Left stick: throttle ${throttle}, yaw ${yaw}`} what="throttle · yaw" />
+      <Gimbal x={roll} y={pitch} label={`Right stick: pitch ${pitch}, roll ${roll}`} what="pitch · roll" />
+      {values && (
+        <dl>
+          {STICKS.map((name, i) => (
+            <Fragment key={name}>
+              <dt>
+                <span>{i + 1}</span>
+                {name}
+              </dt>
+              <dd>{ch[i]}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+    </>
+  );
+}
 
 const level = (db: number) => (
   <span className="level">
@@ -238,18 +262,7 @@ export function ElrsPanel(p: LookPanelProps) {
             </h3>
             {sel.sticks ? (
               <div className={`gimbals${dim}`}>
-                <Sticks ch={sel.sticks} />
-                <dl>
-                  {STICKS.map((name, i) => (
-                    <Fragment key={name}>
-                      <dt>
-                        <span>{i + 1}</span>
-                        {name}
-                      </dt>
-                      <dd>{sel.sticks![i]}</dd>
-                    </Fragment>
-                  ))}
-                </dl>
+                <Sticks elrs={elrs} id={sel.id} values />
               </div>
             ) : (
               <span className="note">No stick packet from this link yet.</span>

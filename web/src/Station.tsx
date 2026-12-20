@@ -284,7 +284,8 @@ export function Station(p: {
     let lastRestarts = 0;
     let wifiDropped = -1; // the backend's count is since it started: the first event is the baseline
     const searched = (dropped: number) => {
-      if (wifiDropped >= 0 && dropped > wifiDropped) setWifiSkipped(Date.now()); // the backend fell behind: some samples not searched
+      // the backend fell behind: some samples were not searched (noted once a second at most: each note is a redraw)
+      if (wifiDropped >= 0 && dropped > wifiDropped) setWifiSkipped((t) => (Date.now() - t < 1000 ? t : Date.now()));
       wifiDropped = dropped;
     };
     // ELRS marks: the store's merged packets, those this view's adapter decoded, each at its own time here

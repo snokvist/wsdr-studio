@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // ExpressLRS (Look for: ELRS): from the backend's "elrs" events (src/engine.cpp: the packets decoded in one
-// stream's samples, every 0.2 s) to the links on the air. The two views' streams are merged (a packet both
+// stream's samples, every 0.04 s) to the links on the air. The two views' streams are merged (a packet both
 // adapters decoded counts once), and each link keeps its sticks, switches, levels, hop channels and what its
 // receiver sends back. No React
 // here (tests/elrs.test.ts); the panel is ElrsPanel.tsx, the marks are display.ts's.
@@ -183,7 +183,7 @@ export type ElrsLink = {
 };
 
 const SETTLE = 0.1;    // s: once the other stream has scanned this far past a packet's start, its copy of it has come
-const SILENT_MS = 500; // a stream with no event for this long (they come every 0.2 s) is not scanning
+const SILENT_MS = 500; // a stream with no event for this long (they come every 0.04 s) is not scanning
 const LOST = 2, GONE = 60, HOPS = 5; // s without a packet: lost, then off the list; the hops' window
 const LOST_FEW = 7; // ... lost where under 10 channels are heard: a 50 Hz link can be on others for some seconds
 type Stream = { tUtc: number; at: number; channels: number; ev: { tUtc: number; n: [number, number]; missed: [number, number] }[] };
@@ -227,6 +227,11 @@ export class ElrsStore {
   listen(fn: (p: ElrsPacket[]) => void): () => void {
     this.subs.add(fn);
     return () => this.subs.delete(fn);
+  }
+
+  // A link's sticks (channels 1-4) as of now; another array only when a packet brought them
+  sticks(id: number): number[] | null {
+    return this.byId.get(id)?.sticks ?? null;
   }
 
   // The streams' clock: how far the scanning has got (the slower of the streams that deliver); with none

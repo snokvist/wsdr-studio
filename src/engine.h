@@ -186,7 +186,7 @@ private:
 
   // What is looked for (DspConfig::look: Wi-Fi frames, other signals, ExpressLRS links): the DSP thread hands
   // path A's samples (shared with the taps) to a thread of their own (dropped when it falls behind), which sends
-  // what it finds as "wifi" or "elrs" events, a few times a second
+  // what it finds as "wifi" (a few times a second) or "elrs" events (25 times a second)
   struct WifiChunk {
     Samples x;
     double t_end = 0, utc_end = 0, fs = 0, centre = 0; // t_end: the rows' clock; utc_end: BankMeta::t_utc's

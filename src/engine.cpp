@@ -1352,14 +1352,14 @@ void Engine::wifi_loop() {
     const double now = now_s();
     const uint64_t d = _wifi_dropped.load();
     if (look == Look::elrs) {
-      // Every 0.2 s while samples come: {"type":"elrs","t_utc": the samples scanned so far end here (s),
+      // Every 0.04 s while samples come: {"type":"elrs","t_utc": the samples scanned so far end here (s),
       // "channels": the band's channels inside the span, "packets":[[t (s, the rows' clock), t_utc (s), channel
       // MHz, link (the seed its CRC is right with), rate Hz, type (0 sticks, 1 data, 2 sync, 3 telemetry: the
       // receiver's), dB over the channel's floor, airtime us, then for sticks: ch1, ch2, ch3, ch4 (0..1023), the
       // switch byte; for telemetry: its 6 content bytes as they are (the page reads them: web/src/look/elrs.ts)]...],
       // "missed": [at 50 Hz, at 250 Hz]: bursts of that rate's length that gave no packet since
       // the last event, "dropped": banks skipped (as "wifi")}
-      if (fresh && now - sent > 0.2) {
+      if (fresh && now - sent > 0.04) {
         json arr = json::array();
         for (const auto &p : links) {
           json e = {std::round(p.t * 1e6) / 1e6, std::round(p.t_utc * 1e6) / 1e6, std::round(p.mhz * 10) / 10, p.seed, p.rate_hz,

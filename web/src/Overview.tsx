@@ -98,7 +98,7 @@ function Links({ elrs }: { elrs: ElrsStore }) {
         const state = l.lost ? 'lost' : l.arm === null ? '' : l.arm ? 'armed' : 'disarmed';
         return (
           <div key={l.id} role="group" aria-label="ELRS link" className={`ov-link ${state}`}>
-            {l.sticks && <div><Sticks ch={l.sticks} /></div>}
+            {l.sticks && <div><Sticks elrs={elrs} id={l.id} /></div>}
             <p><span><b>{l.txDb === null ? '–' : minus(Math.round(l.txDb))}</b> dB</span><span><b>{l.seen}</b> %</span></p>
             {l.tlm.battery && <p className={l.telemetry || l.lost ? '' : 'ov-old'}><span><b>{l.tlm.battery.volts.toFixed(1)}</b> V</span></p>}
             <p className="ov-arm">{state}</p>
