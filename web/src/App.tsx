@@ -143,9 +143,12 @@ export default function App() {
   useEffect(() => elrs.clear(), [heardOn, elrs]); // (nor are other adapters')
   // The Fleet's analog scan: what it found, and its switches
   const [analog] = useState(() => new AnalogStore());
+  const [watched, setWatched] = useState<number | null>(null); // the transmitter whose picture is shown (Hz)
   const { fleetLook } = prefs, scans = inBand && fleetLook.analog;
   useEffect(() => {
-    if (!scans) analog.clear();
+    if (scans) return;
+    analog.clear();
+    setWatched(null);
   }, [scans, analog]);
   const fleetRange: Range = !fleetLook.analog && RANGES[prefs.fleetRange].whole ? '5' : prefs.fleetRange === 'fpvl' && !fleetLook.low ? 'fpv' : prefs.fleetRange;
   const setWant = (k: keyof Want, on: boolean) => updatePrefs((old) => {
@@ -991,7 +994,8 @@ export default function App() {
                 toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })}
                 devices={devices} off={prefs.fleetOff}
                 setOff={setOff}
-                want={fleetLook} jobs={prefs.fleetJobs} setJob={setJob} setListen={setListen} analog={analog} sidebar={sbEl} />
+                want={fleetLook} jobs={prefs.fleetJobs} setJob={setJob} setListen={setListen} analog={analog} sidebar={sbEl}
+                watched={watched} setWatched={setWatched} />
             )}
             {inMap && (
               <SpectralMap
@@ -1052,7 +1056,7 @@ export default function App() {
         </main>
         {inBand && (
           <aside className="dock" aria-label="Look for">
-            <FleetPanel listen={listen} want={fleetLook} setWant={setWant} analog={analog} elrs={elrs} phrase={phrase} setPhrase={setPhrase} />
+            <FleetPanel listen={listen} want={fleetLook} setWant={setWant} analog={analog} watched={watched} setWatched={setWatched} elrs={elrs} phrase={phrase} setPhrase={setPhrase} />
           </aside>
         )}
         {Dock && (

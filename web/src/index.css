@@ -308,6 +308,11 @@ button.rtab.s1 { background: var(--view-b); }
 .smap-plots canvas.lanes { flex: none; width: 100%; background: #0b0e13; }
 .band-compare { margin: 8px 12px 0; font-size: 12px; }
 .smap-plots.band-plots { overflow-y: auto; scrollbar-width: thin; } /* (the detail and the table below the plots scroll; .smap-plots, below, would hide them) */
+/* watching an analog transmitter: its picture where the plots are, larger: over the table too */
+.band-plots.watching > canvas { display: none; }
+.band-plots .inspector.video:not(.big) { position: static; flex: 1 0 260px; width: auto; max-height: none; margin: 8px 12px 0; overflow: hidden; box-shadow: none; }
+.band-plots .inspector.video.big { left: 12px; }
+.band-plots .inspector.video canvas.pic { flex: 1 1 0; min-height: 0; width: auto; max-width: 100%; align-self: center; }
 .smap-plots.band-plots > canvas.spectrum { flex: 1 0 38%; } /* (it takes what the table leaves) */
 .band-detail { flex: none; border-top: 1px solid var(--line); }
 .band-detail-head { display: flex; align-items: center; gap: 6px; margin: 6px 12px; font-size: 12px; flex-wrap: wrap; row-gap: 4px; }
@@ -425,8 +430,11 @@ button.rcell > span { max-width: 100%; }
 .dock .badge { padding: 1px 6px; white-space: nowrap; }
 /* the Fleet's switches and the analog transmitters found (FleetPanel.tsx) */
 .dock button.toggle b { font-size: 14px; }
+.dock button.toggle small.amber { color: var(--warn); }
 .finds { margin: 0; padding: 0; list-style: none; }
 .finds li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; font-size: 12px; color: var(--muted2); background: #13202c; border-top: 1px solid var(--line); }
+.finds li { position: relative; }
+.finds li button { position: absolute; right: 10px; top: 8px; }
 .finds b { font-size: 14px; color: #fff; }
 .finds small { font-size: 11px; color: var(--muted); }
 /* a state without a link to show (ElrsPanel.tsx): what it is and what to do, as the plot's cards (.vcard) */
