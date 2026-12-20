@@ -2,6 +2,7 @@
 #include "lan.h"
 #include "lan_auth.h"
 #include "protocol.h"
+#include "receiver.h"
 #include "server.h"
 
 #include <unistd.h>
@@ -317,7 +318,7 @@ struct Hub::Impl {
     return n ? *n : node;
   }
   void accept();
-  void send_beacon();
+  void send_beacon(); // (and asks the nodes for their time)
   bool admit(const std::string &node, const std::string &host);
   void node_up(const std::shared_ptr<NodeSession> &s);
   void node_down(const NodeSession *s);
@@ -330,6 +331,7 @@ class NodeSession : public std::enable_shared_from_this<NodeSession> {
 public:
   NodeSession(tcp::socket &&s, Hub::Impl &hub) : _ws(std::move(s)), _hub(hub), _timer(hub.io) {}
   std::string node, name, host; // host: the node's address (a reconnect comes from the same one)
+  NodeClock clock;
 
   // (counted in hub.unauthed until it authenticates or closes)
   void accept(http::request<http::string_body> req) {
@@ -528,6 +530,15 @@ void Hub::Impl::send_beacon() {
       dump_safe({{"wsdr_hub", 1}, {"hub", id}, {"name", hostname()}, {"port", kLanPort}, {"pairing", pair_open}}));
   beacon.async_send_to(net::buffer(*msg), udp::endpoint(net::ip::address_v4::broadcast(), kLanPort),
                        [msg](beast::error_code, size_t) {});
+  for (const auto &[n, s] : std::map(nodes)) { // (a copy: a link that fails leaves nodes)
+    const uint64_t rid = next_rid++;
+    pending[rid] = {[&c = s->clock, sent = now_s()](const json &r) { // (a node of 0.6.0 or before refuses)
+                      if (const auto t = r.find("utc"); t != r.end() && t->is_number())
+                        c.answer(now_s() - sent, t->get<double>(), wsdr::utc_now());
+                    },
+                    json(), s.get(), -1};
+    s->send_text(dump_safe({{"cmd", "clock"}, {"id", rid}}));
+  }
   beacon_timer.expires_after(std::chrono::seconds(2));
   beacon_timer.async_wait([this](beast::error_code ec) {
     if (!ec)
@@ -644,6 +655,11 @@ void Hub::Impl::from_node(const NodeSession &s, json e) {
   e["stream"] = e["slot"] = hs;
   e["node"] = s.node;
   e["node_name"] = s.name;
+  if (*type == "elrs") { // its UTC times, on this host's clock
+    e.at("t_utc") = e.at("t_utc").get<double>() - s.clock.ahead;
+    for (json &p : e.at("packets"))
+      p.at(1) = p.at(1).get<double>() - s.clock.ahead;
+  }
   std::string text = dump_safe(e);
   Remote &r = remotes[hs];
   if (*type == "caps")

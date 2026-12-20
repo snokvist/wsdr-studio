@@ -87,8 +87,10 @@ spans cover more of the band (two 40 MHz spans at 2422 and 2462 MHz have 78 of t
 same span miss less.
 
 - A small board has room for one listening adapter at 40 MS/s. The panel says when one skips samples.
-- The hosts' clocks must agree within about 2 ms (NTP). 50 ms apart, a link between two hosts loses a fifth of its packets
-  in the panel; some seconds apart, nearly all.
+- For this the hosts' clocks need not agree: the studio asks each node for its time every 2 s and corrects its packets'
+  times, to half the link's round trip or better (a slow Wi-Fi link may be too slow for the 2 ms this takes). A node of
+  0.6.0 or before can't answer: its clock must be within about 2 ms (NTP), or packets are lost or count twice. After a
+  host's clock is set while its adapters run, stop and start them: their packets' times follow it only slowly.
 
 ## When it does not join
 
