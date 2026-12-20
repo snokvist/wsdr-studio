@@ -279,6 +279,8 @@ unless noted.
        - Analog: the rest scan 5645-5945 MHz in 25 MHz steps (the low band, from 5370, as an option), shared out between
          them; the low steps go to a card that does not tune to the top. It takes 40 MHz without gaps.
        - A node searches with one adapter. Where there are adapters for one of the two only, one switch turns the other off.
+       - A node's adapter that drops out keeps its job for 3 s, so the others are not retuned. Adapters go by their MAC; one
+         without shows the spectrum. The scan uses a MediaTek card up to 5850 MHz (the MT7922 has nothing from there to 5925).
        - The others are on Spectrum: they share the sweep's channels, or sweep their own.
      - **Analog transmitters found** (`web/src/look/analog.ts`): the finder's marks, joined with the rows (where the
        adapter was tuned, how strong it was). Left out: a mark whose sync tip or white is at the span's edge (its

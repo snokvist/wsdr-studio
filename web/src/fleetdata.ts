@@ -44,7 +44,7 @@ export type Station = {
   look?: Look; // what its samples are searched for (settings)
   centre: number; // its span's centre now (Hz; 0 unknown)
   widest: number; // its widest span without gaps (Hz; caps)
-  top: number; // the highest centre it tunes (Hz)
+  top: number; // the highest centre it tunes of the 5 GHz band (Hz)
   // % of its banks its host had no time for, smoothed over some seconds; and the totals it is made of: the search's
   // (elrs event; undefined: none yet), and at the last status the banks and those lost
   skipped: number; dropped?: number; was: { banks: number; lost: number } | null;
@@ -186,7 +186,7 @@ export function stationEvent(s: Station, e: any) {
     if (e.open) { // (closed caps say nothing of the adapter: it keeps these, what it heard is still shown)
       s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
       s.mt = mtCard(e.pid) ? e.pid : 0;
-      s.top = tuneTop(e.pid);
+      s.top = s.mt ? 5850e6 : tuneTop(e.pid); // (the MT7922 goes on at 5925)
       s.cu = jaguar3(e.chip ?? '');
       s.usb3 = !!e.superspeed;
       s.shipUs = e.ship_us ?? 0;

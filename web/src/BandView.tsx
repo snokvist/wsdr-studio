@@ -33,7 +33,9 @@ const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
 
 type PlanEvent = { on: boolean; revisit_s?: number; stretches?: [number, number][]; assignments?: PlanShare[]; adapters?: Record<string, 'out' | { stretches?: [number, number][] }> };
 const JOBS: [Job | 'auto', string][] = [['auto', 'Auto'], ['elrs', 'ELRS'], ['analog', 'Analog'], ['spectrum', 'Spectrum'], ['off', 'Off']];
-const OPEN_TRIES = 3, OPEN_AGAIN_MS = 4000; // an adapter that does not open (it may still be closing in a view)
+// An adapter that does not open (it may still be closing in a view), or stops again soon: tried a few times, then seldom
+const TRIES = 3, AGAIN_MS = 4000, SELDOM_MS = 60000, SOON_MS = 30000;
+const AWAY_MS = 3000; // a node's adapter that went away keeps its job this long (the hub's plan waits too)
 
 export type FleetKeys = { esc: () => boolean }; // esc: whether it closed something
 
@@ -45,7 +47,7 @@ export function BandView(p: {
   scale: Scale | null; // the user's scale; null: Auto
   showAvg: boolean; showPeak: boolean; toggleTrace: (t: 'avg' | 'peak') => void; // the traces (shared with the other views)
   devices: Device[]; // this PC's adapters
-  off: string[]; setOff: (key: string, off: boolean) => void; // which of them are left alone (bus-port)
+  off: Prefs['fleetOff']; setOff: (key: string, mac?: string) => void; // which of them are left alone (bus-port)
   want: Want; jobs: Prefs['fleetJobs']; setJob: (mac: string, j: Job | 'auto') => void; // Look for's switches, the jobs set by hand
   setListen: (x: Listen | null) => void; analog: AnalogStore; // for the panel: what the adapters do, what the scan found
   sidebar: HTMLElement | null; // where the sidebar's groups go
@@ -68,7 +70,7 @@ export function BandView(p: {
   const told = useRef(''); // what the panel was last told,
   const asked = useRef(new Map<number, Look>()); // ... and by stream what an adapter was asked to look for, until it says so
   const [drawer, setDrawer] = useState(false); // the plan's settings shown
-  const [link, setLink] = useState(0); // counts the connections: a new one is sent the plan again
+  const [link, setLink] = useState(0); // goes up when the hub needs the plan again
   const [more, setMore] = useState(''); // the adapter whose other settings are open
   const [planRow, setPlanRow] = useState(''); // the drawer's picked row: '' the shared channels, else an adapter's MAC
   const opts = useRef({ age, layers, diff, wfMode: p.wfMode, smooth: p.smooth });
@@ -76,7 +78,8 @@ export function BandView(p: {
   const firstPass = useRef(0); // when the plan has been once over its channels (ms): before, some are not heard yet
   const drawRef = useRef<() => void>(() => {});
   const opening = useRef(new Map<number, string>()); // stream -> the adapter being opened there
-  const tried = useRef(new Map<string, { n: number; at: number; why: string }>()); // this PC's that did not open
+  const tried = useRef(new Map<string, { n: number; at: number; why: string }>()); // this PC's that were opened; why: it did not
+  const here = useRef(new Map<number, number>()); // when a stream was last open (ms)
   const scanning = useRef(new Set<number>()); // the streams that scan for analog video
   const mine = useRef(new Set<number>()); // the streams this view opened: leaving closes these (not another window's or a script's)
   const gone = useRef(false); // left: an open still in flight is closed when it lands
@@ -113,15 +116,10 @@ export function BandView(p: {
           if (scanning.current.has(r.slot)) p.analog.row(r, station(r.slot).gain, copyDb(!!station(r.slot).mt));
           if (ingestRow(station(r.slot), r, (f) => (f >= lo && f < lo + n * 1e6 ? Math.floor((f - lo) / 1e6) : -1), opts.current.smooth)) requestDraw();
         },
-        // (each time the socket comes up: a reconnected client is a new one at the server)
-        connection: (up) => {
-          if (!up) return;
-          setLink((x) => x + 1);
-          p.hub.request('fleet', { watch: true }).catch(() => {});
-        },
         event: (e) => {
           const t = st.current;
           if (e.type === 'plan') {
+            if (!e.on && planRef.current.on) setLink((x) => x + 1); // (another window left the Fleet: this one's goes on)
             setPlanEv(e);
             firstPass.current = Date.now() + ((e.revisit_s ?? 0) + 2) * 1e3;
             planRef.current = e;
@@ -144,6 +142,15 @@ export function BandView(p: {
       }),
     [p.hub, n, lo], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  // Each time the socket comes up (a reconnected client is a new one at the server)
+  useEffect(() => p.hub.subscribe({
+    slot: null,
+    connection: (up) => {
+      if (!up) return;
+      setLink((x) => x + 1);
+      p.hub.request('fleet', { watch: true }).catch(() => {});
+    },
+  }), [p.hub]);
   // Leaving closes the fleet down: the plan stops (the hub's one plan: with two windows on one hub,
   // leaving Fleet in either stops it), the streams this view opened close, and the hub's nodes stop sending rows if no other window shows the fleet.
   useEffect(() => {
@@ -466,7 +473,7 @@ export function BandView(p: {
       await p.hub.request('open', { stream, pid: d.pid, bus: d.bus, port: d.port, freq: plan.centres[0], rate_sel: plan.rate_sel, wide: true });
       if (gone.current) return void p.hub.request('close', { stream }).catch(() => {}); // (left meanwhile)
       mine.current.add(stream);
-      tried.current.delete(k);
+      tried.current.set(st.current.stations.get(stream)?.key || k, { n: tried.current.get(k)?.n ?? 0, at: Date.now(), why: '' });
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -483,7 +490,7 @@ export function BandView(p: {
     }
   }
   async function remove(x: Station) {
-    p.setOff(x.key, true);
+    p.setOff(x.key, x.mac);
     mine.current.delete(x.stream);
     await p.hub.request('close', { stream: x.stream }).catch((e: Error) => setNote(`${x.label}: ${e.message}`));
   }
@@ -492,20 +499,31 @@ export function BandView(p: {
   // bus as it opens (an 8812BU switched to USB 3)
   useEffect(() => {
     if (opening.current.size) return;
-    const open = new Set([...st.current.stations.values()].filter((x) => x.open).map((x) => x.key));
+    const now = Date.now(), open = new Set([...st.current.stations.values()].filter((x) => x.open).map((x) => x.key));
+    for (const [k, t] of tried.current) // (one that opened and is closed again, not by us)
+      if (!t.why && !open.has(k) && !(k in p.off)) {
+        if (now - t.at > SOON_MS) tried.current.delete(k);
+        else tried.current.set(k, { n: t.n + 1, at: now, why: 'it stopped again' });
+      }
+    const off = [...st.current.stations.values()].find((x) => x.open && x.key && p.jobs[x.mac] === 'off'); // (switched off on another bus)
+    if (off) return void remove(off);
     const next = p.devices.find((d) => {
       const k = devKey(d), t = tried.current.get(k);
-      return d.can_open && !open.has(k) && !p.off.includes(k) && (!t || (t.n < OPEN_TRIES && Date.now() - t.at > OPEN_AGAIN_MS));
+      return d.can_open && !open.has(k) && !(k in p.off) && (!t || Date.now() - t.at > (t.n < TRIES ? AGAIN_MS : SELDOM_MS));
     });
     if (next) void add(next);
   });
-  const plugged = JSON.stringify(p.devices.map((d) => [devKey(d), d.can_open]));
-  useEffect(() => tried.current.clear(), [plugged]); // (something was plugged in or let go)
 
   const stations = [...st.current.stations.values()];
   const fleet = stations.filter((x) => x.open);
-  // Who does what
-  const does = assign(fleet, p.jobs, p.want);
+  // Who does what: by MAC (the hub's plan goes by it: one without shows the spectrum), a node's adapter also while it is
+  // away for a moment, so that a short dropout does not retune the others
+  const held = stations.filter((x) => x.open || (x.node && Date.now() - (here.current.get(x.stream) ?? 0) < AWAY_MS)).sort((a, b) => +b.open - +a.open);
+  const able = held.filter((x, i) => x.mac && held.findIndex((y) => y.mac === x.mac) === i).sort((a, b) => a.stream - b.stream);
+  useEffect(() => {
+    for (const x of fleet) here.current.set(x.stream, Date.now());
+  });
+  const does = assign(able, p.jobs, p.want);
   const steps = (s: Station) => {
     const d = does.get(s.stream);
     return d && 'centres' in d ? d.centres : null;
@@ -524,7 +542,7 @@ export function BandView(p: {
   const planWhy = tooMany(chans) || Object.values(who).some(tooMany) ? 'More than 16 separate stretches: pick neighbouring channels' : null;
   // The plan that puts all this to work, sent whenever it changes (not when the hub's differs: another window may have
   // set that one). Adapters that come and go the hub sees itself.
-  const adapters = Object.fromEntries(fleet.filter((s) => s.mac).flatMap((s): [string, unknown][] => {
+  const adapters = Object.fromEntries(able.flatMap((s): [string, unknown][] => {
     const c = steps(s), own = who[s.mac];
     if (c) return [[s.mac, { centres: c }]];
     if (jobOf(s) === 'off') return [[s.mac, 'out']];
@@ -540,12 +558,12 @@ export function BandView(p: {
   }, [planKey, link]); // eslint-disable-line react-hooks/exhaustive-deps
   // Those on a search are searched while they are where it is done, any other is told to stop. Asked once per change: its
   // settings event then says so.
-  const views: LookView[] = fleet.filter((s) => jobOf(s) === 'elrs').map((s, slot) => ({
-    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!, host: s.label.split(' · ')[0],
+  const views: LookView[] = able.filter((s) => jobOf(s) === 'elrs').map((s, slot) => ({
+    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: s.open, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!, host: s.label.split(' · ')[0],
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
-  const state = (k: 'elrs' | 'analog') => jobState(fleet, p.jobs, p.want, does, k, p.period);
-  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(fleet, p.jobs) };
+  const state = (k: 'elrs' | 'analog') => jobState(able, p.jobs, p.want, does, k, p.period);
+  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(able, p.jobs) };
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
   // would count as having told)
   useEffect(() => {
@@ -657,7 +675,7 @@ export function BandView(p: {
   const closed = p.devices.filter((d) => !inFleet.has(devKey(d)));
   const closedWhy = (d: Device) => {
     const k = devKey(d), t = tried.current.get(k);
-    return p.off.includes(k) ? 'Off' : !d.can_open ? 'Not available: another program has it, or this user may not open it' : t ? `Did not open: ${t.why}` : 'Opening…';
+    return k in p.off ? 'Off' : !d.can_open ? 'Not available: another program has it, or this user may not open it' : t?.why ? `Did not open: ${t.why}` : 'Opening…';
   };
   const doing = (s: Station) => {
     if (!s.open) return s.detached ? 'Not connected' : 'Offline';
@@ -872,15 +890,15 @@ export function BandView(p: {
               );
             })}
             {closed.map((d) => {
-              const k = devKey(d), off = p.off.includes(k);
+              const k = devKey(d), off = k in p.off;
               return (
                 <tr key={k}>
                   <td />
                   <td>this PC · {devLabel(d)}</td>
-                  <td className={off || !tried.current.has(k) ? 'muted' : 'amber'}>{closedWhy(d)}</td>
+                  <td className={off || !tried.current.get(k)?.why ? 'muted' : 'amber'}>{closedWhy(d)}</td>
                   <td>
                     {(d.can_open || off) && (
-                      <select aria-label={`${devLabel(d)}: job`} value={off ? 'off' : 'auto'} onChange={(e) => (tried.current.delete(k), p.setOff(k, e.target.value === 'off'))}>
+                      <select aria-label={`${devLabel(d)}: job`} value={off ? 'off' : 'auto'} onChange={(e) => (tried.current.delete(k), e.target.value === 'off' ? p.setOff(k, '') : p.setOff(k))}>
                         <option value="auto">Auto</option>
                         <option value="off">Off</option>
                       </select>

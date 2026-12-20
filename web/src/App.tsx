@@ -147,13 +147,19 @@ export default function App() {
   useEffect(() => {
     if (!scans) analog.clear();
   }, [scans, analog]);
-  const fleetRange: Range = !fleetLook.analog && RANGES[prefs.bandRange].whole ? '5' : prefs.bandRange === 'fpvl' && !fleetLook.low ? 'fpv' : prefs.bandRange;
+  const fleetRange: Range = !fleetLook.analog && RANGES[prefs.fleetRange].whole ? '5' : prefs.fleetRange === 'fpvl' && !fleetLook.low ? 'fpv' : prefs.fleetRange;
   const setWant = (k: keyof Want, on: boolean) => updatePrefs((old) => {
     const want = { ...old.fleetLook, [k]: on };
     if (on && k !== 'low' && listen?.either) want[k === 'elrs' ? 'analog' : 'elrs'] = false; // (adapters for one of them only)
     // a job set by hand goes back to Auto with its switch
     const fleetJobs = Object.fromEntries(Object.entries(old.fleetJobs).filter(([, j]) => (j !== 'elrs' && j !== 'analog') || want[j]));
-    return { fleetLook: want, fleetJobs, ...(on ? { bandRange: k === 'elrs' ? '2.4' : k === 'low' ? 'fpvl' : 'fpv' } : {}) };
+    return { fleetLook: want, fleetJobs, ...(on ? { fleetRange: k === 'elrs' ? '2.4' : k === 'low' ? 'fpvl' : 'fpv' } : {}) };
+  });
+  // one of this PC's off (with its MAC: it may be listed on another bus next time) or, without, back on Auto
+  const setOff = (key: string, mac?: string) => updatePrefs((old) => {
+    const was = mac ?? old.fleetOff[key], { [was]: _, ...jobs } = old.fleetJobs;
+    const fleetOff = Object.fromEntries(Object.entries(old.fleetOff).filter(([k, m]) => k !== key && (!was || m !== was)));
+    return mac === undefined ? { fleetOff, fleetJobs: jobs } : { fleetOff: { ...fleetOff, [key]: mac }, fleetJobs: mac ? { ...jobs, [mac]: 'off' } : jobs };
   });
   const setJob = (mac: string, j: Job | 'auto') => updatePrefs((old) => {
     const { [mac]: _, ...rest } = old.fleetJobs;
@@ -978,13 +984,13 @@ export default function App() {
                 />
               ))}
             {inBand && (
-              <BandView hub={hub} pairing={pairing} range={fleetRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
+              <BandView hub={hub} pairing={pairing} range={fleetRange} setRange={(r) => updatePrefs({ fleetRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
                 setKeys={(k) => void (fleetKeys.current = k)} period={prefs.bandPeriod} setPeriod={(ms) => updatePrefs({ bandPeriod: ms })}
                 plan={prefs.fleetPlan} setPlan={(x) => updatePrefs((old) => ({ fleetPlan: { ...old.fleetPlan, ...x } }))}
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}
                 toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })}
                 devices={devices} off={prefs.fleetOff}
-                setOff={(k, off) => updatePrefs((old) => ({ fleetOff: [...old.fleetOff.filter((x) => x !== k), ...(off ? [k] : [])] }))}
+                setOff={setOff}
                 want={fleetLook} jobs={prefs.fleetJobs} setJob={setJob} setListen={setListen} analog={analog} sidebar={sbEl} />
             )}
             {inMap && (
