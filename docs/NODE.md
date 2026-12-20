@@ -32,7 +32,7 @@ How it works: the two sides run an X25519 exchange in which the node commits to 
 derive the code from it. Someone in between would make the two sides show different codes. Each node
 then has a secret of its own, derived on both sides and never sent: the hub keeps it in
 `~/.config/wsdr-studio/nodes.json`, the node in `/var/lib/wsdr-node/wsdr-studio/node-secret` (both 0600).
-**Forget node**, on the node's rows in Fleet (More) (or **Forget** after its name under "Paired, offline" when it is
+**Forget node**, under **More** on the node's rows in Fleet (or **Forget** after its name under "Paired, offline" when it is
 not connected), removes it from the hub: it cannot join again until it is paired again.
 Once a node is paired, the studio listens for its nodes every time it starts.
 
