@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The ELRS family's panel (the dock at the right of the plots): the links found, and of the one picked its
 // sticks, switches, telemetry, link figures and hop channels; before any is found, why (stopped, not on 2.4 GHz, a span
-// that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second.
+// that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second,
+// the sticks as their packets come.
 import { Fragment, useEffect, useId, useState } from 'react';
+import { EDGE } from '../fleetdata';
 import { SLOT_NAME, mhz, searched, spanLabel } from '../util';
-import { LINK_COLOUR, type ElrsLink } from './elrs';
+import { LINK_COLOUR, type ElrsLink, type ElrsStore } from './elrs';
 import type { LookPanelProps, LookView } from './index';
 
 const STICKS = ['Roll', 'Pitch', 'Throttle', 'Yaw']; // channels 1-4 (AETR)
@@ -34,13 +36,36 @@ function Gimbal(p: { x: number; y: number; label: string; what: string }) {
     </div>
   );
 }
-// Both sticks from channels 1-4 (Mode 2: throttle and yaw on the left, pitch and roll on the right); the overview shows them too
-export const Sticks = ({ ch: [roll, pitch, throttle, yaw] }: { ch: number[] }) => (
-  <>
-    <Gimbal x={yaw} y={throttle} label={`Left stick: throttle ${throttle}, yaw ${yaw}`} what="throttle · yaw" />
-    <Gimbal x={roll} y={pitch} label={`Right stick: pitch ${pitch}, roll ${roll}`} what="pitch · roll" />
-  </>
-);
+// Both sticks from channels 1-4 (Mode 2: throttle and yaw on the left, pitch and roll on the right), also for the
+// overview; values: with the list of the four numbers. They follow the link's packets, the other figures do not.
+export function Sticks({ elrs, id, values }: { elrs: ElrsStore; id: number; values?: boolean }) {
+  const [ch, setCh] = useState(() => elrs.sticks(id));
+  useEffect(() => {
+    const t = window.setInterval(() => setCh(elrs.sticks(id)), 20); // (the same array until a packet brings another: nothing is drawn then)
+    return () => window.clearInterval(t);
+  }, [elrs, id]);
+  if (!ch) return null;
+  const [roll, pitch, throttle, yaw] = ch;
+  return (
+    <>
+      <Gimbal x={yaw} y={throttle} label={`Left stick: throttle ${throttle}, yaw ${yaw}`} what="throttle · yaw" />
+      <Gimbal x={roll} y={pitch} label={`Right stick: pitch ${pitch}, roll ${roll}`} what="pitch · roll" />
+      {values && (
+        <dl>
+          {STICKS.map((name, i) => (
+            <Fragment key={name}>
+              <dt>
+                <span>{i + 1}</span>
+                {name}
+              </dt>
+              <dd>{ch[i]}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+    </>
+  );
+}
 
 const level = (db: number) => (
   <span className="level">
@@ -84,9 +109,10 @@ export function ElrsPanel(p: LookPanelProps) {
   const out = cells.flatMap((inside, k) => (inside ? [] : [(2400.4 + k).toFixed(1)]));
   const outside = out.length && out.length <= 4 ? ` Outside ${heard.length > 1 ? 'them' : 'it'}: ${out.join(' and ')} MHz.` : '';
   // the Fleet's: there is no sidebar for its adapters, so the panel tunes them, over as much of the band as they
-  // have, or when one is where it hears nothing
-  const spread = p.fleet && p.tune && open.length && (covered < (p.extend ? 78 : 40) || heard.length < open.length) ? (
-    <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>{p.extend ? 'Tune them to 2422 and 2462 MHz' : 'Tune it to 2442 MHz'}</button>
+  // have, or when one is where it hears nothing; with three, also when all are weak in the middle (at their spans' edges)
+  const three = p.fleet && open.length > 2;
+  const spread = p.fleet && p.tune && open.length && (covered < (p.extend ? 78 : 40) || heard.length < open.length || (three && !heard.some((v) => Math.abs(v.centre - 2442e6) < EDGE * v.fs))) ? (
+    <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>{three ? 'Tune them to 2422, 2442 and 2462 MHz' : p.extend ? 'Tune them to 2422 and 2462 MHz' : 'Tune it to 2442 MHz'}</button>
   ) : null;
   const [dot, state] = links.length
     ? links.every((l) => l.lost) ? (heard.length ? ['dot warn', 'no packets'] : ['dot', open.length ? 'not listening' : 'stopped']) : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
@@ -238,18 +264,7 @@ export function ElrsPanel(p: LookPanelProps) {
             </h3>
             {sel.sticks ? (
               <div className={`gimbals${dim}`}>
-                <Sticks ch={sel.sticks} />
-                <dl>
-                  {STICKS.map((name, i) => (
-                    <Fragment key={name}>
-                      <dt>
-                        <span>{i + 1}</span>
-                        {name}
-                      </dt>
-                      <dd>{sel.sticks![i]}</dd>
-                    </Fragment>
-                  ))}
-                </dl>
+                <Sticks elrs={elrs} id={sel.id} values />
               </div>
             ) : (
               <span className="note">No stick packet from this link yet.</span>

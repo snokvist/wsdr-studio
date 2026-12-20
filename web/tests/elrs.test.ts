@@ -78,6 +78,18 @@ test('two streams: a packet both decoded counts once, a folded ghost goes, marks
   assert.equal(got.length, 2);
 });
 
+test('sticks(): as of the last packet that carried them, the same array until then', () => {
+  const s = new ElrsStore();
+  assert.equal(s.sticks(ID), null);
+  s.add(0, ev(T0 + 0.04, [stick(T0 + 0.01, 2431.4, [1, 2, 3, 4], 0)]), 40);
+  const a = s.sticks(ID);
+  assert.deepEqual(a, [1, 2, 3, 4]);
+  s.add(0, ev(T0 + 0.08, [pk(T0 + 0.05, 2431.4, 20)]), 80);
+  assert.equal(s.sticks(ID), a);
+  s.add(0, ev(T0 + 0.12, [stick(T0 + 0.09, 2431.4, [5, 6, 7, 8], 0)]), 120);
+  assert.deepEqual(s.sticks(ID), [5, 6, 7, 8]);
+});
+
 test('sticks, switches, levels and the receiver’s share', () => {
   const s = new ElrsStore();
   s.add(0, ev(T0 + 0.2, [

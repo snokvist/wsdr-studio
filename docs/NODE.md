@@ -87,7 +87,7 @@ a second of a 250 Hz link, 1 of a 50 Hz one. (A node of version 0.6.0 or older f
 panel's "decoded" share says nothing: bursts that did not decode are not counted there. Each node decodes its own and
 sends the packets' contents (sticks, switches, telemetry), not samples. The ELRS panel merges them, each packet once:
 adapters on different spans cover more of the band (two 40 MHz spans at 2422 and 2462 MHz have 78 of the 80 hop
-channels), and adapters on the same span miss less.
+channels; a third at 2442 MHz hears the middle, where both are weak), and adapters on the same span miss less.
 
 - A small board has room for one listening adapter at 40 MS/s. The panel says when one skips samples.
 - For this the hosts' clocks need not agree: the studio asks each node for its time every 2 s and corrects its packets'
