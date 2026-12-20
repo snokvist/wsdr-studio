@@ -41,8 +41,8 @@ export function seedOfPhrase(phrase: string): number {
 // A link is that phrase's when its id is the seed but for the low bits (the firmware XORs its version number into them)
 export const isYours = (id: number, seed: number | null) => seed !== null && (id ^ seed) < 16;
 
-// A packet as an event carries it: its start (s) on the rows' clock, the same on the UTC clock both adapters
-// share, its channel (MHz: 2400.4 + k, k = 0..79), its link's id, the link's rate (Hz), its type (0 sticks,
+// A packet as an event carries it: its start (s) on the rows' clock, the same on its host's UTC clock, its
+// channel (MHz: 2400.4 + k, k = 0..79), its link's id, the link's rate (Hz), its type (0 sticks,
 // 1 data, 2 sync, 3 telemetry: the receiver's; the rest are the transmitter's), dB over its channel's noise
 // floor, airtime (us); a stick packet adds channels 1-4 (0..1023) and its switch byte, a telemetry packet its
 // 6 content bytes (telemetryOf).
@@ -185,16 +185,21 @@ export type ElrsLink = {
 const SETTLE = 0.1;    // s: once the other stream has scanned this far past a packet's start, its copy of it has come
 const SILENT_MS = 500; // a stream with no event for this long (they come every 0.2 s) is not scanning
 const LOST = 2, GONE = 60, HOPS = 5; // s without a packet: lost, then off the list; the hops' window
+const APART = 0.5;     // s: the most two hosts' clocks may differ (a channel comes back after some 1.3 s at 250 Hz)
 type Stream = { tUtc: number; at: number; ev: { tUtc: number; n: [number, number]; missed: [number, number] }[] };
+// off: how far its clock is ahead of the hosts' before it (s); heard: its streams' packets of the last 4 s, t on its own
+// clock, what: all that is the same in another host's copy
+type Host = { off: number; heard: { t: number; what: string }[] };
 // (rd: its telemetry's reader; read: the last packet that went to it)
 type State = Pick<ElrsLink, 'id' | 'rate' | 'colour' | 'sticks' | 'arm' | 'sw' | 'us'> & { last: number; rd: TelemetryReader; read: number };
 
 // The links in the events of the streams that listen: views A and B (0 and 1), or any number of the Fleet's adapters.
-// All link timing is on the events' UTC clock; nowMs (any steady clock, the same in every call) only tells how long ago
-// a stream's last event came.
+// All link timing is on the first host's UTC clock (the others' times are corrected to it: offset); nowMs (any steady clock, the
+// same in every call) only tells how long ago a stream's last event came.
 export class ElrsStore {
   private seed: number | null = null;
   private streams = new Map<number, Stream>(); // by slot, from its first event on
+  private hosts = new Map<string, Host>();     // the same, by host
   private pk: ElrsPacket[] = [];   // the links' packets, merged: each link's last 5 s
   private wait: ElrsPacket[] = []; // ... those another stream's copy may still replace: not handed out yet
   private byId = new Map<number, State>();
@@ -207,6 +212,7 @@ export class ElrsStore {
   // Forget the links (another look, or a mode that looks for nothing)
   clear() {
     this.streams.clear();
+    this.hosts.clear();
     this.pk = [];
     this.wait = [];
     this.byId.clear();
@@ -242,14 +248,42 @@ export class ElrsStore {
     for (const s of this.streams.values()) s.ev = s.ev.filter((e) => e.tUtc > now - 2);
   }
 
-  add(slot: number, e: ElrsEvent, nowMs: number) {
-    let s = this.streams.get(slot);
+  // How far a host's clock is ahead of the hosts' before it (NTP leaves some ms, more than tells two packets apart).
+  // The copies of a packet always differ by just that, other pairs by anything: so it is where most differences lie
+  // within 0.5 ms. With fewer than 10 there: no change.
+  private offset(h: Host) {
+    const ref = new Map<string, number[]>(), diff: number[] = [];
+    for (const o of this.hosts.values()) {
+      if (o === h) break;
+      for (const x of o.heard) {
+        const l = ref.get(x.what);
+        if (l) l.push(x.t - o.off);
+        else ref.set(x.what, [x.t - o.off]);
+      }
+    }
+    for (const x of h.heard) for (const t of ref.get(x.what) ?? []) if (Math.abs(x.t - t) < APART) diff.push(x.t - t);
+    const d = Float64Array.from(diff).sort();
+    let off = h.off, most = 9;
+    for (let i = 0, j = 0; j < d.length; j++) {
+      while (d[j] - d[i] > 0.0005) i++;
+      if (j - i + 1 > most) [off, most] = [d[(i + j) >> 1], j - i + 1];
+    }
+    return off;
+  }
+
+  // host: whose clock the event's times are on ('': this PC)
+  add(slot: number, e: ElrsEvent, nowMs: number, host = '') {
+    let s = this.streams.get(slot), h = this.hosts.get(host);
     if (!s) this.streams.set(slot, (s = { tUtc: 0, at: -Infinity, ev: [] }));
-    s.tUtc = e.t_utc;
+    if (!h) this.hosts.set(host, (h = { off: 0, heard: [] }));
+    h.heard = h.heard.filter((x) => x.t > e.t_utc - 4);
+    for (const r of e.packets) h.heard.push({ t: r[1], what: [r[2], r[3], r[5], ...r.slice(8)].join() });
+    h.off = this.offset(h);
+    s.tUtc = e.t_utc - h.off;
     s.at = nowMs;
     const n: [number, number] = [0, 0];
     for (const r of e.packets) {
-      const [t, tUtc, mhz, id, rate, ptype, db, us] = r;
+      const [t, theirs, mhz, id, rate, ptype, db, us] = r, tUtc = theirs - h.off;
       n[rate === 50 ? 0 : 1]++;
       let l = this.byId.get(id);
       if (!l) {
@@ -289,7 +323,7 @@ export class ElrsStore {
       const w = this.wait.indexOf(q);
       if (w >= 0) this.wait[w] = keep; // (handed out already: its mark stays where it is)
     }
-    s.ev.push({ tUtc: e.t_utc, n, missed: e.missed });
+    s.ev.push({ tUtc: s.tUtc, n, missed: e.missed });
     const done: ElrsPacket[] = [], wait: ElrsPacket[] = [];
     for (const p of this.wait) {
       const passed = [...this.streams].every(([k, o]) => k === p.slot || nowMs - o.at > SILENT_MS || o.tUtc >= p.tUtc + SETTLE);

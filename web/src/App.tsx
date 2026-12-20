@@ -149,8 +149,8 @@ export default function App() {
         else if (e.type === 'caps' && e.slot !== undefined)
           setOpenKey((k) => k.map((x, i) => (i === e.slot ? (e.open && e.bus >= 0 ? `${e.bus}-${e.port}` : null) : x)));
         else if (e.type === 'elrs' && now.current.look === 'elrs') {
-          const slot = e.slot < SLOT_NAME.length ? e.slot : now.current.listen?.views.findIndex((v) => v.stream === e.slot) ?? -1; // (a view's, or the Fleet's)
-          if (slot >= 0) elrs.add(slot, e, performance.now());
+          const own = e.slot < SLOT_NAME.length, v = now.current.listen?.views.find((x) => x.stream === e.slot); // (a view's, or the Fleet's)
+          if (own || v) elrs.add(own ? e.slot : v!.slot, e, performance.now(), own ? '' : v!.node);
         }
         else if (e.type === 'recorded' && e.slot !== undefined && e.slot < SLOT_NAME.length && (!handles.current[e.slot] || leaving.current > 0))
           // a view that is not shown (it was stopped on leaving the two-view modes): its note goes to one that is

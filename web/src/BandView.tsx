@@ -495,7 +495,7 @@ export function BandView(p: {
   // once per change: its settings event then says so.
   const ears = p.look === 'off' ? [] : stations.filter((s) => canListen(s) && p.ears.includes(s.mac)).sort((a, b) => a.stream - b.stream);
   const views: LookView[] = ears.map((s, slot) => ({
-    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!,
+    slot, stream: s.stream, node: s.node, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!,
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away

@@ -87,8 +87,9 @@ spans cover more of the band (two 40 MHz spans at 2422 and 2462 MHz have 78 of t
 same span miss less.
 
 - A small board has room for one listening adapter at 40 MS/s. The panel says when one skips samples.
-- The hosts' clocks must agree within about 2 ms (NTP). 50 ms apart, a link between two hosts loses a fifth of its packets
-  in the panel; some seconds apart, nearly all.
+- The hosts' clocks may be up to half a second apart: the panel works out the difference from packets two hosts both hear.
+  That takes spans that share channels. Without (one host at 2422, the other at 2462 MHz) the clocks must agree within about
+  2 ms: 4 ms apart about 5 % of the packets are lost, 50 ms apart about a sixth.
 
 ## When it does not join
 

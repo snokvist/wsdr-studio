@@ -11,11 +11,11 @@ import type { ElrsStore } from './elrs';
 import { ElrsPanel } from './ElrsPanel';
 
 // A view as a panel knows it: where its span is centred (Hz), the span, whether it runs, whether the span is a
-// gapped one, and the bands its adapter receives. A Fleet adapter's also: its stream, its name, whether it sweeps, and
+// gapped one, and the bands its adapter receives. A Fleet adapter's also: its stream, its node ('': this PC), its name, whether it sweeps, and
 // the % of its samples its host had no time for.
 export type LookView = {
   slot: number; centre: number; fs: number; open: boolean; gapped: boolean; bands: Band[];
-  stream?: number; name?: string; sweeping?: boolean; skipped?: number;
+  stream?: number; node?: string; name?: string; sweeping?: boolean; skipped?: number;
 };
 
 // The Fleet's adapters that are searched (BandView knows them). tune (none while a plan runs) spreads them over the

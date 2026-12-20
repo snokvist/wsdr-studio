@@ -320,3 +320,28 @@ test('any number of streams: each packet once, from the stronger copy, when all 
   add(5, 100.2, 202);
   assert.deepEqual(got.map((p) => [p.slot, p.mhz, p.db]), [[2, 2410.4, 20], [2, 2450.4, 5]]);
 });
+
+test('two hosts whose clocks differ: each packet still counts once', () => {
+  const spans = { low: [0, 40], mid: [20, 60], high: [40, 80], most: [0, 60], rest: [20, 80] };
+  const chan = (i: number) => (Math.floor(i / 4) * 37) % 80;
+  // (the last: the second host's first adapter shares no channel with the first host, its second one does)
+  for (const on of [[['', 'most'], ['n', 'rest']], [['', 'low'], ['n', 'high'], ['n', 'mid']]] as [string, keyof typeof spans][][]) {
+    const heard = (slot: number, i: number) => chan(i) >= spans[on[slot][1]][0] && chan(i) < spans[on[slot][1]][1] && i % [11, 7, 13][slot] > 0; // (each misses some)
+    for (const off of [0, 0.0023, -0.0043, 0.3]) {
+      const s = new ElrsStore(), got: ElrsPacket[] = [];
+      s.listen((p) => got.push(...p));
+      for (let w = 0; w < 50; w++) // 10 s, the sticks and switches at rest: only the hops tell
+        on.forEach(([host], slot) => {
+          const packets: ElrsRaw[] = [], late = host ? off : 0;
+          for (let i = w * 50; i < (w + 1) * 50; i++) {
+            const t = T0 + i / 250 + late + (i % 3) * 5e-5, mhz = 2400.4 + chan(i);
+            if (heard(slot, i)) packets.push(i % 4 === 3 ? pk(t, mhz, 20, 3) : stick(t, mhz, [500, 500, 0, 500], 0));
+          }
+          s.add(slot, ev(T0 + (w + 1) / 5 + late, packets), (w + 1) * 200 + slot, host);
+        });
+      let sent = 0;
+      for (let i = 500; i < 2250; i++) if (on.some((_, slot) => heard(slot, i))) sent++;
+      assert.equal(got.filter((p) => p.tUtc > T0 + 1.998 && p.tUtc < T0 + 8.998).length, sent, `${on.length} adapters, ${off} s apart`);
+    }
+  }
+});
