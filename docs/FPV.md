@@ -282,9 +282,8 @@ spans the panel says so, and when the transmitter is not inside the span it says
 6. **The comb filter** (`PictureOpts::comb`, the video panel's Comb button, the tap param `comb`; on by default) keeps
    the fine detail and takes the rainbow fringes off it and off OSD text. On a real PAL recording it halved the
    colour on fine detail and cut red to yellow pixels from 16.9 to 12.5 %, for 1.1 % of a core more on this PC
-   (16.5 -> 17.6 %). It keeps the detail's noise too: still parts 20-25 % noisier (two adapters' same-moment
-   recordings: 3.61 -> 4.40 and 3.14 -> 3.89 grey levels merged), as the notch it replaces also took the noise near
-   the colour carrier. Off by default in fpvDROID.
+   (16.5 -> 17.6 %). It keeps the detail's noise too: still parts 20-25 % noisier, as the notch it replaces also
+   took the noise near the colour carrier. Off by default in fpvDROID.
 7. **Low latency.** The decoder can send each field in strips of 32 lines as they are drawn
    (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
    the parts); strips would need a binary frame that carries a band of lines and a page that draws them into

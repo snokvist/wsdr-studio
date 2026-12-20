@@ -210,15 +210,12 @@ export function Station(p: {
   );
   const closeTap = useCallback(() => watchTap(null), [watchTap]);
   // The comb filter: a new choice opens the picture again with it (the decoder is made with it)
-  const combRef = useRef(shared.prefs.videoComb);
-  const setComb = useCallback(
-    (on: boolean) => {
-      combRef.current = on;
-      shared.updatePrefs({ videoComb: on });
-      if (tap?.kind === 'video') watchTap({ ...tap, params: { ...tap.params, comb: on } });
-    },
-    [watchTap, tap], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  const combRef = useRef(prefs.videoComb);
+  combRef.current = prefs.videoComb;
+  const setComb = (on: boolean) => {
+    updatePrefs({ videoComb: on });
+    if (tap?.kind === 'video') watchTap({ ...tap, params: { ...tap.params, comb: on } });
+  };
   // a view that goes (leaving a two-view mode) stops what it followed; a reloaded page finds it again (below)
   useEffect(() => () => watchTap(null), [watchTap]);
   const wantLookRef = useRef<Look>('off'); // (for the event handler: what this window wants found)

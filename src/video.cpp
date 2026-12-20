@@ -182,10 +182,8 @@ public:
       : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)),
         // (with the comb filter a PAL line is drawn two lines later)
         _lq(fs, kp::LineQuality::kLag + (params.value("comb", true) ? 2 * kp::LineQuality::kLine : 0)),
-        // The comb filter takes the colour off fine detail (on a real PAL recording half the colour on it, and red to
-        // yellow pixels 16.9 -> 12.5 %) and keeps the detail, with its noise: still parts 20-25 % noisier, as the
-        // notch it replaces also took the noise near the colour carrier; 1.1 % of a core more. Held torn lines: a
-        // line torn by interference keeps the picture before (fpvDROID's default too).
+        // The comb filter: docs/FPV.md (6). Held torn lines: a line torn by interference keeps the picture before
+        // (fpvDROID's default too).
         _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
             kp::PictureOpts{.comb = params.value("comb", true), .hold_torn = true}) {
     _comb->reset(fs);
