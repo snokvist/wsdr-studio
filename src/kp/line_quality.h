@@ -26,7 +26,9 @@ class LineQuality {
 public:
   // Unknown or no carrier at all: the noise over carrier given for such a line.
   static constexpr float kNone = 100;
-  explicit LineQuality(double fs);  // fs: the IQ's sample rate
+  // fs: the IQ's sample rate. lag: how long after its samples were taken a line is drawn (s): the decoder's delay,
+  // kLag, and with the comb filter (PictureOpts::comb) a line more for NTSC, two for PAL (kLag + 2 * kLine).
+  explicit LineQuality(double fs, double lag = kLag);
   // The next IQ block, x[0, n), its last sample taken at t_end (steady clock, s). The same samples the decoder is
   // given, before or after any channel filter alike (it reads the envelope over the whole stream).
   void feed(const std::complex<float> *x, size_t n, double t_end);
@@ -38,9 +40,10 @@ public:
   // over carrier of the line each row was drawn from. Rows outside [y0, y1) are left as they are.
   void rows(const Frame &f, std::span<float> q) const;
 
-  // How long after its samples were taken a line is drawn: the decoder's delay, about a line and a quarter with the
-  // comb filter off. (The merge's gain hardly moves with it: 0 to 200 us all gave the same within 0.1 dB.)
-  static constexpr double kLag = 80e-6;
+  // The decoder's delay with the comb filter off: measured by a burst of noise at a known time, the first row it
+  // spoils is drawn 33 us after it began (median of 16), 161 us with the comb filter on (PAL). (The merge's gain
+  // hardly moves with it: 0 to 200 us all gave the same within 0.1 dB.)
+  static constexpr double kLag = 20e-6;
   // A line of video (NTSC 63.6 us, PAL 64): the stretch of samples a line is made of.
   static constexpr double kLine = 64e-6;
   // A capture time this far before the last block's is a step of the clock, not the stamps' jitter (s).
@@ -54,7 +57,7 @@ private:
   // The first block at or after t, counting from the oldest (_count: none)
   size_t find(double t) const;
   const Block &block(size_t k) const { return _ring[(_next + _ring.size() - _count + k) % _ring.size()]; }
-  double _fs;
+  double _fs, _lag;
   size_t _len;                // samples a block
   std::vector<Block> _ring;   // the last blocks, oldest overwritten
   size_t _next = 0, _count = 0;

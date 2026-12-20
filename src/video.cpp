@@ -173,9 +173,11 @@ public:
   // params: "merge" (a key: the taps with the same one merge their pictures, MergeGroup) and "lead" (this one sends
   // the merged picture)
   VideoDecoder(double fs, double shift_hz, const json &params, const BinarySink &out, std::shared_ptr<kp::Combiner> comb)
-      : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)), _lq(fs),
-        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
-            kp::PictureOpts{.hold_torn = true}) { // (a line torn by interference keeps the picture before; fpvDROID's default too)
+      : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)), _lq(fs, kp::LineQuality::kLag + 2 * kp::LineQuality::kLine),
+        // The comb filter: the colour taken off the fine detail (on a real PAL recording half the colour on it, and red
+        // to yellow pixels 16.9 -> 12.5 %) for 1.1 % of a core more. Held torn lines: a line torn by interference
+        // keeps the picture before (fpvDROID's default too).
+        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}, kp::PictureOpts{.comb = true, .hold_torn = true}) {
     _comb->reset(fs);
     if (params.contains("merge")) {
       _lead = params.value("lead", false);

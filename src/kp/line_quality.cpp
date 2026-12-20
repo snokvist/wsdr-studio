@@ -8,8 +8,8 @@
 
 namespace kp {
 
-LineQuality::LineQuality(double fs)
-    : _fs(fs), _len(std::max<size_t>(16, static_cast<size_t>(std::lround(fs * 6.4e-6)))) {
+LineQuality::LineQuality(double fs, double lag)
+    : _fs(fs), _lag(lag), _len(std::max<size_t>(16, static_cast<size_t>(std::lround(fs * 6.4e-6)))) {
   // 80 ms of blocks: four fields and some, so a field still waiting to be merged finds its lines
   _ring.resize(static_cast<size_t>(std::ceil(0.08 * fs / static_cast<double>(_len))));
 }
@@ -100,7 +100,7 @@ void LineQuality::rows(const Frame &f, std::span<float> q) const {
   // (a line-doubled row pair is one line's: both find the same line period, near enough)
   const double span = f.times.t_last - f.times.t_first, step = y1 - y0 > 1 ? span / (y1 - y0 - 1) : 0;
   for (int r = y0; r < y1; r++) {
-    const double t = f.times.t_first + (r - y0) * step - kLag;
+    const double t = f.times.t_first + (r - y0) * step - _lag;
     q[r] = at(t - kLine, t);
   }
 }
