@@ -2,9 +2,11 @@
 #include "video.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <memory>
 
+#include "../third_party/fpvdroid/combine.h"
 #include "../third_party/fpvdroid/video.h"
 #include "protocol.h"
 
@@ -80,15 +82,30 @@ bool decode_video(const uint8_t *p, size_t n, DecodedVideo &o) {
 }
 
 namespace {
-// fpvDROID's FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
+// fpvDROID's Combiner over the two antennas, then its FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
 // sync and colour decoder; each field goes to the page as it is finished.
 class VideoDecoder : public TapDecoder {
 public:
   VideoDecoder(double fs, double shift_hz, const BinarySink &out)
-      : _out(out), _t0(now_s()),
-        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}) {}
+      : _out(out), _fs(fs), _t0(now_s()), _comb(fs),
+        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}, picture()) {}
 
-  void feed(const std::complex<float> *x, size_t n) override { _fe.feed(x, n); }
+  void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b) override {
+    _both = b != nullptr;
+    if (b) {
+      _iq.assign(x, x + n); // (the samples are shared, read-only)
+      _comb.process(_iq.data(), b, n);
+      x = _iq.data();
+    }
+    _fe.feed(x, n);
+  }
+
+  // The decoder runs its line grid on over a short hole, and the lines it cuts into keep the picture before.
+  void lost(uint64_t n) override {
+    _comb.cut();
+    if (const double s = static_cast<double>(n) / _fs; s <= kp::FrontEnd::kLostMostS)
+      _fe.lost(static_cast<uint64_t>(std::llround(s * _fe.fs_demod())));
+  }
 
   json stats() const override {
     const kp::DecoderStats s = _fe.stats();
@@ -100,12 +117,23 @@ public:
               {"held", !s.acquiring && s.holding},
               {"coasted", s.fields_coasted},
               {"fields", now > _t0 ? (_fields - _fields_at) / (now - _t0) : 0.0}};
+    if (_both) {
+      const kp::Combiner::Stats c = _comb.take_stats();
+      j["antennas"] = {{"a", c.snr_a_db}, {"b", c.snr_b_db}, {"b_share", c.b_share}};
+    }
     _fields_at = _fields;
     _t0 = now;
     return j;
   }
 
 private:
+  // A line torn by a burst of interference keeps the picture before (fpvDROID's default too)
+  static kp::PictureOpts picture() {
+    kp::PictureOpts p;
+    p.hold_torn = true;
+    return p;
+  }
+
   void field(const kp::Frame &f) {
     // Whole fields only: with the decoder's low-latency strips (PictureOpts::strips, not asked for here) a field
     // would come in parts, the lines below the newest part still the field before's.
@@ -117,10 +145,14 @@ private:
   }
 
   BinarySink _out;
+  double _fs;
   uint32_t _seq = 0;
   uint64_t _fields = 0;
   mutable uint64_t _fields_at = 0;
   mutable double _t0;
+  bool _both = false; // the samples come from two antennas
+  std::vector<std::complex<float>> _iq;
+  mutable kp::Combiner _comb; // (its stats are averages since they were last taken)
   kp::FrontEnd _fe; // (last: its sink uses the members above)
 };
 } // namespace
@@ -129,6 +161,7 @@ TapKind video_tap() {
   TapKind k;
   k.name = "video";
   k.rate_ok = continuous_rate;
+  k.both = true;
   k.margin_hz = 4e6; // the sync tip (~4 MHz below the mean) must be inside the span
   k.make = [](double fs, double shift, const json &, const BinarySink &out) -> std::unique_ptr<TapDecoder> {
     return std::make_unique<VideoDecoder>(fs, shift, out);

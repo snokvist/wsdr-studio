@@ -24,6 +24,7 @@
 #include "rings.h"
 #include "sync_levels.h"
 #include "sync_noise.h"
+#include "torn_lines.h"
 #include "vert_sync.h"
 
 namespace kp {
@@ -35,16 +36,18 @@ namespace kp {
 // (vert_sync.h) and how noisy its sync is (sync_noise.h); where a field begins when its vertical sync is not found
 // (field_rhythm.h); the sync path, and the luma and colour paths a piece ahead of the pulse tracking into the sample
 // rings (picture_filters.h, rings.h), and as each line ends, its burst (burst_lock.h), the line into a row
-// (line_draw.h; with the comb filter: the whole-line separator in place of those paths, line_separator.h) and, as
-// each field ends, the frame (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the
-// rows come in.
+// (line_draw.h; with the comb filter: the whole-line separator in place of those paths, line_separator.h), unless
+// the line is torn and its row held (torn_lines.h), and, as each field ends, the frame (deinterlace.h); with strips
+// (PictureOpts::strips), the frame a strip at a time as the rows come in.
 class Decoder {
 public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
-  Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
-      : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
+  Decoder(double fs, FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
+          const std::atomic<PictureOpts> &picture)
+      : fs(fs), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
         drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
-        snap(filt), flip(fs), hold(fs, o.coast ? o.coast_s : 0) {
+        snap(filt), flip(fs), out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
+        spare_row(static_cast<size_t>(o.width)), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();
@@ -59,7 +62,7 @@ public:
     s.lines = lines;
     s.lines_locked = lines_locked;
     s.fields = fields_seen;
-    s.frames = frames_out;
+    s.frames = out.frames();
     s.acquisitions = acquisitions;
     s.losses = losses;
     s.line_us = T / fs * 1e6;
@@ -76,6 +79,9 @@ public:
     s.holds = hold.holds();
     s.sync_snr = sync_snr();
     s.depth_ref = depth_ref;
+    s.rows_torn = torn.rows_torn();
+    s.rows_held = torn.rows_held();
+    s.lines_lost = lines_lost;
     if (!acquiring && line_start >= 0) {
       s.grid = line_start;
       s.field = cur_field;
@@ -84,9 +90,11 @@ public:
     return s;
   }
 
+  // There is a line grid to run on over samples lost (lost()): not while acquiring.
+  bool has_grid() const { return !acquiring; }
   // The sync as the front end's channel filter steers by it (channel_filter.h).
   ChannelFilter::Sync sync() const {
-    return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign};
+    return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign, acq_missed, acq_mean};
   }
   // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block): what
   // it took of the colour is given back, unless that is switched off (DecoderOpts::filter_colour).
@@ -116,6 +124,7 @@ public:
       snap = filt;
       snap_at = n;
       piece_rings = rings_due(pn);
+      if (pic.hold_torn) torn.keep(n, d, pn);
       filt.run(R, d, pn, mb, comb, piece_rings);
       if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
       // (forced upside down, there is no other way up to acquire it)
@@ -130,9 +139,32 @@ public:
     }
   }
 
+  // fpvDROID: cnt samples of the stream were lost before the next block (FrontEnd::lost). The tracking moves on past
+  // them: the line in hand and every line after it that ends inside them end on the grid, at its period, as lost
+  // lines (lost_line), and the fields begin by their rhythm; so do the lines the hole cuts into, as they end. The
+  // rings keep nothing of the hole (its places in them are left as they were: only lost lines would read them). While
+  // acquiring there is no grid to keep: the stream is taken joined over the hole, as it comes.
+  void lost(uint64_t cnt) {
+    if (cnt == 0) return;
+    stream_epoch++;  // (no line is combed with one on the other side of the hole)
+    if (acquiring) return;
+    const uint64_t end = n + cnt;
+    const double settle = kSettleUs * 1e-6 * fs;
+    if (static_cast<double>(n) - settle >= lost_to) lost_from = static_cast<double>(n) - settle;  // (else one with the last)
+    lost_to = static_cast<double>(end) + settle;
+    R.n = n;  // (the samples before the hole are all there for a line that ends before it, its hsync cut by the hole)
+    low = longrun = false;  // (a pulse under way is cut)
+    stray_run = 0;
+    last_stray = -1;
+    pending_start.reset();  // (the line after it, which was to say whether the field begins there, is lost)
+    vert.reset();
+    while (!acquiring && line_start >= 0 && line_start + T <= static_cast<double>(end)) end_line(line_start + T, false);
+    filt.skip(end - R.w);
+    n = R.n = R.w = end;
+  }
+
 private:
   double fs;
-  FrameSink sink;
   DecoderOpts o;
   const std::atomic<PictureOpts> &picture;
   PictureOpts pic;  // ... as of the start of the line being received (refresh_switches)
@@ -187,24 +219,37 @@ private:
   std::vector<float> acq;  // acquisition's stretch of the sync path (kAcqS)
   size_t acq_n = 0;
   bool acquiring = true;
+  uint64_t acq_missed = 0;  // fpvDROID: acquisitions that found nothing, and the mean of the last one's stretch (MHz):
+  float acq_mean = 0;       // where the signal lies, for the channel filter (channel_filter.h)
   UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
-  std::vector<uint8_t> fieldA, fieldB, frame;
-  Deinterlacer deint;
-  bool haveA = false, haveB = false;
+  // The field being drawn, a row at a time, and the frames it goes out in (deinterlace.h); which field that is (-1:
+  // none), and the line it began at
+  FieldFrames out;
   int cur_field = -1;
   int64_t field_line0 = 0;
-  // The field being drawn goes into the frame, and out, all at once when it ends, or with low latency
-  // (PictureOpts::strips) a strip at a time
-  bool field_strips = false;  // this field does (strips as the field began)
-  int part_y = 0;             // the frame's lines [0, part_y) are in and out already
-  std::vector<double> row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
-  uint64_t frames_out = 0, fields_seen = 0;
+  uint64_t fields_seen = 0;
+  // Hold torn lines (PictureOpts::hold_torn): which lines are torn and which rows are held for it (torn_lines.h),
+  // and the row a held one is drawn into in place of its own (row_to_draw)
+  TornLines torn;
+  std::vector<uint32_t> spare_row;
   // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank)
   // the hsyncs keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid
   // while the PLL freewheels moves the line grid onto them within a few lines.
   int miss_run = 0, stray_run = 0;
   double last_stray = -1;
   uint64_t rephases = 0;
+  // fpvDROID: samples lost on the way, the decoder told (lost()). A line with any of [lost_from, lost_to) in it is a
+  // lost line (lost_line): the hole and kSettleUs either side of it, after it for the filters to forget what came
+  // before it (the front end's, the notch chain's), and both ways for what reads a little beyond a line's ends (the
+  // whole-line separator's margins).
+  static constexpr double kSettleUs = 4;
+  double lost_from = 0, lost_to = 0;  // (samples)
+  bool in_hole(double a, double b) const { return a < lost_to && b > lost_from; }  // samples [a, b) reach into it
+  uint64_t lines_lost = 0;
+  // Which of the lines before the one in hand were lost ones: bit 0 the line before it, bit 1 the one before that
+  // (next_line), for the rows that are drawn after them
+  uint32_t lost_before = 0;
+  bool was_lost(int back) const { return lost_before >> (back - 1) & 1; }  // the line so many before the one in hand
   // fpvDROID: lock quality over a sliding window of lines (the spike counted since acquisition)
   static constexpr int kRecent = 1024;
   uint8_t recent[kRecent] = {};
@@ -282,6 +327,10 @@ private:
   // it is counted, its sync looked at for levels that have moved (DecoderOpts::follow_levels), drawn and closed.
   void end_line(double next_start, bool locked) {
     const double ls = line_start;
+    if (in_hole(ls, next_start)) {  // (some of its samples were lost: lost())
+      lost_line(next_start);
+      return;
+    }
     count_line(locked);
     LineLevels sync;
     if (!hold.holding()) {  // (held by the fold, the levels are the fold's)
@@ -295,6 +344,25 @@ private:
     }
     render_line(ls, locked, sync.own);
     close_line(next_start, sync.own.has_value());
+    check_lost();
+  }
+
+  // fpvDROID: a line some of whose samples were lost (lost()) has ended, on the grid; the next begins at next_start.
+  // Nothing is made of it: it is not counted (the lock, the hold's say whether the grid is right) or measured (the
+  // levels, the sync's noise, the fold, the vertical sync, the burst), and it is not drawn: its row keeps the picture
+  // before, and the drawer in use is told (the whole-line separator has its place, and draws the line it is combed
+  // with above, without it below). The fields go on by their rhythm.
+  void lost_line(double next_start) {
+    lines_lost++;
+    if (cur_field >= 0) {
+      LineInfo l;
+      l.ls = line_start, l.k = line_idx - field_line0 - std_->window.first_line, l.field = cur_field;
+      if (comb) comb_line(l, false, false);
+      else if (in_picture(l.k)) drawer.lost_row(l.field, l.k);
+    }
+    coast_field();
+    next_line(next_start, false);
+    lost_before |= 1;
     check_lost();
   }
 
@@ -386,11 +454,8 @@ private:
     rhythm.reset();
     T = s.T_us * 1e-6 * fs;
     hold.set_std(T);
-    fieldA.assign(static_cast<size_t>(o.width) * s.window.lines * 4, 0);
-    fieldB = fieldA;
-    frame.assign(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
-    row_t.assign(s.window.lines, 0);
-    part_y = 0;
+    out.set_std(s);
+    torn.set_std(s);
     filters_change([&] { filt.set_std(s); });
     sep.set_std(s);
     stream_epoch++;
@@ -401,7 +466,9 @@ private:
 
   // The picture switches as they now stand, for the line that begins.
   void refresh_switches() {
+    const bool held_before = pic.hold_torn;
     pic = picture.load(std::memory_order_relaxed);
+    if (pic.hold_torn != held_before) torn.forget();  // (what it kept until now is not the picture's that comes)
     if (comb == pic.comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
     // (filters_change), which no line across the change may be drawn from; and the lines the separator was holding
@@ -464,8 +531,7 @@ private:
     flip.restart();
     lines = lines_locked = 0;
     cur_field = -1;
-    field_strips = false;
-    haveA = haveB = false;
+    out.restart();
     recent_n = recent_locked = recent_pos = 0;
     line_start = -1;
     levels.restart();
@@ -519,6 +585,14 @@ private:
     if (acquiring && o.hold)
       if (const std::optional<FoldLock> got = acquire_by_fold(acq, acq_n, fs, levels.sign, o.std_force, std_, hold.period()))
         acquired_by_fold(*got);
+    if (acquiring) {
+      double sum = 0;  // (every fourth sample: the sync path is a 1 MHz low-pass)
+      size_t k = 0;
+      for (size_t i = 0; i < acq_n; i += 4, k++) sum += acq[i];
+      acq_mean = k ? static_cast<float>(sum / static_cast<double>(k)) : 0.f;
+      acq_missed++;
+      KP_LOGD("video acq: nothing found; the stretch's mean %+.2f MHz", acq_mean);
+    }
     acq_n = 0;
   }
 
@@ -551,16 +625,20 @@ private:
     l.own = own;
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
+    if (picture && pic.hold_torn) torn.line(l.k, ls, T, levels.sign, {levels.tip, levels.blank});
     if (comb) comb_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
 
-  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
+  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h). PAL-D
+  // means each line's colour with the line drawn before it: the first after lost ones is drawn beside the picture, to
+  // be that line for the next, and its row keeps the picture before, as theirs do.
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
-    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
-    row_drawn(l.k);
+    const bool beside = std_ == &kPal && was_lost(1);
+    drawer.draw(beside ? spare_row.data() : row_to_draw(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+    if (!beside) row_drawn(l.k);
   }
 
   // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
@@ -572,7 +650,9 @@ private:
     if (picture) sep.refer(colour(sep.take(R, l.ls, at, levels.sign, drawn_against(l)), locked));
     else sep.pass(at);
     const int64_t above = l.k - sep.lag();
-    if (in_picture(above) && sep.draw(field_row(above))) row_drawn(above);
+    if (!in_picture(above)) return;
+    if (was_lost(sep.lag())) sep.lost_row(l.field, above);
+    else if (sep.draw(row_to_draw(above))) row_drawn(above);
   }
 
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
@@ -591,67 +671,17 @@ private:
   // The levels a line is drawn against: its own, where its sync was at other levels than the kept ones.
   LevelPair drawn_against(const LineInfo &l) const { return l.own.value_or(LevelPair{levels.tip, levels.blank}); }
 
-  // Row k of the field being built, as pixels.
-  uint32_t *field_row(int64_t k) {
-    return reinterpret_cast<uint32_t *>((cur_field == 0 ? fieldA : fieldB).data()) + static_cast<size_t>(k) * o.width;
+  // Row k of the field being drawn, as pixels; or, where the row is held (Hold torn lines, torn_lines.h), a spare
+  // row in its place: the field's own row keeps what the frame before had. The line is drawn all the same, for what
+  // the drawers carry on from one row into the next (PAL's mean with the line before, a noisy signal's calm colour).
+  uint32_t *row_to_draw(int64_t k) {
+    const bool held = pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep.lag() : 0);
+    return held ? spare_row.data() : out.row(k);
   }
 
-  // Row k of the field has been drawn. With strips, the frame lines that are now final go out once there are a
-  // strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made with the
-  // row after it too.
-  void row_drawn(int64_t k) {
-    // the newest sample it was drawn from is the newest taken: that far before the end of the block in hand
-    row_t[k] = blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0;
-    if (!field_strips) return;
-    const int y1 = static_cast<int>(pic.smooth_lines && cur_field == 1 ? 2 * k + 1 : 2 * k + 2);
-    if (y1 - part_y >= 2 * kStripRows) put_part(y1);
-  }
-
-  // Frame lines [part_y, y1) of the field being drawn into the frame, interpolated (smooth lines) or each of the
-  // field's lines twice (DecoderOpts::fields), and the frame to the sink with those lines new.
-  void put_part(int y1) {
-    const int W = o.width, A = std_->window.lines;
-    y1 = std::min(y1, std_->window.frame_lines());
-    if (y1 <= part_y) return;
-    const bool upper = cur_field == 1;
-    const uint8_t *f = (upper ? fieldB : fieldA).data();
-    if (pic.smooth_lines) deint.smooth(f, upper, W, A, frame.data(), part_y, y1);
-    else double_lines(f, W, A, frame.data(), part_y, y1);
-    const int y0 = part_y;
-    part_y = y1;
-    emit_frame(y0, y1, times_of(y0, y1));
-  }
-
-  // When the field rows in frame lines [y0, y1) were taken (LineTimes: of the first and the last of them drawn)
-  LineTimes times_of(int y0, int y1) const {
-    LineTimes t;
-    const int r0 = std::max(y0 >> 1, 0), r1 = std::min((y1 - 1) >> 1, std_->window.lines - 1);
-    for (int r = r0; r <= r1 && t.t_first <= 0; r++) t.t_first = row_t[r];
-    for (int r = r1; r >= r0 && t.t_last <= 0; r--) t.t_last = row_t[r];
-    return t;
-  }
-
-  // A field begins: strips or not, as the switches say now
-  void begin_field() {
-    field_strips = o.fields && pic.strips;
-    part_y = 0;
-    std::fill(row_t.begin(), row_t.end(), 0);
-  }
-
-  // The field being drawn has ended (DecoderOpts::fields): what is not out yet of its frame goes out. All of it, or
-  // with strips the last one.
-  void field_done() { put_part(std_->window.frame_lines()); }
-  // A frame woven from two fields (not DecoderOpts::fields)
-  void emit(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-    weave(a.data(), b.data(), o.width, std_->window.lines, frame.data());
-    emit_frame(0, std_->window.frame_lines(), {});
-  }
-  // The frame to the sink, its lines [y0, y1) new
-  void emit_frame(int y0, int y1, const LineTimes &t) {
-    const int H = std_->window.frame_lines();
-    if (y1 >= H) frames_out++;
-    if (sink) sink(Frame{frame.data(), o.width, H, y0, y1, t});
-  }
+  // Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before the
+  // end of the block in hand.
+  void row_drawn(int64_t k) { out.drawn(k, blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0, pic); }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the
   // kept ones (end_line).
@@ -685,21 +715,30 @@ private:
         pending_start = FieldStart{std::fabs(ph) < 0.25 ? 0 : 1, line_idx};
       }
     }
-    // the flywheel: no vertical sync where the field in hand should end, and none waited on (with a weak signal a
-    // vertical sync is known VertSync::kWait lines later)
-    if (!pending_start) {
-      if (const std::optional<FieldStart> due =
-              rhythm.overdue({cur_field, field_line0}, line_idx - (hold.holding() ? VertSync::kWait : 0))) {
-        fields_coasted++;
-        start_field(*due);
-      }
-    }
+    if (!pending_start) coast_field();  // (no vertical sync waited on)
     if (o.hold) next_start = held_line(next_start, vs || vert.broad());
+    next_line(next_start, vs);
+  }
+
+  // The flywheel: no vertical sync where the field in hand should end (with a weak signal a vertical sync is known
+  // VertSync::kWait lines later), so the next field begins where the fields' rhythm has it due.
+  void coast_field() {
+    if (const std::optional<FieldStart> due =
+            rhythm.overdue({cur_field, field_line0}, line_idx - (hold.holding() ? VertSync::kWait : 0))) {
+      fields_coasted++;
+      start_field(*due);
+    }
+  }
+
+  // The next line begins, at next_start. vs: the one that has ended was low for more than half of it (a vertical
+  // sync's).
+  void next_line(double next_start, bool vs) {
     prev_line_vsync = vs;
     line_idx++;
     line_low = 0;
     line_has_longrun = false;
     line_start = next_start;
+    lost_before <<= 1;  // (a lost line says so itself: lost_line)
     refresh_switches();
   }
 
@@ -757,19 +796,11 @@ private:
 
   // A field begins, at line s.line (the first of its vertical sync): the one before it is done.
   void start_field(FieldStart s) {
-    // smooth lines: A is the lower field, B the upper one (B's line k is drawn above A's line k)
-    if (cur_field == 0) haveA = true;
-    if (cur_field == 1) haveB = true;
-    if (o.fields && cur_field >= 0) field_done();
-    if (!o.fields && haveA && haveB) {
-      emit(fieldA, fieldB);
-      haveA = haveB = false;
-    }
+    out.begin(s.kind, pic);
     cur_field = s.kind;
     field_line0 = s.line;
     fields_seen++;
-    if (s.kind == 0) haveB = false;  // a frame is A then B
-    begin_field();
+    torn.begin_field();
   }
 
   // Is a pulse that begins at edge the third or later of a run of strays a line apart?
@@ -784,6 +815,9 @@ private:
       return;
     }
     const double pred = line_start + T;
+    // fpvDROID: a pulse that begins inside a hole's lost samples or soon after (lost()) is in samples the filters have
+    // not settled on: it moves nothing, and the line ends on the grid once it is overdue.
+    if (in_hole(edge, edge + len)) return;
     // Where the hsync began. A dip in the signal just ahead of the pulse (a click, the black edge of an OSD
     // character at the end of the picture) runs into it, and the pulse seems to begin early; one inside it
     // splits it, and the part that is left begins late. The pulse's end is then still right, and where the hsync
@@ -851,7 +885,8 @@ private:
 };
 
 // ---- front end: its two halves made, and decode()'s (demod()'s is in demod.cpp) --------------------------
-FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o, const PictureOpts &p)
+FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o, const PictureOpts &p,
+                   PictureKeeper keep)
     : _fs_in(fs_in), _fs_out(fs_in >= 40e6 ? fs_in / 2 : fs_in), _decimate(fs_in >= 40e6), _picture(p) {
   for (int i = 0; i < kHb; i++) {
     const int k = i - kHb / 2;
@@ -864,9 +899,9 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
     _wr.assign(kHb + kTab, 0.f);
     _wi.assign(kHb + kTab, 0.f);
   }
-  _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
+  _dec = new Decoder(_fs_out, std::move(sink), std::move(keep), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);
+  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
   set_shift(shift_hz);
 }
 
@@ -879,18 +914,53 @@ DecoderStats FrontEnd::stats() const {
   DecoderStats s = _dec->stats();
   if (_chan) {
     s.filter_mhz = _chan->width();
+    s.filter_centre = _chan->in_use().centre;
     s.filter_changes = _chan->changes();
   }
   return s;
 }
 
-void FrontEnd::decode(const std::vector<float> &d, double t_end) {
-  // (the filter demod() has in use now: this block's, or with the two halves on two threads that of a block
-  // a moment after it, which matters to a few lines' colour when the filter changes)
-  if (_chan) _dec->filtered_by(_chan->in_use());
-  _dec->push_block(d.data(), d.size(), t_end);
-  if (_chan) _chan->steer(_dec->sync(), static_cast<double>(d.size()) / _fs_out);
+void FrontEnd::decode(const std::vector<float> &d, double t_end) { decode(d, t_end, {}); }
+
+void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in) {
+  size_t at = 0;  // d decoded up to here
+  const auto decode_to = [&](size_t to) {
+    if (to <= at) return;
+    // (the filter demod() has in use now: this block's, or with the two halves on two threads that of a block
+    // a moment after it, which matters to a few lines' colour when the filter changes)
+    if (_chan) _dec->filtered_by(_chan->in_use());
+    _dec->push_block(d.data() + at, to - at, t_end != 0 ? t_end - static_cast<double>(d.size() - to) / _fs_out : 0);
+    if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / _fs_out);
+    at = to;
+  };
+  // (While it acquires, the decoder has no grid to run on over a stretch and would join over it: taken as it comes,
+  // what fills it keeps the stream's timing, which the acquisition goes by. With a bank in 37 holed, joined over
+  // the holes a weak signal took a quarter of a second longer to acquire: kp_replay --holes on ant-155036.)
+  const auto lose = [&](Stretch s) {
+    const size_t from = std::max(s.from, at), to = std::min(s.to, d.size());  // (within d, after the one before)
+    if (from >= to) return;
+    decode_to(from);
+    if (!_dec->has_grid()) return;  // (decoded with what comes after it)
+    _dec->lost(to - from);
+    at = to;
+  };
+  lose({0, std::exchange(_lost_ahead, 0)});
+  for (const Stretch &s : lost_in) {
+    lose(s);
+    if (s.to > d.size()) _lost_ahead = s.to - d.size();
+  }
+  decode_to(d.size());
 }
+
+// At 40 MS/s output j's halfband window is the input's 2j - 22 to 2j (from where the stream's first window began, 0 or
+// 1): a sample reaches from its own half place to kHb / 2 outputs after it. The channel filter's window is the
+// kHistory outputs before each and the output itself, the discriminator's the one before.
+FrontEnd::Stretch FrontEnd::reached(size_t from, size_t to) const {
+  const size_t k = _decimate ? 2 : 1;
+  return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1};
+}
+
+void FrontEnd::lost(uint64_t n) { _dec->lost(n); }
 
 void FrontEnd::feed(const cf *xs, size_t n) {
   demod(xs, n, _dbuf);

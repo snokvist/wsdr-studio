@@ -47,7 +47,7 @@ uint32_t Tap::watch(double freq, const json &params) {
   return id;
 }
 
-void Tap::push(const Samples &x, const wsdr::BankMeta &m) {
+void Tap::push(const Samples &x, const wsdr::BankMeta &m, const Samples &b) {
   if (!on())
     return;
   const bool ok = accepts(m);
@@ -59,7 +59,7 @@ void Tap::push(const Samples &x, const wsdr::BankMeta &m) {
     _dropped++;
     return;
   }
-  _q.push_back({x, m.fs, m.centre_hz, m.gen, _watch.id});
+  _q.push_back({x, _kind.both ? b : Samples{}, m.fs, m.centre_hz, m.seq, m.gen, _watch.id});
   if (_q.size() == kBatch) // (a batch ready: wake the tap's thread; more while it works need no wake)
     _cv.notify_one();
 }
@@ -81,6 +81,7 @@ json Tap::status() const {
 void Tap::loop() {
   std::unique_ptr<TapDecoder> dec;
   uint32_t gen = ~0u, id = 0;
+  uint64_t next = 0; // the bank that follows on from the last one fed
   double fs = 0, centre = 0, sent = 0;
   int was = 0; // what the last status said: 0 off, 1 on, 2 failed
   std::string error;
@@ -136,8 +137,11 @@ void Tap::loop() {
             }
             _out(std::move(f));
           });
+        } else if (c.seq > next) {
+          dec->lost((c.seq - next) * c.x->size());
         }
-        dec->feed(c.x->data(), c.x->size());
+        next = c.seq + 1;
+        dec->feed(c.x->data(), c.x->size(), c.b ? c.b->data() : nullptr);
       }
     } catch (const std::exception &e) { // (a decoder that fails stops its tap; the backend goes on)
       error = e.what();

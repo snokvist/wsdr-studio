@@ -199,6 +199,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     _rot /= std::abs(_rot);
     // ... or with the channel filter what that makes of them
     if (_chan && ny > 0) {
+      _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)
       const ChannelFilter::Stream f = _chan->run(fr, fq, ny);
       yr = f.r;
       yi = f.q;

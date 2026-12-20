@@ -12,12 +12,18 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
   _lp_luma.design(3.0e6, fs, 0.54);
   _lp_luma2.design(3.0e6, fs, 1.31);
   _sync.lp.design(1.0e6, fs);
+  _sync_four.design(_sync.lp);
 }
 
 void PictureFilters::set_std(const VideoStd &s) {
   const double a = 2 * M_PI * s.fsc / _fs;
   _lo_step = cf(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+  _lo_rad = a;
   _luma_notch.notch(s.fsc, _fs, 1.5);  // the subcarrier out of the picture (also the B/W herringbone)
+}
+
+void PictureFilters::skip(uint64_t cnt) {
+  _lo *= std::polar(1.f, static_cast<float>(std::remainder(_lo_rad * static_cast<double>(cnt), 2 * M_PI)));
 }
 
 std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
@@ -146,7 +152,7 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
   lp[0] = _sync.b, lp[1] = _sync.a;
   if (raw) {
     Biquad ls = _sync.lp;
-    for (size_t k = 0; k < cnt; k++) lp[k + 2] = ls.run(d[k]);
+    _sync_four.run(ls, d, cnt, lp + 2, R.w);
     _sync.lp = ls;
     if (rings) R.put_raw(d, cnt);
     else R.w += cnt;

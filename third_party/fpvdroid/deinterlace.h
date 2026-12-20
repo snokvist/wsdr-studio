@@ -4,6 +4,9 @@
 #include <cstdint>
 #include <vector>
 
+#include "video.h"
+#include "video_std.h"
+
 namespace kp {
 
 // Field a on the frame's even lines and b on the odd ones: a frame woven from its two fields.
@@ -27,6 +30,50 @@ public:
 private:
   std::vector<uint16_t> _lum;  // each field row's brightness (those the lines asked for read) ...
   std::vector<int8_t> _dir;    // ... and one row's interpolation directions
+};
+
+// The decoder's fields on their way out as frames. The field in hand is drawn a row at a time (row, drawn). It goes
+// into the frame and to the sink all at once when it ends, each of its lines twice or with smooth lines, or with low
+// latency (PictureOpts::strips) a strip at a time as its rows are drawn; without DecoderOpts::fields a frame is woven
+// from every two fields. A row that is not drawn keeps what the frame before had there.
+class FieldFrames {
+public:
+  // fields: DecoderOpts::fields
+  FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep);
+  void set_std(const VideoStd &s);
+  // No field in hand, and none kept towards a woven frame: the lock is lost.
+  void restart();
+  // A field begins (0: A, the lower one; 1: B, whose row k is drawn above A's row k): the one in hand is done, and
+  // what is not out yet of its frame goes out. All of it, or with strips the last one. pic: the switches as they
+  // stand (strips or not is the field's from its beginning to its end).
+  void begin(int field, PictureOpts pic);
+  // Row k of the field in hand, as pixels.
+  uint32_t *row(int64_t k);
+  // Row k of the field has been drawn, from samples the newest of which was taken at t (LineTimes; 0: not known).
+  // With strips, the frame lines that are now final go out once there are a strip's worth of them. Final: with
+  // smooth lines the frame line below an upper field's row is made with the row after it too.
+  void drawn(int64_t k, double t, PictureOpts pic);
+  uint64_t frames() const { return _frames; }  // finished pictures, since construction
+
+private:
+  void put_part(int y1, PictureOpts pic);
+  LineTimes times_of(int y0, int y1) const;
+  void emit(int y0, int y1, const LineTimes &t);
+
+  int _w;
+  bool _fields;
+  FrameSink _sink;
+  PictureKeeper _keep;
+  const VideoStd *_std = &kNtsc;
+  std::vector<uint8_t> _a, _b;            // the two fields
+  bool _have_a = false, _have_b = false;  // each is whole, for a woven frame
+  int _field = -1;                        // the one in hand (-1: none)
+  bool _strips = false;                   // it goes out in strips (strips as it began)
+  int _part_y = 0;                        // the frame's lines [0, _part_y) are in and out already
+  std::vector<double> _row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
+  PictureInHand _frame;        // the picture being drawn, and the one before while the keeper has it (emit)
+  Deinterlacer _deint;
+  uint64_t _frames = 0;
 };
 
 }  // namespace kp

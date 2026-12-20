@@ -39,6 +39,9 @@ public:
   // added, NTSC and PAL, 20 and 40 MS/s: 1.22 to 1.27). Put back, so that what goes by it (the channel filter, the
   // colour) sees the same noise as the same number as before.
   static constexpr float kScale = 1.25f * 1.25f;
+  // Where a line's sync is flat, in us after its hsync's edge: on the tip, and on the back porch (as far as 8.0:
+  // above).
+  static constexpr double kTipUs[2] = {1.5, 4.2}, kPorchUs[2] = {5.6, 8.0};
   // The lock is lost: the measure starts over.
   void restart() { _n = 0; }
   // The line that began at ls has ended: its sync tip and back porch are measured (fsc: the colour subcarrier, Hz).
@@ -47,7 +50,9 @@ public:
     const double us = 1e-6 * fs;
     const int half = static_cast<int>(std::lround(fs / (2 * fsc)));
     float tip, porch;
-    if (!flat(s, ls + 1.5 * us, ls + 4.2 * us, 0, tip) || !flat(s, ls + 5.6 * us, ls + 8.0 * us, half, porch)) return false;
+    if (!flat(s, ls + kTipUs[0] * us, ls + kTipUs[1] * us, 0, tip) ||
+        !flat(s, ls + kPorchUs[0] * us, ls + kPorchUs[1] * us, half, porch))
+      return false;
     const float v = kScale * std::min(tip, porch);
     // In order as well (the readings since restart(), as many as the ring holds), so that the middle one of them
     // all, asked for every block of samples, is a read: the median taken afresh with nth_element was 2 % of the
@@ -128,6 +133,11 @@ struct NoisyLatch {
   void reset() {
     noisy = false;
     under_on = under_off = 0;
+  }
+  // Noisy, as if it had been all along (and clean again only once it has been over `off` for long enough).
+  void set_noisy() {
+    noisy = true;
+    under_on = under_off = 1;
   }
 };
 
