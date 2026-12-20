@@ -20,8 +20,8 @@ export type LookView = {
 };
 
 // What the Fleet's panel needs to know of its adapters (BandView knows them): those on ELRS, what each switch got,
-// whether there are adapters for either, not for both, and whether one can show a picture.
-export type Listen = { views: LookView[]; elrs: JobState; analog: JobState; either: boolean; picture: boolean };
+// whether there are adapters for either, not for both, and the highest frequency one can show a picture of (Hz; 0: none can).
+export type Listen = { views: LookView[]; elrs: JobState; analog: JobState; either: boolean; top: number };
 
 // What a family's panel gets: the views shown (A; A and B in the two-view modes), whether they are Extend's
 // (B continues where A ends), and a way to retune view A. ELRS's own: its links' store, and the user's
