@@ -218,6 +218,13 @@ export function stationEvent(s: Station, e: any) {
 
 // An adapter that can be searched in the Fleet (for ELRS, the only look there): one that receives 2.4 GHz
 export const canListen = (s: Station) => s.open && s.bands.includes('2.4');
+// Those that listen, the widest first: the chosen ones (by MAC), or until some are chosen (null) one on each host, as
+// a small board has room for one: not one that sweeps or is on 5 GHz while another could
+export const earsOf = (all: Station[], chosen: string[] | null) => {
+  const can = all.filter((s) => s.mac && canListen(s)).sort((a, b) => b.widest - a.widest || a.stream - b.stream);
+  const best = [...can.filter((s) => !s.sweeping && s.centre < 3.7e9), ...can];
+  return can.filter((s) => (chosen ? chosen.includes(s.mac) : best.find((x) => x.node === s.node) === s));
+};
 
 // The merged value of MHz k: the max over stations heard within the age window (NaN: none), and whose.
 export function mergedFrom(list: Station[], k: number, now: number, win: number): [number, Station | null] {

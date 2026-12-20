@@ -692,7 +692,7 @@ export default function App() {
             options={LOOKS.map((l) => [l.id, l.label, l.title])}
             off={lookOff}
             title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans; ELRS in any without gaps) and marks each on the waterfall"
-            onChange={(l) => updatePrefs({ look: l })}
+            onChange={(l) => updatePrefs({ look: l, fleetEars: prefs.fleetEars?.length ? prefs.fleetEars : null })}
           />
         </div>
         {/* a look that marks on the waterfall, on a span it cannot search: said here (the sidebar may be closed) */}

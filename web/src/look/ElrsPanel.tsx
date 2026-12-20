@@ -417,7 +417,7 @@ export function ElrsPanel(p: LookPanelProps) {
         {heard.length > 0 && spread}
         {heard.filter((v) => (v.skipped ?? 0) > 1).map((v) => (
           <span key={v.slot} className="note warn">
-            {called(v, true)} skips {v.skipped} % of its samples: its computer cannot keep up, so it misses packets that were on the air.
+            {called(v, true)} skips {v.skipped} % of its samples: {v.host ?? 'this PC'} cannot keep up, so it misses packets that were on the air.
           </span>
         ))}
       </section>

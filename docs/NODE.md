@@ -79,14 +79,15 @@ levels are the same; the peak trace of noise reads about 0.5 to 1.5 dB lower, an
 with an FFT of 16384) can fall between. **Full receive** on the adapter's line in Fleet uses every sample instead, until
 the node restarts; a small board may then not keep up with two adapters at 40 MS/s.
 
-With **Look for: ELRS** in Fleet, adapters that stay on 2.4 GHz are searched for ExpressLRS links. They get every sample: the
-share above is the picture's only. The **ELRS** switch on an adapter's line in Fleet says whether it listens; it is there for
-those that receive 2.4 GHz. On USB 2 the span without gaps is 2.5 or 5 MHz, 2 or 4 of the 80 hop channels: with 2, about 6
-packets a second of a 250 Hz link, 1 of a 50 Hz one. (A node of version 0.6.0 or older finds none there.) With 2.5 MHz alone
-the panel's "decoded" share says nothing: bursts that did not decode are not counted there. Each node decodes its own and
+With **Look for: ELRS** in Fleet, adapters that stay on 2.4 GHz are searched for ExpressLRS links. They get every
+sample: the share above is the picture's only. The **ELRS** switch on an adapter's line in Fleet says whether it
+listens; it is there for those that receive 2.4 GHz. Until you choose, one adapter of each host listens, the one with
+the widest span. On USB 2 the span without gaps is 2.5 or 5 MHz, 2 or 4 of the 80 hop channels: with 2, about 6 packets
+a second of a 250 Hz link, 1 of a 50 Hz one. (A node of version 0.6.0 or older finds none there.) With 2.5 MHz alone the
+panel's "decoded" share says nothing: bursts that did not decode are not counted there. Each node decodes its own and
 sends the packets' contents (sticks, switches, telemetry), not samples. The ELRS panel merges them, each packet once:
-adapters on different spans cover more of the band (two 40 MHz spans at 2422 and 2462 MHz have 78 of the 80 hop channels),
-and adapters on the same span miss less.
+adapters on different spans cover more of the band (two 40 MHz spans at 2422 and 2462 MHz have 78 of the 80 hop
+channels), and adapters on the same span miss less.
 
 - A small board has room for one listening adapter at 40 MS/s. The panel says when one skips samples.
 - The hosts' clocks must agree within about 2 ms (NTP). 50 ms apart, a link between two hosts loses a fifth of its packets

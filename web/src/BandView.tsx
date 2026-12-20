@@ -15,7 +15,7 @@ import type { Device, Look } from './protocol';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
 import { bandOfChans, bandsOf, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
-import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, canListen, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, weakest, type Fit, type Station } from './fleetdata';
+import { COLOURS, PEAK_DB_S, clearStation, earsOf, fitScale, ingestRow, canListen, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, weakest, type Fit, type Station } from './fleetdata';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -491,11 +491,12 @@ export function BandView(p: {
   const who = p.plan.who;
   const ownChans = Object.entries(who).filter((e): e is [string, number[]] => e[1] !== 'out');
   const stations = [...st.current.stations.values()];
-  // Look for: the adapters switched on for it are searched while they stay on a span, any other is told to stop. Asked
+  // Look for: the adapters that listen (earsOf) are searched while they stay on a span, any other is told to stop. Asked
   // once per change: its settings event then says so.
-  const ears = p.look === 'off' ? [] : stations.filter((s) => canListen(s) && p.ears.includes(s.mac)).sort((a, b) => b.widest - a.widest || a.stream - b.stream); // (the widest are spread first: tune)
+  const ears = p.look === 'off' ? [] : earsOf(stations, p.ears); // (the widest are spread first: tune)
+  const earMacs = p.ears ?? ears.map((s) => s.mac);
   const views: LookView[] = ears.map((s, slot) => ({
-    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!,
+    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!, host: s.label.split(' · ')[0],
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
@@ -865,7 +866,7 @@ export function BandView(p: {
                 <td>
                   {p.look !== 'off' && s.mac && canListen(s) && (
                     <button className={ears.includes(s) ? 'on' : ''} aria-pressed={ears.includes(s)}
-                      onClick={() => p.setEars(ears.includes(s) ? p.ears.filter((m) => m !== s.mac) : [...p.ears, s.mac])}
+                      onClick={() => p.setEars(ears.includes(s) ? earMacs.filter((m) => m !== s.mac) : [...earMacs, s.mac])}
                       title="Look for ELRS with this adapter. Any number can listen: what they hear is merged, each packet once. A small board has room for one.">
                       ELRS
                     </button>
