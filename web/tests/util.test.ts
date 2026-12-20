@@ -32,9 +32,9 @@ test('the tuning grid ends at 6165 MHz, on the MT7922 at 6440 MHz', () => {
   assert.equal(snap(5900e6, tuneTop(0x7961)), 5850e6); // the MT7921
 });
 
-test('spans searched: 20 and 40 MHz, for ELRS also 80, never a gapped one', () => {
+test('spans searched: 20 and 40 MHz, for ELRS any, never a gapped one', () => {
   for (const fs of [20e6, 40e6]) assert.ok(searched('wifi', fs, false) && searched('elrs', fs, false) && !searched('elrs', fs, true));
-  assert.deepEqual([searched('elrs', 80e6, false), searched('all', 80e6, false), searched('elrs', 10e6, false)], [true, false, false]);
+  for (const fs of [2.5e6, 80e6]) assert.deepEqual([searched('elrs', fs, false), searched('all', fs, false)], [true, false]);
 });
 
 test('160 MHz, gapped, is offered for the MT7922 only', () => {

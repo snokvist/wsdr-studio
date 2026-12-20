@@ -15,7 +15,7 @@ import type { Device, Look } from './protocol';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
 import { bandOfChans, bandsOf, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
-import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, canListen, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, weakest, type Fit, type Station } from './fleetdata';
+import { COLOURS, PEAK_DB_S, clearStation, earsOf, fitScale, ingestRow, canListen, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, weakest, type Fit, type Station } from './fleetdata';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -464,10 +464,10 @@ export function BandView(p: {
       opening.current.delete(stream);
     }
   }
-  async function setFull(x: Station, full: boolean) {
+  async function tell(x: Station, cmd: 'dsp' | 'set', args: Record<string, unknown>) {
     setNote(null);
     try {
-      await ask('dsp', { stream: x.stream, light: !full });
+      await ask(cmd, { stream: x.stream, ...args });
     } catch (e) {
       setNote(`${x.label}: ${(e as Error).message}`);
     }
@@ -491,11 +491,12 @@ export function BandView(p: {
   const who = p.plan.who;
   const ownChans = Object.entries(who).filter((e): e is [string, number[]] => e[1] !== 'out');
   const stations = [...st.current.stations.values()];
-  // Look for: the adapters switched on for it are searched while they stay on a span, any other is told to stop. Asked
+  // Look for: the adapters that listen (earsOf) are searched while they stay on a span, any other is told to stop. Asked
   // once per change: its settings event then says so.
-  const ears = p.look === 'off' ? [] : stations.filter((s) => canListen(s) && p.ears.includes(s.mac)).sort((a, b) => a.stream - b.stream);
+  const ears = p.look === 'off' ? [] : earsOf(stations, p.ears); // (the widest are spread first: tune)
+  const earMacs = p.ears ?? ears.map((s) => s.mac);
   const views: LookView[] = ears.map((s, slot) => ({
-    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!,
+    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!, host: s.label.split(' · ')[0],
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
@@ -865,13 +866,19 @@ export function BandView(p: {
                 <td>
                   {p.look !== 'off' && s.mac && canListen(s) && (
                     <button className={ears.includes(s) ? 'on' : ''} aria-pressed={ears.includes(s)}
-                      onClick={() => p.setEars(ears.includes(s) ? p.ears.filter((m) => m !== s.mac) : [...p.ears, s.mac])}
+                      onClick={() => p.setEars(ears.includes(s) ? earMacs.filter((m) => m !== s.mac) : [...earMacs, s.mac])}
                       title="Look for ELRS with this adapter. Any number can listen: what they hear is merged, each packet once. A small board has room for one.">
                       ELRS
                     </button>
                   )}
+                  {s.open && s.gainSet && (s.gainSet === 'AGC' || (!planEv.on && !s.sweeping)) && (
+                    <button className={s.gainSet === 'AGC' ? 'on' : ''} aria-pressed={s.gainSet === 'AGC'} onClick={() => tell(s, 'set', { agc: s.gainSet !== 'AGC' })}
+                      title="The adapter sets its gain itself. Off: back to its fixed gain. With AGC on, its levels do not compare with the other adapters'">
+                      AGC
+                    </button>
+                  )}
                   {s.node && s.open && s.light !== undefined && (
-                    <button className={s.light ? '' : 'on'} aria-pressed={!s.light} onClick={() => setFull(s, !!s.light)}
+                    <button className={s.light ? '' : 'on'} aria-pressed={!s.light} onClick={() => tell(s, 'dsp', { light: !s.light })}
                       title="Use every sample for its picture, not an even share of them: short bursts are not missed, for more CPU on the node (until the node restarts)">
                       Full receive
                     </button>

@@ -37,7 +37,7 @@ export const dbStep = (span: number, px: number) => {
 };
 export const mhz = (hz: number, d = 1) => (hz / 1e6).toFixed(d);
 // a span the backend searches for this look (engine.cpp, dsp_loop: the same rule)
-export const searched = (look: Look, fs: number, gapped: boolean) => !gapped && (fs === 20e6 || fs === 40e6 || (look === 'elrs' && fs === 80e6));
+export const searched = (look: Look, fs: number, gapped: boolean) => !gapped && (look === 'elrs' || fs === 20e6 || fs === 40e6);
 export const spanLabel = (fs: number) => `${fs / 1e6} MHz`;
 export const devKey = (d: Device) => `${d.bus}-${d.port}`;
 // (the MT7922 and MT7921 are PCIe cards, listed with port "pci": no USB link or bus)
@@ -116,7 +116,7 @@ export type Prefs = {
   mapRange: Range; mapDwell: number; mapGapped: boolean; // Spectral Map: what it sweeps, ms per step, gapped steps allowed
   bandRange: Range; bandPeriod: number;           // Fleet: the range shown, ms per sweep step
   fleetLocal: string[];                           // Fleet: this PC's adapters in it (bus-port), opened again on entering
-  fleetEars: string[];                            // Fleet's Look for: the adapters that listen, by MAC
+  fleetEars: string[] | null;                     // Fleet's Look for: the adapters that listen, by MAC (null: none chosen yet, see earsOf)
   fleetPlan: { chans: number[] | null; who: Record<string, 'out' | number[]> }; // Fleet's plan: the split's channels (null: all of 5 GHz); by MAC, left out or its own channels
   look: Look;                                     // what the samples are searched for (the top bar's Look for)
   recFormat: RecFormat;                           // what ● Rec writes
@@ -135,7 +135,7 @@ export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', twoLast: 'panorama', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
-    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], fleetEars: [], fleetPlan: { chans: null, who: {} }, look: 'off',
+    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, bandRange: '5', bandPeriod: 300, fleetLocal: [], fleetEars: null, fleetPlan: { chans: null, who: {} }, look: 'off',
     recFormat: 'sigmf',
   };
   try {
@@ -149,6 +149,7 @@ export function loadPrefs(): Prefs {
     if (p.recFormat !== 'pk48') delete p.recFormat;
     if (p.look === undefined && p.wifiMarks) p.look = 'all'; // before Look for: the "Mark signals" switch
     delete p.wifiMarks;
+    if (!p.fleetEars?.length) delete p.fleetEars; // (none on: as when none was chosen yet)
     return { ...d, ...p, fleetPlan: { ...d.fleetPlan, ...p.fleetPlan } }; // (a test build's prefs had no who)
   } catch {
     return d;

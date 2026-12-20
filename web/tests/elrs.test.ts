@@ -122,6 +122,17 @@ test('packets seen: one adapter has half the channels, two have nearly all', () 
   assert.ok(slow.seen >= 99, `${slow.seen}`);
 });
 
+test('with few channels heard, lost after 7 s', () => {
+  const s = new ElrsStore();
+  s.add(0, { ...ev(T0, [[T0 - 100, T0 - 0.1, 2441.4, ID, 50, 0, 20, 10800, 1, 2, 3, 4, 0]]), channels: 2 }, 0);
+  assert.equal(s.links(6000)[0].lost, false);
+  assert.ok(s.links(8000)[0].lost);
+  // a wide stream heard it too, then stopped: the narrow one goes on
+  s.add(1, ev(T0 + 8, [[T0 - 92, T0 + 7.9, 2420.4, ID, 50, 0, 20, 10800, 1, 2, 3, 4, 0]]), 8000);
+  s.add(0, { ...ev(T0 + 13, []), channels: 2 }, 13000);
+  assert.equal(s.links(13000)[0].lost, false);
+});
+
 test('lost after 2 s without a packet, gone after 60', () => {
   const s = new ElrsStore();
   air(s, [[0, 79]], 0, 3);
