@@ -453,6 +453,14 @@ export function BandView(p: {
       opening.current.delete(stream);
     }
   }
+  async function setFull(x: Station, full: boolean) {
+    setNote(null);
+    try {
+      await ask('dsp', { stream: x.stream, light: !full });
+    } catch (e) {
+      setNote(`${x.label}: ${(e as Error).message}`);
+    }
+  }
   async function remove(x: Station) {
     setNote(null);
     p.updateFleetLocal((l) => l.filter((k) => k !== x.key));
@@ -818,6 +826,12 @@ export function BandView(p: {
                   ))}
                 </td>
                 <td>
+                  {s.node && s.open && s.light !== undefined && (
+                    <button className={s.light ? '' : 'on'} aria-pressed={!s.light} onClick={() => setFull(s, !!s.light)}
+                      title="Use every sample for its picture, not an even share of them: short bursts are not missed, for more CPU on the node (until the node restarts)">
+                      Full receive
+                    </button>
+                  )}
                   {s.key && s.open && (
                     <button onClick={() => remove(s)} title="Close it and take it out of the fleet (it is free for the views again)">
                       Remove

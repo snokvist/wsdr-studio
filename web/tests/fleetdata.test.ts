@@ -13,6 +13,17 @@ test('a closed adapter keeps its bands and link', () => {
   assert.deepEqual([s.bands, s.usb3], [['5'], false]);
 });
 
+test("a node's light rows: as its settings say, unknown from an older node", () => {
+  const s = newStation(16, 1);
+  const dsp = { fft: 8192, rows_per_s: 25, paths: 'a', dc_remove: true };
+  stationEvent(s, { type: 'settings', slot: 16, dsp });
+  assert.equal(s.light, undefined);
+  stationEvent(s, { type: 'settings', slot: 16, dsp: { ...dsp, light: true } }); // (no rx: no adapter open yet)
+  assert.equal(s.light, true);
+  stationEvent(s, { type: 'settings', slot: 16, dsp: { ...dsp, light: false }, rx: { gain_db: 20, agc: false, rate_sel: 1 } });
+  assert.deepEqual([s.light, s.gainSet], [false, '20 dB']);
+});
+
 test('levels compare between Realtek adapters, not with a MediaTek card', () => {
   const st = (pid: number) => { const s = newStation(2, 1); stationEvent(s, { type: 'caps', slot: 2, open: true, pid }); return s; };
   assert.ok(levelsCompare(st(0xb812), st(0xc812)) && levelsCompare(st(0x7961), st(0x7961)));

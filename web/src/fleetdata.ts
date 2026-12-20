@@ -41,6 +41,7 @@ export type Station = {
   df: number; // its last row's bin width (Hz; 0: none yet)
   gainSet: string; // its gain setting as set ('AGC' or 'N dB'; '' unknown): levels compare only at the same one
   cu: boolean; usb3: boolean; shipUs: number; // 8822C / 8822E (a centre notch in its gapped spans); its link (caps)
+  light?: boolean; // its rows come from a share of the samples (settings; undefined: it can't be changed)
   gapped: boolean; // its last row was a gapped capture (takes its span in short slices)
   spanLo: number; spanHi: number; // where its last row's kept part is (Hz): where a sweep is now
 };
@@ -187,7 +188,9 @@ export function stationEvent(s: Station, e: any) {
     s.label = `${e.node_name ?? e.node ?? 'this PC'} · ${who}`;
     s.name = e.node ? String(e.node_name ?? e.node) : s.mac ? `…${s.mac.slice(-5)}` : `#${e.slot}`;
     s.detail = e.open ? [e.mac, !e.node && e.bus >= 0 ? `bus ${e.bus}` : '', `stream ${e.slot}`].filter(Boolean).join(' · ') : e.detached ? 'not on any node now' : 'no adapter open';
-  } else if (e.type === 'settings' && e.rx) {
+  } else if (e.type === 'settings') {
+    s.light = e.dsp?.light;
+    if (!e.rx) return;
     s.gain = e.rx.agc ? 0 : e.rx.gain_db ?? 0;
     s.gainSet = e.rx.agc ? 'AGC' : `${e.rx.gain_db ?? 0} dB`;
     if (typeof e.rx.rate_sel === 'number') s.fs = rateOf(e.rx.rate_sel);
