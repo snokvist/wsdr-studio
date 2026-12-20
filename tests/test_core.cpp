@@ -2159,7 +2159,7 @@ static void test_video_tap() {
       return video_tap().make(40e6, 4e6, nlohmann::json::object(), [fields](std::vector<uint8_t> &&) { (*fields)++; });
     };
     size_t other = 0;
-    const std::unique_ptr<TapDecoder> dec[3] = {make(&n), make(&other), make(&other)}; // told, untold, A alone
+    const std::unique_ptr<TapDecoder> dec[3] = {make(&n), make(&other), make(&other)}; // told, untold, A alone (told)
     std::vector<std::complex<float>> x(8192 + 2), a(8192), b(8192);
     gen.fill(x.data(), 2);
     const std::complex<float> turn = std::polar(1.f, 2.f);
@@ -2180,6 +2180,7 @@ static void test_video_tap() {
       x[1] = x[8193];
       if (k > banks / 2 && k % 20 == 0) {
         dec[0]->lost(8192);
+        dec[2]->lost(8192);
         continue;
       }
       for (int d = 0; d < 3; d++)
