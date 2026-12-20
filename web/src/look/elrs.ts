@@ -245,6 +245,10 @@ export class ElrsStore {
 
   add(slot: number, e: ElrsEvent, nowMs: number) {
     let s = this.streams.get(slot);
+    if (s && e.t_utc < s.tUtc - 1) { // its clock was set back: what it sent before would hold up all that follows
+      this.clear();
+      s = undefined;
+    }
     if (!s) this.streams.set(slot, (s = { tUtc: 0, at: -Infinity, channels: 0, ev: [] }));
     s.tUtc = e.t_utc;
     s.channels = e.channels;

@@ -17,6 +17,7 @@
 // Other binary frames are the taps' (tap.h: their own magic, the view slot in byte 6; video.h).
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -53,6 +54,19 @@ inline bool is_row(const uint8_t *p, size_t n) { return n >= kRowHeader && get_l
 inline bool is_whole_row(const uint8_t *p, size_t n) {
   return is_row(p, n) && n == kRowHeader + 2 * static_cast<size_t>(get_le<uint32_t>(p, 12));
 }
+// How far a node's clock is ahead of this host's, as NTP finds it: from the fastest answer to "what time is it?" (off by half
+// its round trip at most). It counts a little less with each later one, and not at all once one contradicts it: clocks
+// drift, and NTP steps them.
+struct NodeClock {
+  double ahead = 0, trip = INFINITY; // s
+  void answer(double took, double theirs, double ours) { // ours: this host's UTC when the answer came
+    const double a = theirs - (ours - took / 2);
+    if (took <= trip || std::abs(a - ahead) > (took + trip) / 2)
+      trip = took, ahead = a;
+    else
+      trip *= 1.2;
+  }
+};
 // A relayed row (lan.cpp): another stream number, and t on this host's clock (from t_utc, when known).
 void retag_row(std::vector<uint8_t> &frame, int stream);
 // JSON as text, bad UTF-8 replaced (never thrown on).

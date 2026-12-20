@@ -2623,6 +2623,25 @@ static void test_lan_auth() {
   fs::remove_all(dir);
 }
 
+// A node's clock against the hub's (protocol.h): it is `ahead`, and its answers take `there` and `back` (s).
+static void test_node_clock() {
+  NodeClock c;
+  double ahead = 0.3;
+  const auto ask = [&](double there, double back) { c.answer(there + back, 5000 + ahead + there, 5000 + there + back); };
+  const auto is = [&](double want) { return std::abs(c.ahead - want) < 1e-6; };
+  ask(0.020, 0.001); // (one way held up by rows: off by half the difference)
+  CHECK(is(0.3095));
+  ask(0.0002, 0.0001); // a faster one counts, and a slower one after it does not
+  ask(0.001, 0.030);
+  CHECK(is(0.30005));
+  for (int k = 0; k < 20; k++) // ... until the fast one is old
+    ask(0.001, 0.003);
+  CHECK(is(0.299));
+  ahead = 0.31; // a step: at once, also with a slower answer
+  ask(0.003, 0.003);
+  CHECK(is(0.31));
+}
+
 // The multi-station planner (planner.h).
 static void test_planner() {
   // one 40 MHz adapter over channels 36-80 (5170-5410 MHz): what the web UI's sweepPlan gives (checked)
@@ -3242,6 +3261,7 @@ static const struct {
     {"row_golden", test_row_golden},
     {"step_hold", test_step_hold},
     {"lan_auth", test_lan_auth},
+    {"node_clock", test_node_clock},
     {"planner", test_planner},
     {"recorder", test_recorder},
     {"gapped", test_gapped},

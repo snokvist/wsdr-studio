@@ -331,3 +331,10 @@ test('any number of streams: each packet once, from the stronger copy, when all 
   add(5, 100.2, 202);
   assert.deepEqual(got.map((p) => [p.slot, p.mhz, p.db]), [[2, 2410.4, 20], [2, 2450.4, 5]]);
 });
+
+test('a clock that is set back does not freeze the links', () => {
+  const s = new ElrsStore();
+  for (let w = 0; w < 20; w++) s.add(0, ev(T0 + (w < 10 ? 3600 : 0) + w / 5, [stick(T0 + (w < 10 ? 3600 : 0) + w / 5 - 0.1, 2410.4, [w, 0, 0, 0], 0)]), w * 200);
+  assert.equal(s.links(3801)[0].sticks![0], 19);
+  assert.ok(!s.links(3801)[0].lost);
+});
