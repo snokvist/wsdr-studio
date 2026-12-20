@@ -124,7 +124,7 @@ export default function App() {
   const sel = inMap ? mapSlot : dual ? selSlot : 0;
   // what is looked for now (the mode may leave the switch's choice out; the Fleet has its own switches)
   const look: Look = inBand ? (prefs.fleetLook.elrs ? 'elrs' : 'off') : lookIn(mode, prefs.look);
-  const [listen, setListen] = useState<Listen | null>(null); // the Fleet's adapters that are searched
+  const [listen, setListen] = useState<Listen | null>(null); // what the Fleet's adapters do (for its panel)
   const now = useRef({ mode, locks, views, look, listen });
   const [pairing, setPairing] = useState<Pairing | null>(null); // a node asking to join: PairBar, in every mode
   // Look for ELRS: the links in views A and B's "elrs" events (the panel shows them, the waterfalls mark their
@@ -147,8 +147,7 @@ export default function App() {
   useEffect(() => {
     if (!scans) analog.clear();
   }, [scans, analog]);
-  const bandRange = prefs.bandRange === 'fpvl' && !(fleetLook.analog && fleetLook.low) ? 'fpv' : prefs.bandRange;
-  const fleetRange = bandRange === 'fpv' && !fleetLook.analog ? '5' : bandRange;
+  const fleetRange: Range = !fleetLook.analog && RANGES[prefs.bandRange].whole ? '5' : prefs.bandRange === 'fpvl' && !fleetLook.low ? 'fpv' : prefs.bandRange;
   const setWant = (k: keyof Want, on: boolean) => updatePrefs((old) => {
     const want = { ...old.fleetLook, [k]: on };
     if (on && k !== 'low' && listen?.either) want[k === 'elrs' ? 'analog' : 'elrs'] = false; // (adapters for one of them only)

@@ -4,6 +4,7 @@
 // that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second,
 // the sticks as their packets come.
 import { Fragment, useEffect, useId, useState } from 'react';
+import { inSpan } from '../fleetjobs';
 import { SLOT_NAME, mhz, searched, spanLabel } from '../util';
 import { LINK_COLOUR, type ElrsLink, type ElrsStore } from './elrs';
 import type { LookPanelProps, LookView } from './index';
@@ -20,8 +21,6 @@ const lo = (v: LookView) => v.centre - v.fs / 2, hi = (v: LookView) => v.centre 
 const short = (v: LookView) => v.name ?? SLOT_NAME[v.slot];
 const called = (v: LookView, cap = false) => v.name ?? `${cap ? 'V' : 'v'}iew ${SLOT_NAME[v.slot]}`;
 const edges = (v: LookView) => `${mhz(lo(v), 0)}–${mhz(hi(v), 0)}`;
-// hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a view's span
-const inSpan = (v: LookView, k: number) => lo(v) <= (2400 + k) * 1e6 && (2400.8 + k) * 1e6 <= hi(v);
 
 // A stick's square
 function Gimbal(p: { x: number; y: number; label: string; what: string }) {

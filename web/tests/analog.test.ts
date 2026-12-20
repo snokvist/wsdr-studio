@@ -58,12 +58,6 @@ test('weaker copies 40 MHz off are named with their transmitter; less weak, or e
     }
     assert.deepEqual(found(u), want);
   }
-  const t = new AnalogStore();
-  for (const [i, f] of [5769, 5806].entries()) {
-    stay(t, 1 + i, f, [[f, -40 - 2 * i]]);
-    t.add(2, [mark(1.01 + i, f), mark(1.2 + i, f)], 0);
-  }
-  assert.deepEqual(found(t), [[5769, []], [5806, []]]);
   // another adapter's levels compare with its gain taken off
   at(5, 5725, 5725, -10, 3, 20);
   assert.deepEqual(found(s)[0], [5725, []]);

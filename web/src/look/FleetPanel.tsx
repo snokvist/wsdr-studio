@@ -47,11 +47,11 @@ export function FleetPanel(p: {
 }) {
   const { listen: l, want } = p;
   const one = (k: 'elrs' | 'analog') => {
-    const s: JobState | undefined = l?.[k], on = want[k], cannot = l?.cannot[k] ?? '', other = k === 'elrs' ? 'analog' : 'elrs';
-    const why = on ? cannot || s?.why : cannot || (l?.either && want[other] ? `There are adapters for one of the two only: switching this on switches ${NAME[other]} off.` : '');
+    const s: JobState | undefined = l?.[k], on = want[k], other = k === 'elrs' ? 'analog' : 'elrs';
+    const why = s?.why || (!on && l?.either && want[other] ? `There are adapters for one of the two only: switching this on switches ${NAME[other]} off.` : '');
     return (
       <>
-        <button className={on ? 'toggle on' : 'toggle'} role="switch" aria-checked={on} disabled={!on && !!cannot} onClick={() => p.setWant(k, !on)}>
+        <button className={on ? 'toggle on' : 'toggle'} role="switch" aria-checked={on} disabled={!on && s?.usable === false} onClick={() => p.setWant(k, !on)}>
           <span className="tlabel">
             <b>{NAME[k]}</b>
             <small>{s?.text}</small>
@@ -89,7 +89,7 @@ export function FleetPanel(p: {
       </div>
       <section className="sbgroup" aria-label="ELRS">{one('elrs')}</section>
       {want.elrs && l?.views.length ? (
-        <ElrsPanel views={l.views} extend={l.views.length > 1} fleet elrs={p.elrs} phrase={p.phrase} setPhrase={p.setPhrase}>{analog}</ElrsPanel>
+        <ElrsPanel views={l.views} fleet elrs={p.elrs} phrase={p.phrase} setPhrase={p.setPhrase}>{analog}</ElrsPanel>
       ) : (
         analog
       )}

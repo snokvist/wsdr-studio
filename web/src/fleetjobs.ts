@@ -12,6 +12,8 @@ export type Adapter = { stream: number; mac: string; node: string; bands: Band[]
 export type Does = { job: 'elrs' | 'analog'; centres: number[] } | { job: 'spectrum' | 'off' };
 
 const WIDE = 40e6;
+// ELRS's hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a span
+export const inSpan = (v: { centre: number; fs: number }, k: number) => v.centre - v.fs / 2 <= (2400 + k) * 1e6 && (2400.8 + k) * 1e6 <= v.centre + v.fs / 2;
 export const canElrs = (a: Adapter) => a.bands.includes('2.4');
 // (the finder sees a video signal within about 13 MHz of the centre of a 40 MHz span, docs/FPV.md)
 export const canScan = (a: Adapter) => a.bands.includes('5') && a.widest >= WIDE;
@@ -54,20 +56,31 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want): Ma
   return out;
 }
 
-// What a switch says: how many adapters it has and what they cover; why: it is on and has none
-export type JobState = { n: number; text: string; why: string };
-export function jobState(all: Adapter[], does: Map<number, Does>, job: 'elrs' | 'analog', periodMs: number): JobState {
+// What a switch says: how many adapters it has, what they cover, why it has none, and whether it can be used
+export type JobState = { n: number; text: string; why: string; usable: boolean };
+const LACKS = { elrs: 'No adapter here receives 2.4 GHz.', analog: 'It needs an adapter that shows 40 MHz at 5 GHz without gaps, such as an 8812BU on USB 3.' };
+const gets = (all: Adapter[], set: Record<string, Job>, want: Want, k: 'elrs' | 'analog') => [...assign(all, set, want).values()].some((d) => d.job === k);
+const only = (k: 'elrs' | 'analog'): Want => ({ elrs: k === 'elrs', analog: k === 'analog', low: false });
+// There are adapters for either switch, not for both at once
+export const eitherOr = (all: Adapter[], set: Record<string, Job>) =>
+  (['elrs', 'analog'] as const).every((k) => gets(all, set, only(k), k)) && !(['elrs', 'analog'] as const).every((k) => gets(all, set, { elrs: true, analog: true, low: false }, k));
+export function jobState(all: Adapter[], set: Record<string, Job>, want: Want, does: Map<number, Does>, job: 'elrs' | 'analog', periodMs: number): JobState {
   const on = all.flatMap((a) => {
     const d = does.get(a.stream);
     return d?.job === job ? [{ fs: Math.min(WIDE, a.widest), centres: d.centres }] : [];
   });
   const n = on.length, who = `${n} adapter${n === 1 ? '' : 's'}`;
-  if (!n) return { n, text: job === 'elrs' ? 'Radio control links, 2.4 GHz' : 'Video transmitters, 5.6–5.9 GHz', why: !all.length ? 'No adapter yet.' : 'No adapter is free for it: see their jobs below the plots.' };
+  if (!n) {
+    const usable = !all.length || gets(all, set, only(job), job);
+    const why = !usable ? (all.some(job === 'elrs' ? canElrs : canScan) ? 'Every adapter that could do it has another job set below the plots.' : LACKS[job])
+      : !want[job] ? '' : !all.length ? 'No adapter yet.' : 'No adapter is free for it: see their jobs below the plots.';
+    return { n, text: job === 'elrs' ? 'Radio control links, 2.4 GHz' : 'Video transmitters, 5.6–5.9 GHz', why, usable };
+  }
   if (job === 'elrs') {
-    const has = (k: number) => on.some((a) => a.centres[0] - a.fs / 2 <= (2400 + k) * 1e6 && (2400.8 + k) * 1e6 <= a.centres[0] + a.fs / 2);
-    return { n, text: `${who} · ${Array.from({ length: 80 }, (_, k) => k).filter(has).length} of the 80 channels`, why: '' };
+    const has = (k: number) => on.some((a) => inSpan({ centre: a.centres[0], fs: a.fs }, k));
+    return { n, text: `${who} · ${Array.from({ length: 80 }, (_, k) => k).filter(has).length} of the 80 channels`, why: '', usable: true };
   }
   const c = on.flatMap((a) => a.centres);
   const every = (Math.max(...on.map((a) => a.centres.length)) * periodMs) / 1e3;
-  return { n, text: `${who} · ${mhz(Math.min(...c), 0)}–${mhz(Math.max(...c), 0)} MHz every ${every.toFixed(1)} s`, why: '' };
+  return { n, text: `${who} · ${mhz(Math.min(...c), 0)}–${mhz(Math.max(...c), 0)} MHz every ${every.toFixed(1)} s`, why: '', usable: true };
 }

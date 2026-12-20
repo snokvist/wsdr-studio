@@ -176,18 +176,19 @@ unless noted.
        narrow enough for one step stares. That one step must cover the whole share: a centre on the
        5 MHz grid within the span's flat part (the first build snapped it without checking and left
        1 MHz unheard).
-   - **`{"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,"chans":[...],"adapters":{mac:"out"|{"stretches":[...],"chans":[...]}}}`** applies the plan.
+   - **`{"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,"adapters":{mac:"out"|{"stretches":[...]}|{"centres":[...]}}}`** applies the plan.
      - It goes to every open fleet adapter at the hub and on its connected nodes, except those `"out"` by
        MAC in `adapters`: a `set`, then a `sweep` on one shared grid (`t0`), each carrying the plan's
        version as `assignment`.
-     - A `plan` event (`assignments`, `revisit_s`, `chans`, `adapters`) reaches the UIs.
-     - **Own channels** (PR C): an adapter with its own `{stretches, chans}` in `adapters` takes no share. It sweeps its own
+     - A `plan` event (`assignments`, `revisit_s`, `adapters`) reaches the UIs.
+     - **Own channels** (PR C): an adapter with its own `{stretches}` in `adapters` takes no share. It sweeps its own
        stretches on the same grid, or stares when one step covers them. Own stretches may overlap the
        shared range or another adapter's: two adapters of the same span on the same channels step
        together, which is what A − B needs. Each own adapter is on one band, and it may be a different
        band from the shared range. The shared stretches may be empty when some adapter has its own.
        `revisit_s` is the slowest of all: the most steps any adapter takes, times the period. Each
-       assignment carries `own`.
+       assignment carries `own`. One with `centres` takes just those steps, on its widest span without gaps
+       (one: it stays there): the Fleet's ELRS and analog jobs.
      - **Gapped shares** (node caps): an adapter takes part on its widest continuous span if it is 5 MHz
        at least, else on its widest gapped one (at most 40 MHz): it covers its share as fast, sampling
        part of each step. The assignment carries `gapped` and its `set` asks for `allow_gapped`. A link's
@@ -210,11 +211,6 @@ unless noted.
        whose share is unchanged gets no command, keeps sweeping in step, and its status keeps the version
        that last moved it. A new period, a plan started afresh, or the same plan sent again sends to all;
        another adapter on the same stream is sent its share.
-     - **`"dry_run":true`** answers `{able, assignments}` and touches nothing: how many adapters could
-       share the range, and every assignment (own ones too). It is the same build as the
-       applied plan, so the Plan drawer's preview is what runs.
-     - `"chans"` (the UI's picked channels, the split's and each own adapter's) are only echoed in the
-       event, for the drawer's Revert.
      - An adapter's bands come from its caps (`bands`; the 8812EU: 5 GHz only; the MT7922: 6 GHz too).
      - `{"cmd":"plan","stop":true}` stops the sweeps.
    - **Checked**, with the BU at the hub and the CU on a node over 36–80:
@@ -223,7 +219,6 @@ unless noted.
      - Its return gave v3, shared again.
      - Each adapter's status reported the version it ran.
    - **Checked (PR C), two 8812BUs:**
-     - A dry run answered 2 adapters, 3 steps each (0.9 s at 300 ms), and both kept assignment −1.
      - Leaving one out by MAC stopped it, and the other took the range.
      - The same plan sent again (v3) left the running adapter on v2.
      - A new period moved both.
@@ -243,8 +238,7 @@ unless noted.
      The fleet is every adapter of this PC (opened on streams 2-15, but for those switched off) and every
      node's adapters (16+); the plan takes only these (`plan_adapters`). Switching mode closes the old
      mode: entering Fleet stops views A and B, leaving it stops the plan and closes this PC's fleet
-     adapters. A switch that would end a
-     recording asks first. The per-adapter ▶ Sweep went: one adapter sweeping is a plan of one.
+     adapters. A switch that would end a recording asks first.
    - **Data:** every live row of every fleet stream, as Panorama takes them. Each adapter
      keeps, per MHz, the newest power in that MHz and when it was heard.
      - A staring adapter updates its part at its row rate (25 rows/s); a sweeping one updates each part
@@ -263,7 +257,7 @@ unless noted.
        line as a layer.
      - One lane per adapter, faded by age, under a merged lane.
      - An A − B difference lane for two picked adapters.
-     - A table with each adapter's plan share and when its last row came.
+     - A table with what each adapter does and its job; the rest is under its More.
      - Two traces, toggled by the same average / peak buttons as the other views: the average (smoothed,
        in the colour of the adapter that gave it; what A − B and the layers use) and a floating peak
        (the peak detector per MHz, held and sinking 10 dB/s by time, so a swept part sinks between
@@ -286,8 +280,6 @@ unless noted.
          them; the low steps go to a card that does not tune to the top. It takes 40 MHz without gaps.
        - A node searches with one adapter. Where there are adapters for one of the two only, one switch turns the other off.
        - The others are on Spectrum: they share the sweep's channels, or sweep their own.
-     - In the hub's `plan`, an ELRS or analog adapter is given its steps (`{"centres":[...]}`, on its widest span
-       without gaps); a Spectrum one nothing (it shares), or stretches of its own.
      - **Analog transmitters found** (`web/src/look/analog.ts`): the finder's marks, joined with the rows (where the
        adapter was tuned, how strong it was). Left out: a mark whose sync tip or white is at the span's edge (its
        frequency is wrong), and one seen once. A signal 34 to 42 MHz from a stronger one is probably its copy made in

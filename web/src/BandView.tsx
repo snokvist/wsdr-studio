@@ -14,7 +14,7 @@ import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device, Look } from './protocol';
-import { assign, canElrs, canScan, jobState, type Job, type Want } from './fleetjobs';
+import { assign, canElrs, canScan, eitherOr, jobState, type Job, type Want } from './fleetjobs';
 import { copyDb, type AnalogStore } from './look/analog';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
@@ -65,7 +65,7 @@ export function BandView(p: {
   const ask = (cmd: string, args: Record<string, unknown>) => p.hub.request(cmd, args);
   const [detail, setDetail] = useState<{ stream: number; freq: number } | null>(null); // the clicked frequency's adapter, at full resolution
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
-  const told = useRef(''); // Look for: the searched adapters the panel was last told of,
+  const told = useRef(''); // what the panel was last told,
   const asked = useRef(new Map<number, Look>()); // ... and by stream what an adapter was asked to look for, until it says so
   const [drawer, setDrawer] = useState(false); // the plan's settings shown
   const [link, setLink] = useState(0); // counts the connections: a new one is sent the plan again
@@ -343,8 +343,8 @@ export function BandView(p: {
     const here = list.filter((s) => s.at.some((t) => now - t < win)).length; // (on this range)
     if (!pe.on || now < firstPass.current) missed = 0; // (its first pass is not over)
     const cover = !cells || (pe.on && now < firstPass.current) ? '' : missed
-      ? ` · ${missed} of ${cells} MHz${planned ? ' of the plan' : ''} not heard within ${ageText}`
-      : ` · every MHz${planned ? ' of the plan' : ''} heard ${coverRef.current.v < 300 ? 'continuously' : `at least every ${revisit} s`}`;
+      ? ` · ${missed} of ${cells} MHz of the plan not heard within ${ageText}`
+      : ` · every MHz of the plan heard ${coverRef.current.v < 300 ? 'continuously' : `at least every ${revisit} s`}`;
     // the analog transmitters found, named over their peaks, and the copies of them that the list leaves out
     c.textAlign = 'center';
     for (const x of p.analog.list(now))
@@ -528,10 +528,10 @@ export function BandView(p: {
     const c = steps(s), own = who[s.mac];
     if (c) return [[s.mac, { centres: c }]];
     if (jobOf(s) === 'off') return [[s.mac, 'out']];
-    return own?.length && !tooMany(own) ? [[s.mac, { stretches: stretchesOfChans(own), chans: own }]] : [];
+    return own?.length && !tooMany(own) ? [[s.mac, { stretches: stretchesOfChans(own) }]] : [];
   }));
   const shared = tooMany(chans) ? [] : stretchesOfChans(chans);
-  const planArgs = shared.length || Object.values(adapters).some((a) => a !== 'out') ? { stretches: shared, period_ms: p.period, adapters, chans } : { stop: true };
+  const planArgs = shared.length || Object.values(adapters).some((a) => a !== 'out') ? { stretches: shared, period_ms: p.period, adapters } : { stop: true };
   const planKey = fleet.length ? JSON.stringify(planArgs) : '';
   useEffect(() => {
     if (!planKey) return;
@@ -544,18 +544,8 @@ export function BandView(p: {
     slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!, host: s.label.split(' · ')[0],
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
-  const alone = (k: 'elrs' | 'analog') => [...assign(fleet, p.jobs, { elrs: false, analog: false, low: false, [k]: true }).values()].some((d) => d.job === k);
-  const both = [...assign(fleet, p.jobs, { elrs: true, analog: true, low: false }).values()];
-  const can = { elrs: alone('elrs'), analog: alone('analog') };
-  const none = !fleet.length;
-  const listen: Listen = {
-    views, elrs: jobState(fleet, does, 'elrs', p.period), analog: jobState(fleet, does, 'analog', p.period),
-    cannot: {
-      elrs: none || can.elrs ? '' : fleet.some(canElrs) ? 'Every adapter that could has another job set below the plots.' : 'No adapter here receives 2.4 GHz.',
-      analog: none || can.analog ? '' : fleet.some(canScan) ? 'Every adapter that could has another job set below the plots.' : 'It needs an adapter that shows 40 MHz at 5 GHz without gaps, such as an 8812BU on USB 3.',
-    },
-    either: can.elrs && can.analog && !(both.some((d) => d.job === 'elrs') && both.some((d) => d.job === 'analog')),
-  };
+  const state = (k: 'elrs' | 'analog') => jobState(fleet, p.jobs, p.want, does, k, p.period);
+  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(fleet, p.jobs) };
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
   // would count as having told)
   useEffect(() => {

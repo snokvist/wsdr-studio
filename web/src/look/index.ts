@@ -19,16 +19,16 @@ export type LookView = {
   stream?: number; name?: string; host?: string; sweeping?: boolean; skipped?: number;
 };
 
-// What the Fleet's panel needs to know of its adapters (BandView knows them): those on ELRS, what each switch got,
-// why one cannot be used ('' it can), and whether there are adapters for one of the two only.
-export type Listen = { views: LookView[]; elrs: JobState; analog: JobState; cannot: { elrs: string; analog: string }; either: boolean };
+// What the Fleet's panel needs to know of its adapters (BandView knows them): those on ELRS, what each switch got, and
+// whether there are adapters for either, not for both.
+export type Listen = { views: LookView[]; elrs: JobState; analog: JobState; either: boolean };
 
 // What a family's panel gets: the views shown (A; A and B in the two-view modes), whether they are Extend's
 // (B continues where A ends), and a way to retune view A. ELRS's own: its links' store, and the user's
 // binding phrase, which App keeps (in memory only) so that it outlives the panel.
 export type LookPanelProps = {
   views: LookView[];
-  extend: boolean;
+  extend?: boolean;
   fleet?: boolean; // views are the Fleet's adapters on ELRS, not views A and B; its panel (FleetPanel.tsx) has the head
   children?: ReactNode; // ... and puts its analog part under the links
   tune?: (hz: number) => void;

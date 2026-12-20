@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assign, jobState, scanSteps, type Adapter, type Job, type Want } from '../src/fleetjobs';
+import { assign, eitherOr, jobState, scanSteps, type Adapter, type Job, type Want } from '../src/fleetjobs';
 
 const bu = (stream: number, node = ''): Adapter => ({ stream, mac: `m${stream}`, node, bands: ['2.4', '5'], widest: 40e6, top: 6165e6 });
 const mt = (stream: number, node = 'n1'): Adapter => ({ ...bu(stream, node), top: 5850e6 });
@@ -42,8 +42,12 @@ test('a job set by hand holds, while its switch is on', () => {
   assert.equal(jobs([bu(16, 'n1'), mt(17)], 'e', { m16: 'elrs' }), '16:elrs 2442 17:spectrum');
 });
 test('what the switches say', () => {
-  const all = [bu(2), bu(3), mt(16)], does = assign(all, {}, want('ea'));
-  assert.equal(jobState(all, does, 'elrs', 300).text, '2 adapters · 78 of the 80 channels');
-  assert.equal(jobState(all, does, 'analog', 300).text, '1 adapter · 5645–5945 MHz every 3.9 s');
-  assert.match(jobState([bu(2)], assign([bu(2)], {}, want('ea')), 'analog', 300).why, /No adapter is free/);
+  const say = (all: Adapter[], w: string, k: 'elrs' | 'analog', set: Record<string, Job> = {}) => jobState(all, set, want(w), assign(all, set, want(w)), k, 300);
+  const all = [bu(2), bu(3), mt(16)];
+  assert.equal(say(all, 'ea', 'elrs').text, '2 adapters · 78 of the 80 channels');
+  assert.equal(say(all, 'ea', 'analog').text, '1 adapter · 5645–5945 MHz every 3.9 s');
+  assert.match(say([bu(2)], 'ea', 'analog').why, /No adapter is free/);
+  assert.match(say([bu(2)], '', 'analog', { m2: 'spectrum' }).why, /another job set/);
+  assert.deepEqual([say([small(16)], '', 'analog').usable, say([], '', 'analog').usable, say(all, '', 'analog').why], [false, true, '']);
+  assert.deepEqual([eitherOr([bu(2)], {}), eitherOr(all, {}), eitherOr([small(16)], {})], [true, false, false]);
 });

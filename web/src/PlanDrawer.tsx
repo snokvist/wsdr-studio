@@ -98,7 +98,7 @@ export function PlanDrawer(p: {
                     {g.chans.map((c) => {
                       const on = r.chans.includes(c), u = !r.key && on ? p.under(c) : undefined;
                       return (
-                        <button key={c} className={`plan-cell${on ? ' on' : ''}${g.out ? ' out' : ''}`} aria-pressed={on} aria-label={`${r.key ? r.label : 'split'}: channel ${chName(c)}`}
+                        <button key={c} className={`plan-cell${on ? ' on' : ''}${g.out ? ' out' : ''}`} aria-pressed={on} aria-label={`${r.key ? r.label : 'shared'}: channel ${chName(c)}`}
                           style={u ? { boxShadow: `inset 0 -3px ${u}` } : undefined} onClick={() => toggle(r, [c])}>
                           {chName(c)}
                         </button>
