@@ -41,4 +41,6 @@ export type TapPanelProps = {
   status: TapStatus | null;
   frames: (sink: ((f: TapFrame) => void) | null) => void;
   onClose: () => void;
+  comb: boolean; // video: the comb filter on (the panel's Comb button sets it)
+  setComb: (on: boolean) => void;
 };

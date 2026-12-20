@@ -53,6 +53,7 @@ export function BandView(p: {
   want: Want; jobs: Prefs['fleetJobs']; setJob: (mac: string, j: Job | 'auto') => void; // Look for's switches, the jobs set by hand
   setListen: (x: Listen | null) => void; analog: AnalogStore; // for the panel: what the adapters do, what the scan found
   watched: number | null; setWatched: (hz: number | null) => void; // the analog channel whose picture is shown (Hz)
+  comb: boolean; setComb: (on: boolean) => void; // the video decoders' comb filter (the panel's Comb)
   sidebar: HTMLElement | null; // where the sidebar's groups go
 }) {
   const [lo, hi] = RANGES[p.range].edge;
@@ -558,7 +559,7 @@ export function BandView(p: {
   useEffect(() => {
     if (!watch) return;
     const { stream, hz: freq } = watch;
-    const tap = openTap(stream, freq, { merge: mergeKey, lead: true }, (e) => {
+    const tap = openTap(stream, freq, { merge: mergeKey, lead: true, comb: p.comb }, (e) => {
       setNote(`picture: ${e.message}`);
       p.setWatched(null);
     });
@@ -577,13 +578,13 @@ export function BandView(p: {
       setTapStatus(null);
       tap.stop();
     };
-  }, [p.hub, watch?.stream, watch?.hz]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.hub, watch?.stream, watch?.hz, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
   // The others, opened and closed as they join and leave without touching the watcher's (one that cannot is left out)
   useEffect(() => {
     if (!watch?.with.length) return;
-    const taps = watch.with.map((s) => openTap(s, watch.hz, { merge: mergeKey }, () => {}));
+    const taps = watch.with.map((s) => openTap(s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}));
     return () => taps.forEach((t) => t.stop());
-  }, [p.hub, mergeKey, withKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.hub, mergeKey, withKey, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
   const does = assign(able, p.jobs, p.want, watch);
   const steps = (s: Station) => {
     const d = does.get(s.stream);
@@ -816,7 +817,7 @@ export function BandView(p: {
         p.sidebar,
       )}
       <div className={watch ? 'smap-plots band-plots watching' : 'smap-plots band-plots'}>
-        {watch && <TapPanel key={watch.hz} watch={{ kind: 'video', freq: watch.hz }} status={tapStatus} frames={tapFrames} onClose={closePicture} />}
+        {watch && <TapPanel key={watch.hz} watch={{ kind: 'video', freq: watch.hz }} status={tapStatus} frames={tapFrames} onClose={closePicture} comb={p.comb} setComb={p.setComb} />}
         <canvas ref={spRef} className="spectrum" onMouseMove={(e) => onMove(e, false)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, false)} />
         <canvas ref={lnRef} className="lanes" onMouseMove={(e) => onMove(e, true)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, true)} />
         {detail && (() => {

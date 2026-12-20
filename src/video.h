@@ -5,6 +5,8 @@
 // signal-to-noise ahead of the decoder (fpvDROID's Combiner).
 // Params: "merge" (a string) and "lead" (true / false): the taps with the same "merge" key merge their pictures into
 // one, which the "lead" sends (docs/ANALOG-MERGE.md); each status then says "merge": {"share", "of"}.
+// "comb" (true / false, on unless false): the decoder's comb filter, less false colour on fine detail for more of its
+// noise (docs/FPV.md).
 #pragma once
 
 #include <cstdint>
