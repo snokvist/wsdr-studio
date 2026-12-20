@@ -27,6 +27,7 @@
 #include "pk48.h"
 #include "recorder.h"
 #include <filesystem>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "signals.h"
 #include "step_hold.h"
@@ -3156,6 +3157,84 @@ static void test_tx_signal() {
   std::filesystem::remove_all(dir);
 }
 
+// The steps. Each runs in a process of its own, as many at a time as there are CPUs: one after the other they took
+// over 10 minutes under qemu (scripts/build-node.sh arm64).
+static const struct {
+  const char *name;
+  void (*run)();
+} kSteps[] = {
+    {"channels", test_channels},
+    {"elrs", test_elrs},
+    {"elrs_scanner 40e6, 2440e6, 40", [] { test_elrs_scanner(40e6, 2440e6, 40); }}, // 2420.4 .. 2459.4
+    {"elrs_scanner 80e6, 2442e6, 78", [] { test_elrs_scanner(80e6, 2442e6, 78); }}, // 2402.4 .. 2479.4: an MT7922
+    {"spectrum_tone true", [] { test_spectrum_tone(true); }},
+    {"spectrum_tone false", [] { test_spectrum_tone(false); }},
+    {"offgrid", test_offgrid},
+    {"level_vs_fft", test_level_vs_fft},
+    {"reduce_and_frame", test_reduce_and_frame},
+    {"row_golden", test_row_golden},
+    {"step_hold", test_step_hold},
+    {"lan_auth", test_lan_auth},
+    {"planner", test_planner},
+    {"recorder", test_recorder},
+    {"gapped", test_gapped},
+    {"light", test_light},
+    {"light_beacon", test_light_beacon},
+    {"light_runs", test_light_runs},
+    {"one_path_run", test_one_path_run},
+    {"crop", test_crop},
+    {"wifi_frames", test_wifi_frames},
+    {"wifi_6ghz", test_wifi_6ghz},
+    {"wifi_points", test_wifi_points},
+    {"ht_points", test_ht_points},
+    {"ssid_text", test_ssid_text},
+    {"espnow_parse", test_espnow_parse},
+    {"espnow_air", test_espnow_air},
+    {"dsss_beacon", test_dsss_beacon},
+    {"signals", test_signals},
+    {"video", test_video},
+    {"video_follow", test_video_follow},
+    {"sample_pool", test_sample_pool},
+    {"tap", test_tap},
+    {"tap_backlog", test_tap_backlog},
+    {"video_tap", test_video_tap},
+    {"ble", test_ble},
+    {"tx_signal", test_tx_signal},
+};
+
+static int run_steps() {
+  const unsigned cpus = std::max(1u, std::thread::hardware_concurrency());
+  std::map<pid_t, const char *> running;
+  int failed = 0;
+  const auto wait_one = [&] {
+    int st = 0;
+    const pid_t pid = wait(&st);
+    if (!WIFEXITED(st) || WEXITSTATUS(st)) { // (a crash counts too)
+      std::printf("FAILED: %s\n", running[pid]);
+      failed++;
+    }
+    running.erase(pid);
+  };
+  for (const auto &s : kSteps) {
+    if (running.size() >= cpus)
+      wait_one();
+    std::fflush(stdout);
+    const pid_t pid = fork(); // (no thread runs yet)
+    if (pid < 0) {
+      std::perror("fork");
+      return 1;
+    }
+    if (!pid) {
+      s.run();
+      std::exit(g_fail ? 1 : 0);
+    }
+    running[pid] = s.name;
+  }
+  while (!running.empty())
+    wait_one();
+  return failed;
+}
+
 int main(int argc, char **argv) {
   if (argc > 3 && std::string(argv[1]) == "--video")
     return video_scan(argv[2], std::atof(argv[3]), argc > 4 ? argv[4] : nullptr);
@@ -3165,43 +3244,7 @@ int main(int argc, char **argv) {
     return elrs_scan(argv[2]);
   if (argc > 1 && std::string(argv[1]) == "--bench")
     return bench();
-  test_channels();
-  test_elrs();
-  test_elrs_scanner(40e6, 2440e6, 40); // 2420.4 .. 2459.4
-  test_elrs_scanner(80e6, 2442e6, 78); // 2402.4 .. 2479.4: an MT7922
-  test_spectrum_tone(true);
-  test_spectrum_tone(false);
-  test_offgrid();
-  test_level_vs_fft();
-  test_reduce_and_frame();
-  test_row_golden();
-  test_step_hold();
-  test_lan_auth();
-  test_planner();
-  test_recorder();
-  test_gapped();
-  test_light();
-  test_light_beacon();
-  test_light_runs();
-  test_one_path_run();
-  test_crop();
-  test_wifi_frames();
-  test_wifi_6ghz();
-  test_wifi_points();
-  test_ht_points();
-  test_ssid_text();
-  test_espnow_parse();
-  test_espnow_air();
-  test_dsss_beacon();
-  test_signals();
-  test_video();
-  test_video_follow();
-  test_sample_pool();
-  test_tap();
-  test_tap_backlog();
-  test_video_tap();
-  test_ble();
-  test_tx_signal();
-  std::printf(g_fail ? "%d FAILED\n" : "all tests passed\n", g_fail);
-  return g_fail ? 1 : 0;
+  const int failed = run_steps();
+  std::printf(failed ? "%d of the steps FAILED\n" : "all tests passed\n", failed);
+  return failed ? 1 : 0;
 }
