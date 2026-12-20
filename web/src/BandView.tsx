@@ -11,10 +11,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'r
 import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor, stretchesOfChans, sweepPlan, type Range } from './bands';
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
-import type { Device } from './protocol';
+import type { Device, Look } from './protocol';
+import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
 import { bandOfChans, bandsOf, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
-import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, weakest, type Fit, type Station } from './fleetdata';
+import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, canListen, levelsCompare, merged, mergedFrom, mergedPeak, newStation, stationEvent, weakest, type Fit, type Station } from './fleetdata';
 import { BandDetail } from './BandDetail';
 import { PlanDrawer, type PlanPreview, type PlanRow, type PlanShare } from './PlanDrawer';
 
@@ -49,6 +50,8 @@ export function BandView(p: {
   showAvg: boolean; showPeak: boolean; toggleTrace: (t: 'avg' | 'peak') => void; // the traces (shared with the other views)
   devices: Device[]; // this PC's adapters
   fleetLocal: string[]; updateFleetLocal: (f: (k: string[]) => string[]) => void; // which of them are in the fleet (bus-port)
+  look: Look; setListen: (x: Listen | null) => void; // Look for, and the adapters searched for it (the panel's)
+  ears: Prefs['fleetEars']; setEars: (x: Prefs['fleetEars']) => void; // which those are, by MAC
 }) {
   const [lo, hi] = RANGES[p.range].edge;
   const n = Math.ceil((hi - lo) / 1e6);
@@ -65,6 +68,8 @@ export function BandView(p: {
   const ask = (cmd: string, args: Record<string, unknown>) => p.hub.request(cmd, args);
   const [detail, setDetail] = useState<{ stream: number; freq: number } | null>(null); // the clicked frequency's adapter, at full resolution
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
+  const told = useRef(''); // Look for: the searched adapters the panel was last told of,
+  const asked = useRef(new Map<number, Look>()); // ... and by stream what an adapter was asked to look for, until it says so
   const [drawer, setDrawer] = useState(false); // the plan's settings shown
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [planRow, setPlanRow] = useState(''); // the drawer's picked row: '' the split, else an adapter's MAC
@@ -140,6 +145,12 @@ export function BandView(p: {
       gone.current = true;
       void p.hub.request('fleet', { watch: false }).catch(() => {});
       if (planRef.current.on) void p.hub.request('plan', { stop: true }).catch(() => {});
+      for (const s of st.current.stations.values())
+        if (s.open && [s.look, asked.current.get(s.stream)].some((l) => l && l !== 'off')) // (or it has not answered yet)
+          void p.hub.request('dsp', { stream: s.stream, look: 'off' }).catch(() => {});
+      asked.current.clear();
+      p.setListen(null);
+      told.current = '';
       for (const stream of mine.current) void p.hub.request('close', { stream }).catch(() => {});
       mine.current.clear();
     };
@@ -453,6 +464,14 @@ export function BandView(p: {
       opening.current.delete(stream);
     }
   }
+  async function setFull(x: Station, full: boolean) {
+    setNote(null);
+    try {
+      await ask('dsp', { stream: x.stream, light: !full });
+    } catch (e) {
+      setNote(`${x.label}: ${(e as Error).message}`);
+    }
+  }
   async function remove(x: Station) {
     setNote(null);
     p.updateFleetLocal((l) => l.filter((k) => k !== x.key));
@@ -472,6 +491,32 @@ export function BandView(p: {
   const who = p.plan.who;
   const ownChans = Object.entries(who).filter((e): e is [string, number[]] => e[1] !== 'out');
   const stations = [...st.current.stations.values()];
+  // Look for: the adapters switched on for it are searched while they stay on a span, any other is told to stop. Asked
+  // once per change: its settings event then says so.
+  const ears = p.look === 'off' ? [] : stations.filter((s) => canListen(s) && p.ears.includes(s.mac)).sort((a, b) => a.stream - b.stream);
+  const views: LookView[] = ears.map((s, slot) => ({
+    slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!,
+    sweeping: s.sweeping, skipped: Math.round(s.skipped),
+  }));
+  // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
+  // would count as having told)
+  useEffect(() => {
+    const key = JSON.stringify([views, planEv.on]);
+    if (key !== told.current) {
+      told.current = key;
+      const tune = (hz: number) => views.forEach((v, i) => // (40 MHz each: rate_sel 1, as a plan's share)
+        void ask('set', { stream: v.stream, freq: hz + (i % 2) * 40e6, rate_sel: 1, wide: true, allow_gapped: false }).catch((e: Error) => setNote(`tune: ${e.message}`)));
+      p.setListen({ views, tune: planEv.on ? undefined : tune });
+    }
+    for (const s of stations) {
+      const want = ears.includes(s) && !s.sweeping ? p.look : 'off';
+      if (!s.open || s.look === undefined || s.look === want) asked.current.delete(s.stream);
+      else if (asked.current.get(s.stream) !== want) {
+        asked.current.set(s.stream, want);
+        ask('dsp', { stream: s.stream, look: want }).catch((e: Error) => setNote(`${s.label}: ${e.message}`));
+      }
+    }
+  });
   // (an adapter moved to another stream keeps its MAC: the open one)
   const byMac = (m: string) => stations.find((x) => x.mac === m && x.open) ?? stations.find((x) => x.mac === m);
   const nameOf = (m: string) => byMac(m)?.label ?? m;
@@ -818,6 +863,19 @@ export function BandView(p: {
                   ))}
                 </td>
                 <td>
+                  {p.look !== 'off' && s.mac && canListen(s) && (
+                    <button className={ears.includes(s) ? 'on' : ''} aria-pressed={ears.includes(s)}
+                      onClick={() => p.setEars(ears.includes(s) ? p.ears.filter((m) => m !== s.mac) : [...p.ears, s.mac])}
+                      title="Look for ELRS with this adapter. Any number can listen: what they hear is merged, each packet once. A small board has room for one.">
+                      ELRS
+                    </button>
+                  )}
+                  {s.node && s.open && s.light !== undefined && (
+                    <button className={s.light ? '' : 'on'} aria-pressed={!s.light} onClick={() => setFull(s, !!s.light)}
+                      title="Use every sample for its picture, not an even share of them: short bursts are not missed, for more CPU on the node (until the node restarts)">
+                      Full receive
+                    </button>
+                  )}
                   {s.key && s.open && (
                     <button onClick={() => remove(s)} title="Close it and take it out of the fleet (it is free for the views again)">
                       Remove

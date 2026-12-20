@@ -11,8 +11,16 @@ import type { ElrsStore } from './elrs';
 import { ElrsPanel } from './ElrsPanel';
 
 // A view as a panel knows it: where its span is centred (Hz), the span, whether it runs, whether the span is a
-// gapped one, and the bands its adapter receives
-export type LookView = { slot: number; centre: number; fs: number; open: boolean; gapped: boolean; bands: Band[] };
+// gapped one, and the bands its adapter receives. A Fleet adapter's also: its stream, its name, whether it sweeps, and
+// the % of its samples its host had no time for.
+export type LookView = {
+  slot: number; centre: number; fs: number; open: boolean; gapped: boolean; bands: Band[];
+  stream?: number; name?: string; sweeping?: boolean; skipped?: number;
+};
+
+// The Fleet's adapters that are searched (BandView knows them). tune (none while a plan runs) spreads them over the
+// band: the first to hz, the next to where its span ends, the third to hz again, and so on.
+export type Listen = { views: LookView[]; tune?: (hz: number) => void };
 
 // What a family's panel gets: the views shown (A; A and B in the two-view modes), whether they are Extend's
 // (B continues where A ends), and a way to retune view A. ELRS's own: its links' store, and the user's
@@ -20,7 +28,8 @@ export type LookView = { slot: number; centre: number; fs: number; open: boolean
 export type LookPanelProps = {
   views: LookView[];
   extend: boolean;
-  tune: (hz: number) => void;
+  fleet: boolean; // views are the Fleet's adapters that are searched (maybe none), not views A and B
+  tune?: (hz: number) => void;
   elrs: ElrsStore;
   phrase: string;
   setPhrase: (phrase: string) => void;
@@ -42,6 +51,6 @@ export const LOOKS: { id: Look; label: string; title: string; Panel?: ComponentT
 ];
 
 // What is looked for in a mode: in Single and Compare what the switch says; in Extend ELRS only (its stitched
-// picture marks nothing else); in the Sweep and the Fleet nothing.
+// picture marks nothing else) and in the Fleet too (it has no waterfall to mark); in the Sweep nothing.
 export const lookIn = (mode: Mode, look: Look): Look =>
-  mode === 'map' || mode === 'band' || (mode === 'panorama' && look !== 'elrs') ? 'off' : look;
+  mode === 'map' || ((mode === 'band' || mode === 'panorama') && look !== 'elrs') ? 'off' : look;

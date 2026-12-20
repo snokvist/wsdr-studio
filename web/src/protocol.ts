@@ -26,7 +26,8 @@ export type RxSettings = { freq: number; rate_sel: number; wide: boolean; agc: b
 // the other signals; Wi-Fi frames only; the other signals only (the page shows their analog video); ExpressLRS links
 export type Look = 'off' | 'all' | 'wifi' | 'analog' | 'elrs';
 // wifi: look is not 'off' (what older pages sent and read)
-export type DspSettings = { fft: number; rows_per_s: number; paths: 'a' | 'b' | 'ab'; dc_remove: boolean; look?: Look; wifi?: boolean };
+// light: rows from an even share of the samples (a node's default; absent: a node of before it could be changed)
+export type DspSettings = { fft: number; rows_per_s: number; paths: 'a' | 'b' | 'ab'; dc_remove: boolean; look?: Look; wifi?: boolean; light?: boolean };
 // A Wi-Fi frame found in the samples (the "wifi" event): start (s, the rows' clock), channel centre
 // (MHz), width (MHz), format (L legacy OFDM, H 802.11n, V 802.11ac, B 802.11b), L-SIG rate (Mb/s;
 // 802.11b: 1, 2, 5 for 5.5, 11), length (bytes),

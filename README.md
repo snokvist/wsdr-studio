@@ -182,11 +182,11 @@ The window needs at least 1280 × 720.
   "Gapped N MHz steps" (8812CU: 40 MHz; 8812BU: 80 MHz) takes fewer, wider steps:
   all of 5 GHz in 11 steps of 80 MHz (~3.2 s a sweep) instead of 21 of 40 MHz (~6 s), but only part
   of each listen is sampled.
-- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans; ELRS also 80): what the app searches the samples
-  for. **Off**: nothing. **All**: Wi-Fi frames and the other signals below. **Wi-Fi** and **Analog**:
-  that family alone (only it is searched for and marked). **ELRS**: ExpressLRS links, with a panel
-  of their own (next item). Not in Sweep or Fleet. On a span that is not searched the top bar says
-  why.
+- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans; ELRS also 80, and in Extend and
+  Fleet): what the app searches the samples for. **Off**: nothing. **All**: Wi-Fi frames and the
+  other signals below. **Wi-Fi** and **Analog**: that family alone (only it is searched for and
+  marked). **ELRS**: ExpressLRS links, with a panel of their own (next item). Not in Sweep. On a span
+  that is not searched the top bar says why.
   With All or Wi-Fi the app finds Wi-Fi frames in
   the samples themselves (their preamble, then the legacy header: rate, length, airtime, and whether
   it is 802.11n or ac; at 2.4 GHz also 802.11b) and marks each on the waterfall at its channel's
@@ -221,9 +221,10 @@ The window needs at least 1280 × 720.
   signals at the very edge of the span are missed.
   Analog video is only marked when its carrier is within about ±13 MHz of the centre at 40 MS/s, or
   ±5 MHz at 20 MS/s: tune closer to it.
-- **Look for: ELRS** (2.4 GHz, 20, 40 and continuous 80 MHz spans; also in Two views › Extend): ExpressLRS
-  radio-control links. The app finds a link's packets on the band's 80 hop channels (2400.4 to
-  2479.4 MHz), demodulates them (LoRa, 50 Hz and 250 Hz packet rates) and checks their checksum. Each
+- **Look for: ELRS** (2.4 GHz, 20, 40 and continuous 80 MHz spans; also in Two views › Extend and in
+  Fleet, see docs/NODE.md): ExpressLRS radio-control links. The app finds a link's packets on the
+  band's 80 hop channels (2400.4 to 2479.4 MHz), demodulates them (LoRa, 50 Hz and
+  250 Hz packet rates) and checks their checksum. Each
   packet is marked on the waterfall in its link's colour, and the panel at the right lists the links
   with level and share of packets seen, and for the one picked: the four sticks, the arm switch and
   channels 6 to 12, the transmitter's and the receiver's level, and the hop channels. Of what the

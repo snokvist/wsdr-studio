@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { levelsCompare, newPass, newStation, stationEvent, trackPass, weakest } from '../src/fleetdata';
+import { canListen, levelsCompare, newPass, newStation, stationEvent, trackPass, weakest } from '../src/fleetdata';
 import type { Row } from '../src/protocol';
 
 test('a closed adapter keeps its bands and link', () => {
@@ -11,6 +11,47 @@ test('a closed adapter keeps its bands and link', () => {
   assert.deepEqual([s.open, s.bands, s.cu, s.usb3, s.shipUs], [false, ['2.4', '5', '6'], true, true, 90]);
   stationEvent(s, { type: 'caps', slot: 2, open: true, pid: 0xa81a }); // (another one there; a node of before caps had bands)
   assert.deepEqual([s.bands, s.usb3], [['5'], false]);
+});
+
+test("a node's light rows: as its settings say, unknown from an older node", () => {
+  const s = newStation(16, 1);
+  const dsp = { fft: 8192, rows_per_s: 25, paths: 'a', dc_remove: true };
+  stationEvent(s, { type: 'settings', slot: 16, dsp });
+  assert.equal(s.light, undefined);
+  stationEvent(s, { type: 'settings', slot: 16, dsp: { ...dsp, light: true } }); // (no rx: no adapter open yet)
+  assert.equal(s.light, true);
+  stationEvent(s, { type: 'settings', slot: 16, dsp: { ...dsp, light: false }, rx: { gain_db: 20, agc: false, rate_sel: 1 } });
+  assert.deepEqual([s.light, s.gainSet], [false, '20 dB']);
+});
+
+test('which adapters can be searched in the Fleet: 2.4 GHz, and 20 MHz or more without gaps', () => {
+  const can = (caps: object) => { const s = newStation(16, 1); stationEvent(s, { type: 'caps', slot: 16, open: true, bands: ['2.4', '5'], rates: [{ fs: 40e6, gapped: false }], ...caps }); return canListen(s); };
+  assert.ok(can({}));
+  assert.ok(!can({ bands: ['5'] }) && !can({ open: false }));
+  assert.ok(!can({ rates: [{ fs: 2.5e6, gapped: false }, { fs: 40e6, gapped: true }] })); // (an 8812BU on USB 2)
+});
+
+test('samples a host had no time for, before the search and in it: both counts are totals', () => {
+  const s = newStation(16, 1), pct = () => Math.round(s.skipped);
+  let banks = 1000, ring = 50, dropped = 5000; // (lost before this page came)
+  const run = (n: number, ringMore: number, droppedMore: number) => {
+    for (let k = 0; k < n; k++) {
+      stationEvent(s, { type: 'elrs', slot: 16, dropped: (dropped += droppedMore) });
+      stationEvent(s, { type: 'status', slot: 16, ring_dropped: (ring += ringMore), rx: { banks: (banks += 1000) } });
+    }
+  };
+  stationEvent(s, { type: 'status', slot: 16, ring_dropped: ring, rx: { banks } }); // (before its first elrs event)
+  run(30, 0, 0);
+  assert.equal(pct(), 0);
+  run(30, 0, 50);
+  assert.equal(pct(), 5);
+  run(30, 0, 50); // (steady)
+  assert.equal(pct(), 5);
+  run(30, 140, 60);
+  assert.equal(pct(), 20);
+  banks = ring = dropped = 0; // (its node restarted)
+  run(30, 0, 0);
+  assert.equal(pct(), 0);
 });
 
 test('levels compare between Realtek adapters, not with a MediaTek card', () => {

@@ -434,6 +434,8 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
     }
     if (c.contains("dc_remove"))
       n.dc_remove = flag(c, "dc_remove");
+    if (c.contains("light"))
+      n.light = flag(c, "light");
     if (c.contains("wifi")) // (before "look": all or nothing)
       n.look = flag(c, "wifi") ? Look::all : Look::off;
     if (c.contains("look") && (!c["look"].is_string() || !look_from(c["look"].get<std::string>(), n.look)))
@@ -1040,7 +1042,8 @@ json Engine::settings() const {
   }
   std::lock_guard<std::mutex> l(_dm);
   j["dsp"] = {{"fft", _dsp_cfg.fft}, {"rows_per_s", _dsp_cfg.rows_per_s}, {"paths", paths_name(_dsp_cfg.paths)},
-              {"dc_remove", _dsp_cfg.dc_remove}, {"look", look_name(_dsp_cfg.look)}, {"wifi", _dsp_cfg.look != Look::off}};
+              {"dc_remove", _dsp_cfg.dc_remove}, {"look", look_name(_dsp_cfg.look)}, {"wifi", _dsp_cfg.look != Look::off},
+              {"light", _dsp_cfg.light}};
   return j;
 }
 
