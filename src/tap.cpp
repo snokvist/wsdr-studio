@@ -59,7 +59,7 @@ void Tap::push(const Samples &x, const wsdr::BankMeta &m, const Samples &b) {
     _dropped++;
     return;
   }
-  _q.push_back({x, b, m.fs, m.centre_hz, m.seq, m.gen, _watch.id});
+  _q.push_back({x, b, m.fs, m.centre_hz, m.seq, m.gen, _watch.id, m.t_utc});
   if (_q.size() == kBatch) // (a batch ready: wake the tap's thread; more while it works need no wake)
     _cv.notify_one();
 }
@@ -141,7 +141,7 @@ void Tap::loop() {
           dec->lost((c.seq - next) * c.x->size());
         }
         next = c.seq + 1;
-        dec->feed(c.x->data(), c.x->size(), c.b ? c.b->data() : nullptr);
+        dec->feed(c.x->data(), c.x->size(), c.b ? c.b->data() : nullptr, c.t);
       }
     } catch (const std::exception &e) { // (a decoder that fails stops its tap; the backend goes on)
       error = e.what();

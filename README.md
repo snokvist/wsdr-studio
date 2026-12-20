@@ -381,7 +381,7 @@ The backend listens on 127.0.0.1 only and checks every request's `Host` header a
 | `web/` | React + TypeScript UI (Vite): `App.tsx` shell (modes, sidebar, links), `Station.tsx` one view, `display.ts` spectrum + waterfall (also the stitched Panorama) and the signal marks, `look/` what Look for offers and the ELRS panel, `Panorama.tsx`, `Constellation.tsx` the frame inspector, `BandRuler.tsx` + `bands.ts` + `channels.ts` the channel axis, `survey.ts` its per-channel survey, `SpectralMap.tsx` the sweep, `hub.ts` the shared socket |
 | `desktop/` | Electron shell: `main.js` (starts the backend, window, lock-down; `backend.log` and `prefs.json` in `~/.config/wsdr-studio`), `preload.js` (token and preferences bridge) |
 | `external/wifi-sdr` | the receive core (submodule; brings devourer) |
-| `docs/` | design and build plan; `FPV.md`: analog FPV video (what the adapters can do, the analog video mark, the picture); `MULTISTATION.md`: the fleet's plan; `NODE.md`: nodes; `FUTURE-DECODERS.md`: possible future decoders |
+| `docs/` | design and build plan; `FPV.md`: analog FPV video (what the adapters can do, the analog video mark, the picture); `ANALOG-MERGE.md`: several adapters' pictures merged; `MULTISTATION.md`: the fleet's plan; `NODE.md`: nodes; `FUTURE-DECODERS.md`: possible future decoders |
 | `third_party/fpvdroid/` | fpvDROID's analog video decoder, vendored unchanged (its README: source commit, licence) |
 | `web/src/fonts/` | Oxanium, the overview's type (SIL OFL 1.1, its text: `web/public/oxanium-OFL.txt`) |
 | `scripts/` | `build-appimage.sh` (the AppImage); `fpv_sim.py` (simulated analog FPV recordings, and a reference decoder for them) |

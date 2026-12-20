@@ -27,6 +27,7 @@ drone's video transmitter yet**: that is the first open item (below).
   transmitter (25-800 mW) will overload the adapter at high fixed gain: lower it.
 - **Two antennas.** The 8812BU's paths A and B are coherent at 40 MS/s (B led A by ~146 ns on
   the one measured; it differs by adapter). The picture is made from both, joined by their signal-to-noise (below).
+  In Fleet, several adapters on one transmitter are merged into one picture: [ANALOG-MERGE.md](ANALOG-MERGE.md).
 - **The adapter's own artefacts.**
   - The 8822B has a DC spike at its centre. The detector takes it off (below).
   - A ~1 MHz centre dip was seen once on an 8812BU at 40 MS/s on 2.4 GHz, and not at 5190 MHz. It is

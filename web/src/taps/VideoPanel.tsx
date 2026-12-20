@@ -63,6 +63,8 @@ export function VideoPanel(p: TapPanelProps) {
   const fields = typeof s?.fields === 'number' ? s.fields : 0;
   // Both antennas joined: each one's signal-to-noise, so a missing or turned-away one shows
   const ant = s?.antennas as { a: number; b: number } | undefined, db = (x: number) => (x > -20 ? `${x.toFixed(0)} dB` : 'too weak to read');
+  // Several adapters' pictures merged into this one: how many gave to it, and this adapter's share
+  const merge = s?.merge as { share: number; of: number } | undefined;
   return (
     <aside className={`inspector video${big ? ' big' : ''}`} aria-label="Analog video">
       <header>
@@ -80,6 +82,7 @@ export function VideoPanel(p: TapPanelProps) {
         <p className="note">
           {String(s?.std || '')} · {s?.colour ? 'colour' : 'black and white'} · {held ? 'weak signal, held' : `${lock} % of lines locked`} · {fields.toFixed(0)} fields/s
           {ant ? ` · antennas A ${db(ant.a)}, B ${db(ant.b)}` : ''}
+          {merge && merge.of > 1 ? ` · ${merge.of} adapters merged, ${Math.round(merge.share * 100)} % from this one` : ''}
           {s?.dropped ? ` · ${s.dropped} banks skipped (the decoder fell behind)` : ''}
         </p>
       ) : s?.state === 'error' ? (

@@ -49,8 +49,9 @@ class TapDecoder {
 public:
   virtual ~TapDecoder() = default;
   // path A's samples at the run's rate, centred on the run's centre (the signal sits at shift_hz); b: path B's of
-  // the same moments, null where the run has path A only
-  virtual void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b = nullptr) = 0;
+  // the same moments, null where the run has path A only; t: when x[0] was captured (BankMeta::t_utc: the
+  // system clock, comparable between adapters; 0: not known)
+  virtual void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b = nullptr, double t = 0) = 0;
   // n samples were lost just before the next feed: banks the stream or a full queue dropped
   virtual void lost(uint64_t /*n*/) {}
   // its fields of the status event; "state" among them ("searching", "locked", ...)
@@ -102,6 +103,7 @@ private:
     uint64_t seq = 0;
     uint32_t gen = 0;
     uint32_t watch = 0; // the watch it was pushed under (an older watch's chunks are dropped)
+    double t = 0;       // when its first sample was captured (BankMeta::t_utc)
   };
   void loop();
 

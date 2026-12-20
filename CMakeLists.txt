@@ -26,7 +26,8 @@ find_package(Threads REQUIRED)
 # Not on the include path: its video.h would shadow src/video.h; src/video.cpp includes it by path. Built as
 # fpvDROID builds it (-ffast-math; -O3 but in Debug, so it can be stepped through there).
 file(GLOB FPVDROID_DSP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid/*.cpp)
-add_library(fpvdroid STATIC ${FPVDROID_DSP_SOURCES})
+# With it, the modules written for it (src/kp/README.md), built the same way.
+add_library(fpvdroid STATIC ${FPVDROID_DSP_SOURCES} src/kp/line_quality.cpp src/kp/field_merge.cpp)
 target_compile_options(fpvdroid PRIVATE -ffast-math $<$<NOT:$<CONFIG:Debug>>:-O3>)
 # Monocypher, vendored unchanged (third_party/monocypher/README): X25519 for node pairing (src/lan_auth.cpp)
 add_library(monocypher STATIC third_party/monocypher/monocypher.c)

@@ -24,8 +24,10 @@ export const scanSteps = (low: boolean) => {
   return Array.from({ length: Math.round((SCAN_TO - from) / SCAN_STEP) + 1 }, (_, i) => from + i * SCAN_STEP);
 };
 
-// watch: the adapter that shows a transmitter's picture stays on it; the others keep their jobs and share its scan steps
-export function assign(all: Adapter[], set: Record<string, Job>, want: Want, watch?: { stream: number; hz: number }): Map<number, Does> {
+// watch: the adapter that shows a transmitter's picture stays on it, and with it (with) the others whose pictures are
+// merged with its; the rest keep their jobs and share their scan steps
+export type Watch = { stream: number; hz: number; with?: number[] };
+export function assign(all: Adapter[], set: Record<string, Job>, want: Want, watch?: Watch): Map<number, Does> {
   const out = new Map<number, Does>();
   const by = (j: Job) => all.filter((a) => set[a.mac] === j);
   const elrs = want.elrs ? by('elrs').filter(canElrs) : [], scan = want.analog ? by('analog').filter(canScan) : [];
@@ -46,7 +48,8 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want, wat
     if (!elrs.length && a) take(a); // (one adapter for both: ELRS has it)
   }
   if (want.analog) scan.push(...free.filter(canScan));
-  const rest = (l: Adapter[]) => l.filter((a) => a.stream !== watch?.stream);
+  const on = new Set(watch ? [watch.stream, ...(watch.with ?? [])] : []);
+  const rest = (l: Adapter[]) => l.filter((a) => !on.has(a.stream));
   rest(elrs).forEach((a, i, l) => out.set(a.stream, { job: 'elrs', centres: [l.length === 1 ? 2442e6 : [2422e6, 2462e6, 2442e6][i % 3]] }));
   // The scan: neighbouring steps to each, the low ones to those that do not reach the top
   let left = scanSteps(want.low);
@@ -55,8 +58,7 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want, wat
     left = left.slice(mine.length);
     if (mine.length) out.set(a.stream, { job: 'analog', centres: mine });
   });
-  const eye = all.find((a) => a.stream === watch?.stream);
-  if (eye) out.set(eye.stream, { job: 'watch', centres: [tuned(eye, watch!.hz)] });
+  for (const a of all) if (on.has(a.stream)) out.set(a.stream, { job: 'watch', centres: [tuned(a, watch!.hz)] });
   return out;
 }
 const tuned = (a: Adapter, hz: number) => Math.min(a.top, Math.round(hz / 5e6) * 5e6);
@@ -73,6 +75,12 @@ export function watcher(all: Adapter[], set: Record<string, Job>, want: Want, hz
 // What a switch says: how many adapters it has, what they cover, why it has none, and whether it can be used
 export type JobState = { n: number; text: string; why: string; usable: boolean };
 const LACKS = { elrs: 'No adapter here receives 2.4 GHz.', analog: 'It needs an adapter that shows 40 MHz at 5 GHz without gaps, such as an 8812BU on USB 3.' };
+// The adapters whose pictures are merged with the watcher's: the others that scan for analog video (the job switches
+// choose them) and can show this one
+export function mates(all: Adapter[], set: Record<string, Job>, want: Want, hz: number, eye: Adapter): Adapter[] {
+  const does = assign(all, set, want);
+  return all.filter((a) => a !== eye && does.get(a.stream)!.job === 'analog' && canWatch(a) && reaches(a, hz));
+}
 const gets = (all: Adapter[], set: Record<string, Job>, want: Want, k: 'elrs' | 'analog') => [...assign(all, set, want).values()].some((d) => d.job === k);
 const only = (k: 'elrs' | 'analog'): Want => ({ elrs: k === 'elrs', analog: k === 'analog', low: false });
 // There are adapters for either switch, not for both at once

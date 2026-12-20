@@ -14,7 +14,7 @@ import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device, Look } from './protocol';
-import { assign, canElrs, canScan, canWatch, eitherOr, jobState, REACH, reaches, watcher, type Job, type Want } from './fleetjobs';
+import { assign, canElrs, canScan, canWatch, eitherOr, jobState, mates, REACH, reaches, watcher, type Job, type Want, type Watch } from './fleetjobs';
 import type { AnalogStore } from './look/analog';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
@@ -531,7 +531,8 @@ export function BandView(p: {
   const eyeMac = useRef('');
   const kept = able.find((x) => x.open && x.mac === eyeMac.current);
   const eye = p.watched === null || (eyeMac.current && !kept) ? undefined : kept && reaches(kept, p.watched) ? kept : watcher(able, p.jobs, p.want, p.watched);
-  const watch = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched } : undefined;
+  const watch: Watch | undefined = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched, with: mates(able, p.jobs, p.want, p.watched, eye).map((s) => s.stream) } : undefined;
+  const withKey = watch?.with?.join(',') ?? '';
   useEffect(() => {
     eyeMac.current = eye?.mac ?? '';
     if (p.watched === null || eye) return;
@@ -544,9 +545,19 @@ export function BandView(p: {
   const closePicture = useCallback(() => p.setWatched(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!watch) return;
-    const { stream, hz: freq } = watch;
+    const { stream, hz: freq } = watch, others = watch.with ?? [];
     let id = -1, over = false;
     const stop = () => void p.hub.request('tap', { stream, kind: 'video', freq: 0, watch: id }).catch(() => {}); // (gone with the adapter: fine)
+    // Merged: the others' pictures go into the watcher's (src/video.h), which alone sends one; they send none
+    const merge = others.length ? `${stream}:${freq}` : '';
+    const theirs = others.map((s) => {
+      const t = { stream: s, id: -1 };
+      p.hub.request('tap', { stream: s, kind: 'video', freq, params: { merge } }).then((r: { watch?: number }) => {
+        t.id = r.watch ?? 0;
+        if (over) void p.hub.request('tap', { stream: s, kind: 'video', freq: 0, watch: t.id }).catch(() => {});
+      }, () => {}); // (one that cannot is left out: the picture goes on without it)
+      return t;
+    });
     const off = p.hub.subscribe({
       slot: stream,
       tap: (f) => void (f.watch === id && tapSink.current?.(f)),
@@ -556,7 +567,7 @@ export function BandView(p: {
         else if (e.watch === id) setTapStatus(e);
       },
     });
-    p.hub.request('tap', { stream, kind: 'video', freq }).then((r: { watch?: number }) => {
+    p.hub.request('tap', { stream, kind: 'video', freq, ...(merge ? { params: { merge, lead: true } } : {}) }).then((r: { watch?: number }) => {
       id = r.watch ?? 0;
       if (over) stop();
     }, (e: Error) => {
@@ -569,8 +580,9 @@ export function BandView(p: {
       off();
       setTapStatus(null);
       if (id >= 0) stop();
+      for (const t of theirs) if (t.id >= 0) void p.hub.request('tap', { stream: t.stream, kind: 'video', freq: 0, watch: t.id }).catch(() => {});
     };
-  }, [p.hub, watch?.stream, watch?.hz]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.hub, watch?.stream, watch?.hz, withKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const does = assign(able, p.jobs, p.want, watch);
   const steps = (s: Station) => {
     const d = does.get(s.stream);
@@ -578,7 +590,7 @@ export function BandView(p: {
   };
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
-    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || s === eye).map((s) => s.stream));
+    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || jobOf(s) === 'watch').map((s) => s.stream));
     const most = Math.max(0, ...[...does.values()].map((d) => (d.job === 'analog' ? d.centres.length : 0)));
     p.analog.keep = Math.max(15, (2 * most * p.period) / 1e3);
   });

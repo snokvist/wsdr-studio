@@ -2,7 +2,13 @@
 // The "video" tap (tap.h): analog video, FM composite (an FPV camera's transmitter, a video sender),
 // decoded by fpvDROID's decoder (third_party/fpvdroid) to pictures, NTSC or PAL, in colour when it can.
 // Continuous 20 and 40 MS/s spans only. Both of the adapter's antennas, where the run has them: joined by their
-// signal-to-noise ahead of the decoder (fpvDROID's Combiner). Params: none.
+// signal-to-noise ahead of the decoder (fpvDROID's Combiner).
+// Params: "merge" (a string) and "lead" (true / false): several adapters on one transmitter as one picture. The taps
+// with the same "merge" key give their decoders' fields to one merge (src/kp/field_merge.h: row by row, each row
+// the mean of theirs weighted by how clean it came out, by the field's capture time); the one with "lead" sends the
+// merged fields (alone, its own), the others send none. Each says its share in its status, "merge": {"share" (of the
+// merged rows' weight, 0..1), "of" (how many adapters gave to them)}. Fields are matched by their capture times
+// (BankMeta::t_utc), so the adapters' streams must carry them; a decoder still searching gives none but the lead's.
 //
 // Binary video frame (little-endian), one field (the decoder line-doubles each field: every other line):
 //   off  0 u32 magic 'WSVF' (0x46565357)   4 u16 version (1)   6 u8 slot   7 u8 flags (bit 0: colour,
