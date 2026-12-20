@@ -691,7 +691,7 @@ export default function App() {
             value={prefs.look}
             options={LOOKS.map((l) => [l.id, l.label, l.title])}
             off={lookOff}
-            title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans; ELRS also 80) and marks each on the waterfall"
+            title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans; ELRS in any without gaps) and marks each on the waterfall"
             onChange={(l) => updatePrefs({ look: l })}
           />
         </div>
@@ -890,7 +890,7 @@ export default function App() {
                     Look for<small>{LOOKS.find((l) => l.id === look)?.label}</small>
                   </h3>
                   {notSearched ? (
-                    <span className="amber">Needs a continuous {look === 'elrs' ? '20, 40 or 80' : '20 or 40'} MHz span{dual ? ` (view ${SLOT_NAME[sel]})` : ''}</span>
+                    <span className="amber">Needs a continuous {look === 'elrs' ? '' : '20 or 40 MHz '}span{dual ? ` (view ${SLOT_NAME[sel]})` : ''}</span>
                   ) : (
                     <span className="note">
                       <i className="wkey" style={{ background: WIFI_COLOUR.L }} /> legacy <i className="wkey" style={{ background: WIFI_COLOUR.H }} /> 11n{' '}

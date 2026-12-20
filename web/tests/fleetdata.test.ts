@@ -24,11 +24,10 @@ test("a node's light rows: as its settings say, unknown from an older node", () 
   assert.deepEqual([s.light, s.gainSet], [false, '20 dB']);
 });
 
-test('which adapters can be searched in the Fleet: 2.4 GHz, and 20 MHz or more without gaps', () => {
-  const can = (caps: object) => { const s = newStation(16, 1); stationEvent(s, { type: 'caps', slot: 16, open: true, bands: ['2.4', '5'], rates: [{ fs: 40e6, gapped: false }], ...caps }); return canListen(s); };
+test('which adapters can be searched in the Fleet: those that receive 2.4 GHz', () => {
+  const can = (caps: object) => { const s = newStation(16, 1); stationEvent(s, { type: 'caps', slot: 16, open: true, bands: ['2.4', '5'], ...caps }); return canListen(s); };
   assert.ok(can({}));
   assert.ok(!can({ bands: ['5'] }) && !can({ open: false }));
-  assert.ok(!can({ rates: [{ fs: 2.5e6, gapped: false }, { fs: 40e6, gapped: true }] })); // (an 8812BU on USB 2)
 });
 
 test('samples a host had no time for, before the search and in it: both counts are totals', () => {

@@ -545,7 +545,10 @@ void Scanner::reset(double fs, double centre_hz) {
   if (!same) {
     d.release();
     d.demod.clear();
-    d.blk = std::abs(fs - 80e6) < 1e3 ? 2048 : std::abs(fs - 40e6) < 1e3 ? 1024 : std::abs(fs - 20e6) < 1e3 ? 512 : 0;
+    d.blk = 0;
+    for (int b = 64; b <= 2048; b *= 2) // 2.5, 5, 10, 20, 40, 80 MS/s
+      if (std::abs(fs - b / 25.6e-6) < 1e3)
+        d.blk = b;
     if (!d.blk)
       return;
     d.ring.assign(kRing, {});
@@ -558,7 +561,7 @@ void Scanner::reset(double fs, double centre_hz) {
       d.plan = fftwf_plan_dft_1d(d.blk, d.in, d.out, FFTW_FORWARD, FFTW_ESTIMATE);
     }
     for (const Mode &m : kModes)
-      d.demod.push_back(std::make_unique<Demod>(m, fs));
+      d.demod.push_back(std::make_unique<Demod>(m, std::max(fs, 5e6))); // (2.5 MS/s: ended makes it 5)
   }
   if (!d.blk)
     return;
@@ -620,7 +623,7 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
   for (size_t i = 0; i < n; i++) {
     Chan &c = ch[i];
     bool hot = c.p > kOver * c.floor;
-    if (hot) { // the strongest of its neighbours, and narrow: over what is 2 MHz to either side
+    if (hot) { // the strongest of its neighbours, and narrow: over what is 2 MHz to either side (a 2.5 MHz span has none)
       hot = (i == 0 || c.p >= ch[i - 1].p) && (i + 1 >= n || c.p > ch[i + 1].p);
       float side = 0;
       int sides = 0;
@@ -628,7 +631,7 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
         side += ch[i - 2].p, sides++;
       if (i + 2 < n)
         side += ch[i + 2].p, sides++;
-      hot = hot && sides && c.p > kNarrow * side / static_cast<float>(sides);
+      hot = hot && c.p * static_cast<float>(sides) >= kNarrow * side;
     }
     if (hot) {
       if (!c.on)
@@ -650,7 +653,7 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
       bool image = false;
       for (const Done &o : done)
         image = image || (o.ok && o.p > 4 * e.p && o.first < e.first + 8 && e.first < o.first + 8 && o.last < e.last + 8 && e.last < o.last + 8);
-      if (!image)
+      if (!image && ch.size() > 2) // (2.5 MHz: no channel to compare with, so most are no burst of this channel's)
         missed[e.mode]++;
     } else if (blocks < e.last + 64) { // (kept a little longer: an image's run may end later than its burst's)
       i++;
@@ -673,22 +676,24 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
       break;
     const size_t len = static_cast<size_t>(s1 - s0), from = static_cast<size_t>(s0 % kRing);
     const std::complex<float> *x = &ring[from]; // where it lies in the ring, or a copy when it goes round the end
-    if (from + len > kRing) {
-      burst.resize(len);
-      std::memcpy(&burst[0], &ring[from], (kRing - from) * sizeof burst[0]);
-      std::memcpy(&burst[kRing - from], &ring[0], (len - (kRing - from)) * sizeof burst[0]);
+    const size_t up = fs < 5e6 ? 2 : 1; // 2.5 MS/s: a zero after each sample makes it 5 (the demodulator's filters take
+    if (up > 1 || from + len > kRing) { // out the copy of the signal that puts 2.5 MHz away)
+      burst.assign(up * len, {});
+      for (size_t i = 0; i < len; i++)
+        burst[up * i] = ring[(from + i) % kRing];
       x = burst.data();
     }
     Demod::Info info;
     Packet pk;
     const double p = c.sum / static_cast<double>(nblk);
-    const bool ok = demod[mi]->run(x, len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
+    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
     done.push_back({c.first, c.last, p, mi, ok});
     if (!ok)
       return;
     pk.seed = seed_of(pk.bytes);
-    // a link from its third packet within 2 s (a stray decode has a seed of its own)
-    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample));
+    // a link from its third packet; after 7 s without one it starts again (a stray decode has a seed of its own; on 2 of
+    // the 80 channels a 50 Hz link can be silent for some seconds)
+    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / up);
     Seen *sn = nullptr;
     for (Seen &e : seen)
       if (e.seed == pk.seed)
@@ -699,7 +704,7 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
       seen.push_back({pk.seed, 0, at});
       sn = &seen.back();
     }
-    if (static_cast<double>(at - sn->last) > 2 * fs)
+    if (static_cast<double>(at - sn->last) > 7 * fs)
       sn->n = 0;
     sn->n = std::min(sn->n + 1, 3);
     sn->last = at;

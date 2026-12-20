@@ -179,13 +179,14 @@ export type ElrsLink = {
   hops: number[];           // times it came to each of the 80 channels in the 5 s up to its last packet
   last: number;             // its last packet (t_utc)
   quiet: number;            // s since then
-  lost: boolean;            // ... over 2 s
+  lost: boolean;            // ... too long (LOST, LOST_FEW)
 };
 
 const SETTLE = 0.1;    // s: once the other stream has scanned this far past a packet's start, its copy of it has come
 const SILENT_MS = 500; // a stream with no event for this long (they come every 0.2 s) is not scanning
 const LOST = 2, GONE = 60, HOPS = 5; // s without a packet: lost, then off the list; the hops' window
-type Stream = { tUtc: number; at: number; ev: { tUtc: number; n: [number, number]; missed: [number, number] }[] };
+const LOST_FEW = 7; // ... lost where under 10 channels are heard: a 50 Hz link can be on others for some seconds
+type Stream = { tUtc: number; at: number; channels: number; ev: { tUtc: number; n: [number, number]; missed: [number, number] }[] };
 // (rd: its telemetry's reader; read: the last packet that went to it)
 type State = Pick<ElrsLink, 'id' | 'rate' | 'colour' | 'sticks' | 'arm' | 'sw' | 'us'> & { last: number; rd: TelemetryReader; read: number };
 
@@ -244,8 +245,9 @@ export class ElrsStore {
 
   add(slot: number, e: ElrsEvent, nowMs: number) {
     let s = this.streams.get(slot);
-    if (!s) this.streams.set(slot, (s = { tUtc: 0, at: -Infinity, ev: [] }));
+    if (!s) this.streams.set(slot, (s = { tUtc: 0, at: -Infinity, channels: 0, ev: [] }));
     s.tUtc = e.t_utc;
+    s.channels = e.channels;
     s.at = nowMs;
     const n: [number, number] = [0, 0];
     for (const r of e.packets) {
@@ -304,6 +306,8 @@ export class ElrsStore {
   links(nowMs: number): ElrsLink[] {
     const now = this.clock(nowMs);
     this.prune(now);
+    const all = [...this.streams.values()], live = all.filter((s) => nowMs - s.at < SILENT_MS);
+    const lost = (live.length ? live : all).some((s) => s.channels >= 10) ? LOST : LOST_FEW;
     return [...this.byId.values()].sort((a, b) => a.colour - b.colour).map((l) => {
       const hops = Array<number>(80).fill(0), db = [0, 0, 0, 0]; // dB: the transmitter's sum and count, the receiver's
       let all = 0, tlm = 0, at = -1;
@@ -337,7 +341,7 @@ export class ElrsStore {
         id: l.id, rate: l.rate, colour: l.colour, yours: this.yours(l.id), sticks: l.sticks, arm: l.arm, sw: l.sw, us: l.us,
         txDb: db[1] ? db[0] / db[1] : null, rxDb: db[3] ? db[2] / db[3] : null, telemetry: all ? tlm / all : 0, tlm: l.rd.out,
         seen: Math.min(100, Math.round((100 * all) / (2 * l.rate))), decoded: got + missed ? Math.round((100 * got) / (got + missed)) : null,
-        hopEvery: l.rate === 50 ? 2 : 4, hops, last: l.last, quiet, lost: quiet > LOST,
+        hopEvery: l.rate === 50 ? 2 : 4, hops, last: l.last, quiet, lost: quiet > lost,
       };
     });
   }

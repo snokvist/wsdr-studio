@@ -493,7 +493,7 @@ export function BandView(p: {
   const stations = [...st.current.stations.values()];
   // Look for: the adapters switched on for it are searched while they stay on a span, any other is told to stop. Asked
   // once per change: its settings event then says so.
-  const ears = p.look === 'off' ? [] : stations.filter((s) => canListen(s) && p.ears.includes(s.mac)).sort((a, b) => a.stream - b.stream);
+  const ears = p.look === 'off' ? [] : stations.filter((s) => canListen(s) && p.ears.includes(s.mac)).sort((a, b) => b.widest - a.widest || a.stream - b.stream); // (the widest are spread first: tune)
   const views: LookView[] = ears.map((s, slot) => ({
     slot, stream: s.stream, centre: s.centre, fs: s.fs, open: true, gapped: s.gapped, bands: s.bands, name: s.label.split(' · ').pop()!,
     sweeping: s.sweeping, skipped: Math.round(s.skipped),

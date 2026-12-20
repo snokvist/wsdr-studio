@@ -44,8 +44,8 @@ which added Look for ELRS in Fleet, with the adapters you choose. Each release's
   - Both adapters: two antennas (A, B, or both overlaid). The 8812BU's are coherent at 20 and 40 MHz
     spans; at its narrower spans the chip only drops samples, so there they are two separate views.
   - Fixed gain or the chip's AGC, and raw IQ recording (SigMF, or lossless pk48 with both antennas).
-  - Look for, on continuous 20 and 40 MHz spans (an 8812BU on USB 3): Wi-Fi frames, Bluetooth, analog
-    video and ExpressLRS links are found in the samples and marked; see [Using it](#using-it).
+  - Look for, on continuous 20 and 40 MHz spans (an 8812BU on USB 3; ExpressLRS on any span without gaps): Wi-Fi
+    frames, Bluetooth, analog video and ExpressLRS links are found in the samples and marked; see [Using it](#using-it).
 - **Receive only**, with one exception you have to switch on: [test transmissions](#test-transmissions) on an MT7922.
 - **Platform:** Linux, x86-64, glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+ and similar; libstdc++ is built in).
 
@@ -182,7 +182,7 @@ The window needs at least 1280 × 720.
   "Gapped N MHz steps" (8812CU: 40 MHz; 8812BU: 80 MHz) takes fewer, wider steps:
   all of 5 GHz in 11 steps of 80 MHz (~3.2 s a sweep) instead of 21 of 40 MHz (~6 s), but only part
   of each listen is sampled.
-- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans; ELRS also 80, and in Extend and
+- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans; ELRS on any without gaps, and in Extend and
   Fleet): what the app searches the samples for. **Off**: nothing. **All**: Wi-Fi frames and the
   other signals below. **Wi-Fi** and **Analog**: that family alone (only it is searched for and
   marked). **ELRS**: ExpressLRS links, with a panel of their own (next item). Not in Sweep. On a span
@@ -221,7 +221,7 @@ The window needs at least 1280 × 720.
   signals at the very edge of the span are missed.
   Analog video is only marked when its carrier is within about ±13 MHz of the centre at 40 MS/s, or
   ±5 MHz at 20 MS/s: tune closer to it.
-- **Look for: ELRS** (2.4 GHz, 20, 40 and continuous 80 MHz spans; also in Two views › Extend and in
+- **Look for: ELRS** (2.4 GHz, any span without gaps; also in Two views › Extend and in
   Fleet, see docs/NODE.md): ExpressLRS radio-control links. The app finds a link's packets on the
   band's 80 hop channels (2400.4 to 2479.4 MHz), demodulates them (LoRa, 50 Hz and
   250 Hz packet rates) and checks their checksum. Each

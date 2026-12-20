@@ -43,7 +43,7 @@ export type Station = {
   cu: boolean; usb3: boolean; shipUs: number; // 8822C / 8822E (a centre notch in its gapped spans); its link (caps)
   look?: Look; // what its samples are searched for (settings)
   centre: number; // its span's centre now (Hz; 0 unknown)
-  searchable: boolean; // it carries a span that Look for can search: 20 MHz or more without gaps (caps)
+  widest: number; // its widest span without gaps (Hz; caps)
   // % of its banks its host had no time for, smoothed over some seconds; and the totals it is made of: the search's
   // (elrs event; undefined: none yet), and at the last status the banks and those lost
   skipped: number; dropped?: number; was: { banks: number; lost: number } | null;
@@ -57,7 +57,7 @@ export function newStation(stream: number, n: number): Station {
     stream, label: `stream ${stream}`, name: `#${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], mt: 0,
     val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0,
     rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN),
-    run: '', runAt: 0, fs: 0, df: 0, centre: 0, searchable: false, skipped: 0, was: null, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
+    run: '', runAt: 0, fs: 0, df: 0, centre: 0, widest: 0, skipped: 0, was: null, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
   };
 }
 
@@ -188,7 +188,7 @@ export function stationEvent(s: Station, e: any) {
       s.cu = jaguar3(e.chip ?? '');
       s.usb3 = !!e.superspeed;
       s.shipUs = e.ship_us ?? 0;
-      s.searchable = (e.rates ?? []).some((r: Rate) => r.fs >= 20e6 && !r.gapped);
+      s.widest = Math.max(0, ...(e.rates ?? []).map((r: Rate) => (r.gapped ? 0 : r.fs)));
     }
     // where, and which adapter: its chip and the end of its MAC (two of a kind told apart)
     const who = e.open && e.chip ? `${e.chip}${s.mac ? ` …${s.mac.slice(-5)}` : ''}` : `#${e.slot}`;
@@ -216,8 +216,8 @@ export function stationEvent(s: Station, e: any) {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-// An adapter that can be searched in the Fleet (for ELRS, the only look there): on 2.4 GHz, over a continuous span
-export const canListen = (s: Station) => s.open && s.searchable && s.bands.includes('2.4');
+// An adapter that can be searched in the Fleet (for ELRS, the only look there): one that receives 2.4 GHz
+export const canListen = (s: Station) => s.open && s.bands.includes('2.4');
 
 // The merged value of MHz k: the max over stations heard within the age window (NaN: none), and whose.
 export function mergedFrom(list: Station[], k: number, now: number, win: number): [number, Station | null] {

@@ -2956,6 +2956,51 @@ static void elrs_packet(uint8_t b[studio::elrs::kBytes], int type, const int ch[
   set_crc(b, seed);
 }
 
+// The narrow spans: a link that stays on one channel, each packet found at once, whole and at its time, wherever it begins
+static void test_elrs_narrow(double fs, int channels) {
+  using namespace studio::elrs;
+  const int ch[4] = {532, 517, 12, 513};
+  uint8_t b[kBytes];
+  elrs_packet(b, kSticks, ch, 0x85, 0x1234);
+  std::vector<std::complex<float>> noise(8192);
+  std::mt19937 rng(3);
+  std::normal_distribution<float> g(0, 0.1f);
+  for (auto &v : noise)
+    v = {g(rng), g(rng)};
+  for (int rate : {50, 250}) {
+    const Mode &m = *mode_for(rate);
+    std::vector<int> syms;
+    symbols_from_bytes(b, m, syms);
+    Scanner sc;
+    sc.reset(fs, 2442e6);
+    CHECK(sc.channels() == channels);
+    std::vector<studio::elrs::Packet> got;
+    double t = 0;
+    const auto nothing = [&](double secs) {
+      for (const double end = t + secs; t < end;)
+        t += static_cast<double>(noise.size()) / fs, sc.feed(noise.data(), noise.size(), t, 0, got);
+    };
+    for (size_t k = 0; k < 34; k++) {
+      if (k == 17) // (a 50 Hz link can be on other channels this long)
+        nothing(5);
+      const double lead = m.burst_s() / 2 + static_cast<double>(k) / 32 * m.symbol_s(), at = t + lead;
+      const auto x = elrs_burst(m, syms, fs, -0.6e6 + (k % 2 ? 100e3 : -100e3), 0.1f, 100u + static_cast<uint32_t>(k), lead);
+      t += static_cast<double>(x.size()) / fs;
+      sc.feed(x.data(), x.size(), t, 0, got);
+      CHECK(got.size() == (k < 2 ? 0 : k - 1)); // (a link from its third packet)
+      if (!got.empty())
+        CHECK(got.back().mhz == 2441.4 && std::abs(got.back().t - at) < 2e-6 && std::memcmp(got.back().bytes, b, kBytes) == 0);
+    }
+    if (channels < 3) { // a burst on neither channel (2443.4 MHz, folded in): not one that was missed
+      const auto x = elrs_burst(m, syms, fs, -1.1e6, 0.1f, 55, m.burst_s() / 2);
+      t += static_cast<double>(x.size()) / fs;
+      sc.feed(x.data(), x.size(), t, 0, got);
+      nothing(0.1);
+      CHECK(got.size() == 32 && sc.missed(rate) == 2); // (the link's first two)
+    }
+  }
+}
+
 static void test_elrs_scanner(double fs, double centre, int channels) {
   using namespace studio::elrs;
   const double secs = 0.45;
@@ -3165,6 +3210,9 @@ static const struct {
 } kSteps[] = {
     {"channels", test_channels},
     {"elrs", test_elrs},
+    {"elrs_narrow 2.5e6, 2", [] { test_elrs_narrow(2.5e6, 2); }}, // an 8812BU on a slow USB 2 host
+    {"elrs_narrow 5e6, 4", [] { test_elrs_narrow(5e6, 4); }},
+    {"elrs_narrow 10e6, 10", [] { test_elrs_narrow(10e6, 10); }},
     {"elrs_scanner 40e6, 2440e6, 40", [] { test_elrs_scanner(40e6, 2440e6, 40); }}, // 2420.4 .. 2459.4
     {"elrs_scanner 80e6, 2442e6, 78", [] { test_elrs_scanner(80e6, 2442e6, 78); }}, // 2402.4 .. 2479.4: an MT7922
     {"spectrum_tone true", [] { test_spectrum_tone(true); }},

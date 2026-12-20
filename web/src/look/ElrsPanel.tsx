@@ -64,7 +64,7 @@ export function ElrsPanel(p: LookPanelProps) {
     if (m) setPick(m.id); // the phrase has come to match a link: that one is shown
   };
 
-  // the views that run, those on 2.4 GHz, and those searched (a continuous 20, 40 or 80 MHz span)
+  // the views that run, those on 2.4 GHz, and those searched (a span without gaps)
   const open = p.views.filter((v) => v.open), on24 = open.filter((v) => v.centre < 3.7e9);
   const heard = on24.filter((v) => !v.sweeping && searched('elrs', v.fs, v.gapped));
   const cells = Array.from({ length: 80 }, (_, k) => heard.some((v) => inSpan(v, k)));
@@ -104,7 +104,7 @@ export function ElrsPanel(p: LookPanelProps) {
         {!open.length && p.fleet ? (
           <div className="card" role="status">
             <h2>No adapter listens</h2>
-            <p>Switch ELRS on for one or more adapters in the Fleet’s table. It is there for those that receive 2.4 GHz and carry 20 MHz or more without gaps. Two with 40 MHz have the whole band; two on the same span miss less.</p>
+            <p>Switch ELRS on for one or more adapters in the Fleet’s table. It is there for those that receive 2.4 GHz. Two with 40 MHz have the whole band; two on the same span miss less.</p>
           </div>
         ) : open.length > 0 && open.every((v) => v.sweeping) ? (
           <div className="card" role="status">
@@ -131,10 +131,10 @@ export function ElrsPanel(p: LookPanelProps) {
           </div>
         ) : (
           <div className="card" role="status">
-            <h2>ELRS needs a continuous 20, 40 or 80 MHz span</h2>
+            <h2>ELRS needs a span without gaps</h2>
             <p>
-              {on24.map((v) => `${called(v, true)} shows ${spanLabel(v.fs)}${v.gapped ? ', gapped' : ''}`).join(', ')}. A link is found by its hops
-              across the band, in a span without gaps{p.fleet ? '.' : ': pick 40 MHz in the sidebar’s Span list, or 80 MHz on an MT7922.'}
+              {on24.map((v) => `${called(v, true)} shows ${spanLabel(v.fs)}${v.gapped ? ', gapped' : ''}`).join(', ')}. A packet is longer
+              than a slice between two gaps{p.fleet ? '.' : ': pick 40 MHz in the sidebar’s Span list, or 80 MHz on an MT7922.'}
             </p>
             {spread}
           </div>

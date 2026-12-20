@@ -37,7 +37,7 @@ export const dbStep = (span: number, px: number) => {
 };
 export const mhz = (hz: number, d = 1) => (hz / 1e6).toFixed(d);
 // a span the backend searches for this look (engine.cpp, dsp_loop: the same rule)
-export const searched = (look: Look, fs: number, gapped: boolean) => !gapped && (fs === 20e6 || fs === 40e6 || (look === 'elrs' && fs === 80e6));
+export const searched = (look: Look, fs: number, gapped: boolean) => !gapped && (look === 'elrs' || fs === 20e6 || fs === 40e6);
 export const spanLabel = (fs: number) => `${fs / 1e6} MHz`;
 export const devKey = (d: Device) => `${d.bus}-${d.port}`;
 // (the MT7922 and MT7921 are PCIe cards, listed with port "pci": no USB link or bus)

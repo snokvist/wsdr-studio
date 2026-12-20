@@ -1524,8 +1524,7 @@ void Engine::dsp_loop() {
       // rows' clock (a row is stamped when its last samples are processed, here, so a frame lands in
       // the row that holds it).
       {
-        const bool wifi = _look != Look::off && !b->meta.gapped &&
-                          (continuous_rate(b->meta.fs) || (_look == Look::elrs && std::abs(b->meta.fs - 80e6) < 1e3)); // (80: an MT7922)
+        const bool wifi = _look != Look::off && !b->meta.gapped && (continuous_rate(b->meta.fs) || _look == Look::elrs);
         bool tapping = false;
         for (const auto &t : _taps)
           tapping = tapping || t->accepts(b->meta);

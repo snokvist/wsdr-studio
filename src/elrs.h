@@ -91,8 +91,9 @@ struct Packet {
 
 // A whole span's samples to the packets of the ExpressLRS links in it. A short-time spectrum gives the power in
 // each of the band's channels (2400.4 + k MHz, k = 0..79) every 25.6 us; a narrow burst of a rate's length on one
-// channel is demodulated. A seed counts as a link from its third packet within 2 s: before that, and for a burst
-// that does not decode, missed() counts. (ExpressLRS 3 with "hybrid" switches: the seed is one per link. With
+// channel is demodulated. A seed counts as a link from its third packet (after 7 s without one it starts again):
+// before that, and for a burst that does not decode (not on a 2.5 MHz span: most are on no channel of it), missed()
+// counts. (ExpressLRS 3 with "hybrid" switches: the seed is one per link. With
 // "wide" switches a stick packet's CRC also takes in its place in the hop, 1 to the hop interval, which reads as
 // another seed: one link comes out as several, its sticks apart from its telemetry. ExpressLRS 4: not tried.)
 class Scanner {
@@ -101,7 +102,7 @@ public:
   ~Scanner();
   Scanner(const Scanner &) = delete;
   Scanner &operator=(const Scanner &) = delete;
-  // fs: 20, 40 or 80 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
+  // fs: 2.5, 5, 10, 20, 40 or 80 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
   void reset(double fs, double centre_hz);
   // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
   void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out);
