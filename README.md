@@ -268,8 +268,10 @@ The window needs at least 1280 × 720.
   adapters overlap, a lane of their difference), over only the range that runs. An adapter's part of the
   waterfall holds its newest value until it comes back (a sweep's pass; a node's link pausing a few
   seconds), so its rows are whole. Point at an area for its tools: move
-  it up or down, and drag the dividers to size the areas (kept on this PC). Double-click or F: full
-  screen. It changes nothing: the app runs the radios. Its waterfall starts when the page opens.
+  it up or down, and drag the dividers to size the areas (kept on this PC). While ELRS is looked for, the
+  links heard show beside the waterfall: sticks, level, share of packets seen, battery, armed or not; its
+  **ELRS** button hides them. Double-click or F: full screen. It changes nothing: the app runs the radios. Its waterfall
+  starts when the page opens.
   Where an MT7922 and another adapter overlap it says that their levels do not compare.
 - **Keyboard** (? shows the list): ←/→ tune 5 MHz (Shift 20), [ ] span, digits or Enter type a
   frequency, A / B select the view, Space Start/Stop, Ctrl+R record.
@@ -356,8 +358,8 @@ instance: security gates, protocol, a retune, and a recording.
 The backend listens on 127.0.0.1 only and checks every request's `Host` header against DNS rebinding.
 - **The WebSocket** needs the per-launch session token (`?t=`), and a browser's `Origin` must be the
   app's own. The overview's `/ws/view` needs no token, as `GET /api` (state for anyone on this PC):
-  it only receives (spectrum rows and state, no video, decoded frames or home folder) and may send nothing but the
-  fleet and rows watch commands.
+  it only receives (spectrum rows, state and, while ELRS is looked for, its packets with sticks and telemetry; no video,
+  other decoded frames or home folder) and may send nothing but the fleet and rows watch commands.
 - **The token is never in a page URL, on a command line or in an HTTP response.** The backend prints
   it once on a private pipe to the Electron shell, which hands it to its own page over IPC (the page
   cannot get it any other way; no HTTP endpoint returns it, no cookies); the page then presents it on

@@ -79,7 +79,7 @@ check((await get('/overview')).status === 200, 'the overview page served at /ove
     const a = answers.get(i + 1), watch = cmd === 'fleet' || cmd === 'rows';
     check(watch ? a?.type === 'ack' : a?.type === 'error' && a.kind === 'view_only', `/ws/view ${cmd} -> ${watch ? 'ack' : 'refused (view_only)'}`);
   });
-  const seen = [...types].filter((x) => !['hello', 'caps', 'settings', 'status', 'plan', 'ack', 'error'].includes(x));
+  const seen = [...types].filter((x) => !['hello', 'caps', 'settings', 'status', 'plan', 'elrs', 'ack', 'error'].includes(x));
   check(!seen.length, `/ws/view gets only the overview's state (not: ${seen.join(', ') || 'none'})`);
   check(hello && hello.home === '', '/ws/view hello carries no home folder');
   v.close();
