@@ -33,10 +33,9 @@ double retag_row(std::vector<uint8_t> &f, int stream) {
 }
 
 void retag_marks(nlohmann::json &wifi, double ahead) {
-  for (nlohmann::json &f : wifi.at("frames"))
-    f.at("t") = f.at("t").get<double>() - ahead;
-  for (nlohmann::json &o : wifi.at("other"))
-    o.at(0) = o.at(0).get<double>() - ahead;
+  for (const char *list : {"frames", "other"})
+    for (nlohmann::json &x : wifi.at(list))
+      x.at(0) = x.at(0).get<double>() - ahead; // (each an array, its time first)
 }
 
 std::string dump_safe(const nlohmann::json &j) { return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
