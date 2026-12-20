@@ -8,4 +8,5 @@ Priority: optional
 Homepage: https://github.com/snokvist/wsdr-studio
 Description: lends this host's wifi-sdr adapters to a wsdr-studio hub
  Runs wsdr-studiod as a fleet node (wsdr-node.service): the hub's Fleet view plans, tunes and shows this
- host's RTL8812BU / 8812CU / 8812EU adapters over the LAN.
+ host's RTL8812BU / 8812CU / 8812EU adapters, and an MT7921 or
+ MT7922 card in SDR mode, over the LAN.

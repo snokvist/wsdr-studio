@@ -1,7 +1,7 @@
 # wsdr-node: lend a host's adapters to a fleet
 
 A node is a Linux host, such as a Raspberry Pi-class board, the Cardputer Zero or a spare PC, with one or more of the
-adapters (RTL8812BU, 8812CU, 8812EU). It runs the studio's backend as a service. It joins a hub, which is the
+adapters (RTL8812BU, 8812CU, 8812EU; also an [MT7921 or MT7922 card](#an-mt7921-or-mt7922-card)). It runs the studio's backend as a service. It joins a hub, which is the
 studio on your PC, and its adapters then show up in the hub's Fleet view, where the plan tunes them. The studio
 starts listening for nodes when you first press **Add a node**, and at every start once a node is paired
 (`--hub` starts it at launch).
@@ -71,6 +71,13 @@ The backend measures a USB 2 link when it opens, so the cap is rarely needed.
 
 Restart the service after a change: `sudo systemctl restart wsdr-node`.
 
+## What a node computes
+
+A node sends spectrum rows, not samples. To leave room for several adapters on a small board it makes them from an even
+share of the samples of a continuous span: 1 in 8 at 80 MS/s, 1 in 4 at 40, 1 in 2 at 20, all from 10 down. Average
+levels are the same; the peak trace of noise reads about 0.5 to 1.5 dB lower, and a burst shorter than about 1 ms (2 ms
+with an FFT of 16384) can fall between. Looking for signals (Wi-Fi frames and the rest) is off unless asked for.
+
 ## When it does not join
 
 - **The studio shows "no node reached this PC"**, or the node says it cannot pair (a timeout): the hub PC's
@@ -82,6 +89,14 @@ Restart the service after a change: `sudo systemctl restart wsdr-node`.
   this PC"): it was forgotten there, or the studio's `nodes.json` is gone. Pair it again.
 - **Joined, but no adapter lent** (Fleet shows the node with "no adapter lent"): plug one in; if one is
   plugged in, `wsdr-node logs` on the node says why it did not open (in use by another program, say).
+
+## An MT7921 or MT7922 card
+
+A node also lends a MediaTek MT7921 or MT7922 card (PCIe) while it is in SDR mode, beside its USB adapters. That mode
+comes from the separate mt-wifi-sdr kernel module: its `tools/sdr-up.sh` takes the host's Wi-Fi and Bluetooth, and the
+node opens the card within seconds. The node never switches the card itself, and SDR mode does not survive a reboot.
+Before `tools/sdr-down.sh`, stop the node (`sudo systemctl stop wsdr-node`): it holds the card open.
+For an MT7921 the hub's studio must be newer than 0.4.0 too: an older one plans frequencies the card does not tune.
 
 ## Kernel drivers
 

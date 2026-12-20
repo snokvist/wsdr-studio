@@ -42,6 +42,7 @@ std::mutex &fftw_plan_mutex();
 
 constexpr int kMaxBins = 4096;
 constexpr int kGappedMaxFft = 8192; // one LA bank (BankMeta::gapped)
+constexpr double kLightFs = 10e6;   // DspConfig::light: the samples a second that go into the rows
 
 // What is looked for in path A's samples (the "dsp" command's "look"): nothing; Wi-Fi frames and the other signals
 // (signals.h), which is what "wifi": true asked for before there was a choice; Wi-Fi frames alone; the other
@@ -66,6 +67,7 @@ struct DspConfig {
   int paths = 1;          // bit 0 = path A, bit 1 = path B
   bool dc_remove = true;
   Look look = Look::off;  // what is looked for in the samples (engine.cpp: on a thread of its own)
+  bool light = false;     // a node's: rows from an even share of a continuous span, 1 in 4 at 40 MS/s (kLightFs)
 };
 
 struct Row {

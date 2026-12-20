@@ -514,6 +514,7 @@ int main(int argc, char **argv) {
         a.record_dir.empty() ? data_dir() + "/recordings" : a.record_dir, i, claims);
     engs[i]->set_usb3_default(a.usb3); // also for Start pressed in the app
     engs[i]->set_continuous_limit(a.max_cont_msps * 1e6);
+    engs[i]->set_light(a.node); // (small boards: both of a node's adapters must fit)
   };
   // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,
   // "adapters":{mac:"out"|{"stretches":[...],"chans":[...]}}} shares a range between the fleet's adapters
@@ -568,6 +569,7 @@ int main(int argc, char **argv) {
         const auto has = [&](const char *b) { return std::find(bands.begin(), bands.end(), b) != bands.end(); };
         PlanAdapter pa{s, 0, has("2.4"), has("5")};
         pa.has6 = has("6");
+        pa.mt = wsdr::mt_pid(static_cast<uint16_t>(c.value("pid", 0)));
         adapter_span(pa, cont, gapped);
         if (pa.fs < 1e6)
           return;

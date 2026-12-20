@@ -10,7 +10,7 @@
 // within their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
 import type { Band } from './channels';
 import type { Row } from './protocol';
-import { chipNotchHalf, jaguar3, rateOf } from './util';
+import { chipNotchHalf, jaguar3, mtCard, rateOf } from './util';
 
 export const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
 export const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
@@ -25,6 +25,7 @@ export type Station = {
   stream: number; label: string; detail: string; mac: string; open: boolean;
   name: string; // short: its node's name, else the end of its MAC (two of a kind told apart)
   bands: Band[]; // what its front end receives (caps; the 8812EU: 5 GHz only)
+  mt: number; // a MediaTek card's pid, 0 for the others: levels compare only within one of these
   key: string; // this PC's adapter: its bus-port ('' on a node)
   node: string; // the node it is on ('' on this PC)
   detached: boolean; // its adapter left (it is on no node now)
@@ -46,15 +47,15 @@ export type Station = {
 
 export function newStation(stream: number, n: number): Station {
   return {
-    stream, label: `stream ${stream}`, name: `#${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'],
+    stream, label: `stream ${stream}`, name: `#${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], mt: 0,
     val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0,
     rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN),
     run: '', runAt: 0, fs: 0, df: 0, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
   };
 }
 
-// Levels of an MT7922 and another receiver do not compare (docs/MULTISTATION.md); it alone has 6 GHz
-export const levelsCompare = (a: Station, b: Station) => a.bands.includes('6') === b.bands.includes('6');
+// Levels of an MT7922 or MT7921 and another receiver do not compare (docs/MULTISTATION.md)
+export const levelsCompare = (a: Station, b: Station) => a.mt === b.mt;
 
 // How long an adapter's sweep takes to come back (revisit, ms; 0: not sweeping). The server's sweeps number their
 // passes. The app's Sweep retunes step by step: there it is the time until it makes the same hop, from one centre to
@@ -176,6 +177,7 @@ export function stationEvent(s: Station, e: any) {
     s.mac = e.mac ?? s.mac;
     if (e.open) { // (closed caps say nothing of the adapter: it keeps these, what it heard is still shown)
       s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
+      s.mt = mtCard(e.pid) ? e.pid : 0;
       s.cu = jaguar3(e.chip ?? '');
       s.usb3 = !!e.superspeed;
       s.shipUs = e.ship_us ?? 0;

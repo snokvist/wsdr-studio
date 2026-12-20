@@ -24,12 +24,16 @@ RestartSec=5s
 RestartPreventExitStatus=2
 # (the streams above a desktop's other work; FFT plans are measured below it, once per CPU: dsp.cpp)
 Nice=-5
+# (the threads that collect the samples ask for real-time priority 10: without it an adapter drops banks when two stream)
+LimitRTPRIO=10
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 DevicePolicy=closed
 DeviceAllow=char-usb_device rw
+# (a MediaTek card in SDR mode: /dev/mt7921_sdr, a misc device that may appear after the service has started)
+DeviceAllow=char-misc rw
 
 [Install]
 WantedBy=multi-user.target

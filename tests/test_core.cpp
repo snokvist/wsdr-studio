@@ -248,6 +248,93 @@ static void test_level_vs_fft() {
   }
 }
 
+// A node's light rows (DspConfig::light): as many, at the same level, from 10 MS/s worth of FFTs at any continuous span
+static void test_light() {
+  for (const auto &[fs, every] : {std::pair{80e6, 8}, std::pair{40e6, 4}, std::pair{20e6, 2}, std::pair{10e6, 1}, std::pair{5e6, 1}})
+    for (int fft : {1024, 8192, 16384}) {
+      uint64_t ffts[2];
+      std::vector<Row> rows[2];
+      for (int light = 0; light < 2; light++) {
+        Spectrum sp;
+        DspConfig c;
+        c.fft = fft;
+        c.paths = 3;
+        c.light = light;
+        sp.configure(c);
+        wsdr::BankMeta m;
+        m.gen = 1;
+        m.fs = fs;
+        m.centre_hz = 5190e6;
+        m.paths = 2;
+        for (int k = 0; k < 8 * 2 * 2 * 25; k++) { // (whole rounds of every span's share)
+          const auto b = tone_bank(fs / 8, fs, 512, static_cast<uint64_t>(k) * 8192, true);
+          sp.process(b.data(), b.size(), m, [&](const Row &r) { rows[light].push_back(r); });
+        }
+        ffts[light] = sp.ffts();
+      }
+      CHECK(ffts[1] * every == ffts[0]);
+      CHECK(rows[0].size() == rows[1].size() && !rows[0].empty());
+      const auto peak = [](const Row &r) { return *std::max_element(r.avg.begin(), r.avg.end()); };
+      for (size_t i = 0; i < std::min(rows[0].size(), rows[1].size()); i++) { // (the tone is on path A)
+        CHECK(rows[1][i].path == rows[0][i].path);
+        CHECK(std::abs(peak(rows[1][i]) - peak(rows[0][i])) < 0.5f);
+      }
+      CHECK(!rows[1].empty() && rows[1][0].path == 0 && peak(rows[1][0]) > -12.5f);
+    }
+}
+
+// Wi-Fi beacons come every 102.4 ms, a whole number of banks: the light rows' share must not stay in step with them.
+// One bank of tone per beacon, at each place in the share's round, shows in some row.
+static void test_light_beacon() {
+  for (const auto &[fs, every, fft] : {std::tuple{80e6, 8, 8192}, std::tuple{40e6, 4, 8192}, std::tuple{40e6, 4, 16384}, std::tuple{20e6, 2, 8192}}) {
+    const auto tone = tone_bank(fs / 8, fs, 512, 0, true);
+    const std::vector<uint8_t> quiet(tone.size());
+    const int beacon = static_cast<int>(std::lround(0.1024 * fs / 8192));
+    for (int at = 0; at < every; at++) {
+      Spectrum sp;
+      DspConfig c;
+      c.fft = fft;
+      c.light = true;
+      sp.configure(c);
+      wsdr::BankMeta m;
+      m.gen = 1;
+      m.fs = fs;
+      m.centre_hz = 5190e6;
+      int seen = 0;
+      for (int k = 0; k < 8 * beacon; k++) {
+        const auto &b = k % beacon == at ? tone : quiet;
+        sp.process(b.data(), b.size(), m, [&](const Row &r) { seen += *std::max_element(r.max.begin(), r.max.end()) > -40; });
+      }
+      CHECK(seen > 0);
+    }
+  }
+}
+
+// The share is for continuous spans only, and a new run starts with an FFT of its first samples.
+static void test_light_runs() {
+  const auto b = tone_bank(5e6, 40e6, 512, 0, true);
+  const auto ffts = [&](bool gapped, int banks, int new_run_at) {
+    Spectrum sp;
+    DspConfig c;
+    c.light = true;
+    sp.configure(c);
+    wsdr::BankMeta m;
+    m.gen = 1;
+    m.fs = 40e6;
+    m.centre_hz = 5190e6;
+    m.gapped = gapped;
+    for (int k = 0; k < banks; k++) {
+      if (k == new_run_at)
+        m.gen++;
+      sp.process(b.data(), b.size(), m, [](const Row &) {});
+    }
+    return sp.ffts();
+  };
+  CHECK(ffts(true, 16, -1) == 16);
+  CHECK(ffts(false, 3, -1) == 1);
+  CHECK(ffts(false, 3, 2) == 2); // (in the middle of what is left out)
+}
+
 static void test_reduce_and_frame() {
   Spectrum sp;
   DspConfig c;
@@ -2638,7 +2725,7 @@ static void test_planner() {
   CHECK(sp.fs == 2.5e6 && !sp.gapped && plan(u12, {sp}).empty());
   // 6 GHz: only an adapter that has it (the MT7922), within 5925-6440 MHz, every MHz heard
   const std::vector<std::pair<double, double>> g6{{5945e6, 6425e6}};
-  const PlanAdapter mt{2, 40e6, true, true, false, true};
+  const PlanAdapter mt{2, 40e6, true, true, false, true, true};
   CHECK(band_of(5895e6) == Band::g5 && band_of(5945e6) == Band::g6 && band_of(2401e6) == Band::g24);
   CHECK(plan(g6, {{0, 40e6, true, true}}).empty());
   // an adapter without 6 GHz takes what it tunes there (up to 6175 MHz), one without 5 GHz nothing
@@ -2689,6 +2776,22 @@ static void test_planner() {
   // ch 177 alone (5875-5895 MHz): it would hear none of it at 5850 MHz, so it takes nothing
   CHECK(!own_share({{5875e6, 5895e6}}, mt) && own_share({{5875e6, 5895e6}}, {3, 40e6, true, true}));
   CHECK(own_share({{5945e6, 5965e6}}, mt)->centres == std::vector<double>{5955e6}); // 6 GHz ch 1: a stare
+  // an MT7921: the MT7922's limits at 5 GHz, nothing above (the 8812BU hears up to 6174 MHz), and it shares with one
+  const PlanAdapter m21{4, 40e6, true, true, false, false, true};
+  CHECK(plan(g6, {m21}).empty());
+  CHECK(plan({{5945e6, 6170e6}}, {m21}).empty());
+  CHECK(plan({{6100e6, 6170e6}}, {{0, 40e6, true, true}, m21}).size() == 1);
+  // its own channels at the top of 5 GHz (ch 173, 169 + 173, 173 + 177): 5850 MHz, the highest it tunes
+  for (const auto &[lo, hi] : {std::pair{5855e6, 5875e6}, std::pair{5835e6, 5875e6}, std::pair{5855e6, 5895e6}})
+    for (const auto &a : {mt, m21}) {
+      const auto o = own_share({{lo, hi}}, a);
+      CHECK(o && o->centres == std::vector<double>{5850e6});
+    }
+  const auto m5 = plan(g5, {m21});
+  CHECK(m5.size() == 1 && m5[0].centres == mt5[0].centres && m5[0].hi == mt5[0].hi);
+  const auto both = plan(g5, {{3, 40e6, true, true}, m21});
+  CHECK(both.size() == 2 && both[0].stream == 4 && both[0].centres == two5[0].centres && both[1].stream == 3 && both[1].centres == two5[1].centres);
+  CHECK(plan({{2401e6, 2483e6}}, {{3, 40e6, true, true}, m21}).size() == 2);
   // only 40 MHz adapters there: as well as the radio tunes, not nothing
   CHECK(!plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}}).empty());
   // under 5 MHz: not planned (its steps would be wider than its span)
@@ -3077,6 +3180,9 @@ int main(int argc, char **argv) {
   test_planner();
   test_recorder();
   test_gapped();
+  test_light();
+  test_light_beacon();
+  test_light_runs();
   test_one_path_run();
   test_crop();
   test_wifi_frames();

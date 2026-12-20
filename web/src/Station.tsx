@@ -16,7 +16,7 @@ import { Seg } from './ui';
 import { Transmit } from './Transmit';
 import {
   ANT_COLOUR, LOCKED, SLOT_NAME, UDEV_CMD, isDual, VIEW_COLOUR, bandOf, baseName, bytes, chanShort, contMsps, devKey, devLabel, devTitle, fmtClock,
-  fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, rateOf, ratesFor, recBytesPerSample, snap, spanLabel, tuneTop, type Mode, type Prefs,
+  fmtDur, gappedPct as gappedPctOf, hears, jaguar3, loadPrefs, mhz, mtCard, rateOf, ratesFor, recBytesPerSample, snap, spanLabel, tuneTop, type Mode, type Prefs,
   type RecFormat, type Scale, type Tuning,
 } from './util';
 
@@ -908,7 +908,7 @@ export function Station(p: {
           )}
         </div>
         {twoPaths && <Seg wide value={dsp.paths} disabled={locked} options={[['a', 'Ant 1'], ['b', 'Ant 2'], ['ab', 'Both']]} onChange={setPaths} title="Antennas" />}
-        {dsp.paths !== 'a' && caps.pid === 0x0616 && fsNow >= 80e6 && <span className="note">From 80 MHz up this card has Ant 1 only: that is shown.</span>}
+        {dsp.paths !== 'a' && mtCard(caps.pid) && fsNow >= 80e6 && <span className="note">From 80 MHz up this card has Ant 1 only: that is shown.</span>}
         {sel && sel.driver && sel.driver !== 'usbfs' && !open && (
           <span className="note">The kernel driver <code>{sel.driver}</code> is using this adapter; ▶ Start takes it over.</span>
         )}

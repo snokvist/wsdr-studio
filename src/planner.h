@@ -27,7 +27,8 @@ struct PlanAdapter {
   double fs = 0;          // the span it takes part on (Hz, see adapter_span); under 5 MHz it is not planned
   bool has24 = true, has5 = true; // what its front end receives
   bool gapped = false;    // fs is a gapped span (it samples part of each step: a slow link)
-  bool has6 = false;      // the MT7922: 6 GHz too, and other tuning limits (tunable, planner.cpp)
+  bool has6 = false;      // the MT7922: 6 GHz too
+  bool mt = false;        // a MediaTek card (MT7922, MT7921): other tuning limits (tunable, planner.cpp)
 };
 
 // A plan's range lies in one band (by its low end). 5 GHz and 6 GHz meet at 5925 MHz.
@@ -49,12 +50,12 @@ struct Assignment {
 };
 
 // Whether an adapter can take a share of these stretches: it tunes their band, and its span is at least
-// the 5 MHz step (a narrower one leaves gaps). An adapter without 6 GHz still hears up to 6174 MHz (it
+// the 5 MHz step (a narrower one leaves gaps). A Realtek adapter still hears up to 6174 MHz (it
 // tunes to 6155 on 40 MHz, less the span's edge): it takes stretches that end there.
 constexpr double kMinStepFs = 5e6; // the narrowest span a plan steps with
 inline bool can_take(const PlanAdapter &a, const std::vector<std::pair<double, double>> &stretches) {
   const Band b = band_of(stretches.front().first);
-  return a.fs >= kMinStepFs && (b == Band::g24 ? a.has24 : b == Band::g5 ? a.has5 : a.has6 || (a.has5 && stretches.back().second <= 6174e6));
+  return a.fs >= kMinStepFs && (b == Band::g24 ? a.has24 : b == Band::g5 ? a.has5 : a.has6 || (a.has5 && !a.mt && stretches.back().second <= 6174e6));
 }
 
 // stretches: [lo, hi] in whole Hz, ascending, not overlapping, all in one band (band_of). Adapters that cannot tune that
@@ -68,7 +69,7 @@ std::vector<Assignment> plan(const std::vector<std::pair<double, double>> &stret
 // stay in the span's flat part (ch 36 + 40 on 40 MHz, ch 36 on 20 MHz).
 std::optional<Assignment> own_share(const std::vector<std::pair<double, double>> &stretches, const PlanAdapter &a);
 
-// The steps of one adapter (span fs; mt: an MT7922) over one stretch [lo, hi]: the web UI's sweepPlan for one stretch.
+// The steps of one adapter (span fs; mt: a MediaTek card) over one stretch [lo, hi]: the web UI's sweepPlan for one stretch.
 std::vector<double> centres_for(double lo, double hi, double fs, bool mt = false);
 
 } // namespace studio

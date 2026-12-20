@@ -9,8 +9,8 @@ namespace studio {
 namespace {
 double snap(double f) { return std::round(f / 5e6) * 5e6; } // the 5 MHz grid (web util.snap)
 double step_of(double fs) { return std::max(5e6, std::floor(fs * 0.875 / 5e6) * 5e6); }
-// what the radio tunes: at 5 GHz a 40 MHz span centres within 5090-6155 MHz, a narrower one up to 6165; the MT7922 (mt) centres any span
-// within 5150-5850 or 5925-6440 MHz (web bands.ts)
+// what the radio tunes: at 5 GHz a 40 MHz span centres within 5090-6155 MHz, a narrower one up to 6165; a MediaTek card (mt) centres any span
+// within 5150-5850 or (MT7922) 5925-6440 MHz (web bands.ts)
 double tunable(double c, double fs, bool mt) {
   if (c < 3.7e9)
     return c;
@@ -53,7 +53,7 @@ struct Pos {
 };
 // The steps an adapter takes over the range from a to b (stretch by stretch, no repeats).
 // heard: cleared if they leave part of it unheard (a 40 MHz span past what the radio tunes at 5 GHz). A step
-// moved so far back into what it tunes that it misses its stretch is left out (ch 177 on an MT7922).
+// moved so far back into what it tunes that it misses its stretch is left out (ch 177 on a MediaTek card).
 std::vector<double> steps(const Stretches &st, Pos a, Pos b, const PlanAdapter &ad, bool &heard) {
   const double fs = ad.fs, flat = fs / 2 - (fs >= 20e6 ? 1e6 : 0); // (centres_for's flat part, each side)
   std::vector<double> out;
@@ -61,7 +61,7 @@ std::vector<double> steps(const Stretches &st, Pos a, Pos b, const PlanAdapter &
   for (size_t s = a.si; s <= b.si; s++) {
     const double lo = s == a.si ? a.f : st[s].first, hi = s == b.si ? b.f : st[s].second;
     double at = lo; // (heard up to here)
-    for (double x : centres_for(lo, hi, fs, ad.has6)) {
+    for (double x : centres_for(lo, hi, fs, ad.mt)) {
       if (x + fs / 2 <= lo || x - fs / 2 >= hi)
         continue;
       heard = heard && x - flat <= at + 0.5;
@@ -153,9 +153,9 @@ std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanA
   if (able.empty())
     return {};
   // widest first: the faster adapters take the low end, the order is stable for a given set (of the same
-  // span the MT7922 first: it does not reach the top of 5 GHz)
+  // span a MediaTek card first: it does not reach the top of 5 GHz)
   std::stable_sort(able.begin(), able.end(), [](const PlanAdapter &x, const PlanAdapter &y) {
-    return x.fs != y.fs ? x.fs > y.fs : x.has6 != y.has6 ? x.has6 : x.stream < y.stream;
+    return x.fs != y.fs ? x.fs > y.fs : x.mt != y.mt ? x.mt : x.stream < y.stream;
   });
   // where a share may end: each whole MHz at least 1 MHz inside a stretch, and each stretch's end
   std::vector<Pos> ends;
@@ -199,7 +199,7 @@ std::optional<Assignment> own_share(const Stretches &stretches, const PlanAdapte
   // channels that fit in its span (ch 36 + 40 on 40 MHz): it stares at them, one step at their centre,
   // their guard bands on its span's edges (a share keeps a margin there and would take two steps)
   Assignment &as = v.front();
-  const double lo = stretches.front().first, hi = stretches.back().second, mid = tunable(snap((lo + hi) / 2), as.fs, a.has6);
+  const double lo = stretches.front().first, hi = stretches.back().second, mid = tunable(snap((lo + hi) / 2), as.fs, a.mt);
   if (hi - lo <= as.fs && mid - as.fs / 2 <= lo && mid + as.fs / 2 >= hi)
     as.centres = {mid};
   return as;

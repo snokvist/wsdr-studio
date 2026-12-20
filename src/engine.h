@@ -100,6 +100,7 @@ public:
   // (its "usb3" field) or this default is off (--no-usb3).
   void set_usb3_default(bool on) { _usb3_default = on; }
   void set_continuous_limit(double fs) { _cont_limit = fs; } // (wsdr::Receiver::limit_continuous; 0: none)
+  void set_light(bool on) { std::lock_guard<std::mutex> l(_dm); _dsp_cfg.light = on; } // (DspConfig::light; before any open)
   ~Engine();
 
   // A command from a client ({"cmd": ..., ...}); `reply` gets {"type":"ack"|"error", ...}. Non-blocking.
@@ -244,7 +245,7 @@ private:
   std::string _state = "closed", _error, _adapter;
   wsdr::RxSettings _view; // what the user asked for (== the radio's settings unless offset-tuned)
   bool _cu = false;
-  bool _mt = false; // the MT7922: it tunes up to 6440 MHz
+  uint16_t _pid = 0; // the adapter opened last: what it tunes (max_freq)
   bool _five_ghz_only = false; // the open adapter has no 2.4 GHz front end (8812EU): tune requests below 3.7 GHz are refused
   int _open_bus = -1;     // the open device (caps: which adapter is open)
   std::string _open_port;
