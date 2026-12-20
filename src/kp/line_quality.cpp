@@ -45,12 +45,12 @@ void LineQuality::feed(const std::complex<float> *x, size_t n, double t_end) {
       const double inv = 1.0 / static_cast<double>(_len);
       double t = t_end - static_cast<double>(n - i) / _fs;
       // The blocks stay in time order: a capture time a little before the last block's (the stamps of the adapter's
-      // banks jitter by tens of us) is taken as just after it; a step of the clock back drops the blocks before
-      if (_count && t <= block(_count - 1).t) {
+      // banks jitter by tens of us) is taken as the last block's; a step of the clock back drops the blocks before
+      if (_count && t < block(_count - 1).t) {
         if (t < block(_count - 1).t - kStepBack)
           _count = 0;
         else
-          t = block(_count - 1).t + 1e-9;
+          t = block(_count - 1).t;
       }
       _ring[_next] = {t, static_cast<float>(_sum2 * inv), static_cast<float>(_sum4 * inv)};
       _next = (_next + 1) % _ring.size();

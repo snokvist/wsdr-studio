@@ -206,6 +206,8 @@ public:
     _d.clear();
     _fe.demod(x, n, _d);
     _fe.decode(_d, t_end);
+    if (_group && !_lead && t_end > 0 && _fe.stats().acquiring) // (searching gives no fields: the others are not to wait for it)
+      _group->none(_place, t_end);
   }
 
   // The decoder runs its line grid on over a short hole, and the lines it cuts into keep the picture before.
@@ -259,8 +261,6 @@ private:
         _group->field(_place, f, _q);
     } else if (!_group || _lead) {
       _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));
-    } else if (f.times.t_first > 0) {
-      _group->none(_place, f.times.t_first); // (searching: the others are not to wait for it)
     }
   }
 
