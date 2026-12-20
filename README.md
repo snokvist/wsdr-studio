@@ -282,9 +282,9 @@ then has a **Transmit…** button. Without that nothing in the app can transmit.
 - **What:** a test tone 0.1 MHz above the chosen frequency, or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
   8812BU's 5 MHz span records one), scaled so that its strongest sample is as strong as the tone; one shorter than the
   time set repeats.
-- **Where and how strong:** 5745, 5765, 5785, 5805 (the default) or 5825 MHz; the module allows no other (before
-  2026-12-20: 5805 only). The power slider starts at the card's lowest, adds up to 9.5 dB, and
-  goes back to the lowest after each start.
+- **Where and how strong:** 2422, 2437, 2452, 5745, 5765, 5785, 5805 (the default) or 5825 MHz; the module allows
+  no other (older ones from 2026-12-20: no 2.4 GHz; before that: 5805 only). The power slider starts at the card's lowest,
+  adds up to 9.5 dB (measured at 5805 MHz only), and goes back to the lowest after each start.
 - **Copies:** the card filters its output only a little, so weaker copies of the signal go out on both sides of it, spaced by the
   sample rate (at 5805 MHz and 5 MS/s: around 5800, 5810, 5795 MHz and so on). Measured on an 8812BU, the test tone's strongest copy is
   34 dB below it. A recording's are stronger: at 5 MS/s, 12 dB down for what lies 1 MHz off its centre, and by calculation
