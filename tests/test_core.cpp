@@ -34,6 +34,8 @@
 #include "tap.h"
 #include "tx.h"
 #include "video.h"
+#include "kp/field_merge.h"
+#include "kp/line_quality.h"
 #include "vendor_frames.h"
 #include "wifi.h"
 #include "../third_party/fpvdroid/video.h"
@@ -1829,7 +1831,7 @@ static void test_video_follow() {
 static void test_tap_backlog() {
   struct Slow : TapDecoder {
     std::atomic<int> *fed;
-    void feed(const std::complex<float> *, size_t, const std::complex<float> *) override {
+    void feed(const std::complex<float> *, size_t, const std::complex<float> *, double) override {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
       (*fed)++;
     }
@@ -1929,7 +1931,7 @@ static void test_tap() {
     BinarySink out;
     bool first = true;
     void lost(uint64_t n) override { *gone += n; }
-    void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b) override {
+    void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b, double) override {
       *seen_b = b;
       *seen = x;
       if (first)
@@ -2079,6 +2081,191 @@ static void test_tap() {
   b.stop(quick);
   CHECK(quick == bid + 1);
   CHECK(wait([&] { return bev_last()["watch"] == quick && bev_last()["on"] == false; }));
+}
+
+// The field merge (src/kp/field_merge.h) on made-up fields: two adapters' rows averaged by 1 / (N/S)^2; the merged
+// fields go out in time order, each once both have given theirs, also when one adapter's decoder runs more than a
+// field behind; a field that comes after its moment went out is left out; one that stops giving fields is not waited
+// for (at once when it says it has no field, or has gone; else after 0.1 s); a field of another size, or without
+// capture times, is left out.
+static void test_field_merge() {
+  const int w = 4, h = 2;
+  std::vector<uint8_t> a(w * h * 4, 100), b(w * h * 4, 200), small(2 * h * 4, 50);
+  const auto frame = [&](const std::vector<uint8_t> &px, int width, double t) { return kp::Frame{px.data(), width, h, 0, h, kp::LineTimes{t, t + 0.015}}; };
+  std::vector<std::pair<double, std::vector<uint8_t>>> got;
+  kp::FieldMerge m(2, [&](const kp::Frame &f) { got.emplace_back(f.times.t_first, std::vector<uint8_t>(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4)); });
+  const float even[2] = {1, 1}, cleaner[2] = {1, 0.5f}, worse[2] = {1, 2};
+  const auto row = [&](int r) { return got.back().second[r * w * 4]; };
+  // The start: adapter 0's first field goes out alone (no other adapter known yet); adapter 1's of that moment is late
+  m.field(0, frame(a, w, 0.98), even);
+  CHECK(got.size() == 1);
+  m.field(1, frame(b, w, 0.9801), even);
+  CHECK(got.size() == 1);
+  m.field(0, frame(a, w, 1.0), even);
+  CHECK(got.size() == 1); // (waits for adapter 1's)
+  m.field(1, frame(b, w, 1.0001), cleaner);
+  CHECK(got.size() == 2 && row(0) == 150 && row(1) == 180); // (row 1: 1/0.25 against 1: 4:1 for adapter 1)
+  m.field(0, frame(a, w, 1.02), cleaner);
+  m.field(1, frame(b, w, 1.0201), worse); // row 1: 1/0.25 against 1/4: 16:1 for adapter 0
+  CHECK(got.size() == 3 && row(0) == 150 && row(1) == 106); // (100 * 16/17 + 200 / 17 = 105.9)
+  // Adapter 1 a field and more behind: still merged, in order
+  for (double t : {1.04, 1.06, 1.08})
+    m.field(0, frame(a, w, t), even);
+  CHECK(got.size() == 3);
+  for (double t : {1.0401, 1.0601})
+    m.field(1, frame(b, w, t), even);
+  CHECK(got.size() == 5 && got[3].first == 1.04 && got[4].first == 1.06 && row(0) == 150);
+  m.field(1, frame(b, w, 1.0801), even);
+  CHECK(got.size() == 6 && row(0) == 150);
+  // Adapter 1's decoder loses the signal and says so: adapter 0's field goes out alone at once
+  m.field(0, frame(a, w, 1.10), even);
+  CHECK(got.size() == 6);
+  m.none(1, 1.1001);
+  CHECK(got.size() == 7 && row(0) == 100);
+  // It goes: not waited for
+  m.leave(1);
+  m.field(0, frame(a, w, 1.12), even);
+  CHECK(got.size() == 8 && row(0) == 100);
+  // ... and back: waited for again; one that stops without a word, once its last field is 0.1 s old
+  m.field(1, frame(b, w, 1.1401), even);
+  for (int k = 0; k < 7; k++)
+    m.field(0, frame(a, w, 1.14 + 0.02 * k), even);
+  CHECK(got.size() == 15 && got[8].second[0] == 150 && row(0) == 100); // (1.14 merged; 1.16 to 1.26 once it is 0.1 s quiet)
+  const size_t n = got.size();
+  m.field(0, frame(a, w, 1.30), even);
+  m.field(1, frame(small, 2, 1.3001), even); // (back, another size: left out of 1.30's, which adapter 0's set)
+  m.field(0, frame(a, w, 1.32), even);
+  CHECK(got.size() == n + 1 && row(0) == 100);
+  for (size_t i = 1; i < got.size(); i++)
+    CHECK(got[i].first > got[i - 1].first);
+  m.field(0, frame(a, w, 0), even); // no capture times: not merged
+  CHECK(got.size() == n + 1);
+  CHECK(m.shares().size() == 2);
+}
+
+// The line quality (src/kp/line_quality.h): a constant-envelope carrier with noise at N/S 0.1 reads 0.1, and a
+// burst of noise 2 ms long reads high on the rows drawn from it alone (rows placed by the field's LineTimes); after
+// a hole, the lines before it are still known and those over it are not.
+static void test_line_quality() {
+  const double fs = 40e6;
+  kp::LineQuality q(fs);
+  std::mt19937 rng(3);
+  std::normal_distribution<float> g(0, std::sqrt(0.1f / 2));
+  std::vector<std::complex<float>> x(8192);
+  const double t0 = 100;
+  double t = t0, ph = 0;
+  const double burst = t0 + 0.01; // (2 ms of it, noise 10 times stronger)
+  for (int k = 0; k < 100; k++) {
+    for (size_t i = 0; i < x.size(); i++) {
+      const double ti = t + static_cast<double>(i) / fs;
+      const float n = ti >= burst && ti < burst + 2e-3 ? 3.2f : 1.f;
+      x[i] = std::polar(1.f, static_cast<float>(ph)) + n * std::complex<float>(g(rng), g(rng)) + std::complex<float>(0.3f, -0.2f); // (and a DC)
+      ph += 0.7;
+    }
+    t += 8192 / fs;
+    q.feed(x.data(), x.size(), t);
+  }
+  const float r = q.at(t - 0.005, t);
+  CHECK(r > 0.08f && r < 0.12f && q.at(burst + 0.5e-3, burst + 1.5e-3) > 0.5f);
+  CHECK(q.at(t + 1, t + 2) == kp::LineQuality::kNone);
+  // A field drawn from t0 + 2 ms to t0 + 20 ms, 576 rows: the burst's rows are those drawn 8 ms in, plus the delay
+  std::vector<uint8_t> px(720 * 576 * 4);
+  std::vector<float> rows(576, -1);
+  const double f0 = t0 + 0.002, f1 = t0 + 0.020, per = (f1 - f0) / 575;
+  q.rows(kp::Frame{px.data(), 720, 576, 0, 576, kp::LineTimes{f0, f1}}, rows);
+  int high = 0, wrong = 0;
+  for (int k = 0; k < 576; k++) {
+    const double tk = f0 + k * per - kp::LineQuality::kLag; // (its line's samples end here)
+    const bool in = tk > burst + kp::LineQuality::kLine && tk < burst + 2e-3, out = tk < burst - 1e-4 || tk > burst + 2e-3 + kp::LineQuality::kLine + 1e-4;
+    high += in && rows[k] > 0.5f;
+    wrong += (in && rows[k] <= 0.5f) || (out && (rows[k] < 0.08f || rows[k] > 0.12f));
+  }
+  CHECK(high > 50 && wrong == 0);
+  // A bank stamped 20 us early (the stamps jitter): the history stays
+  const float r1 = q.at(t - 0.006, t - 0.005);
+  t += 8192 / fs - 20e-6;
+  q.feed(x.data(), x.size(), t);
+  CHECK(r1 > 0.08f && r1 < 0.12f && q.at(t - 0.006 - 8192 / fs + 20e-6, t - 0.005 - 8192 / fs + 20e-6) == r1);
+  // A hole of 4 banks
+  q.lost();
+  for (auto &v : x)
+    v = std::polar(1.f, static_cast<float>(ph += 0.7)) + std::complex<float>(g(rng), g(rng));
+  const double before = t;
+  t += 5 * 8192 / fs;
+  q.feed(x.data(), x.size(), t);
+  CHECK(std::fabs(q.at(before - 0.005, before) - r) < 1e-4f); // (before it: still known)
+  CHECK(q.at(before + 1e-4, before + 1e-4 + kp::LineQuality::kLine) == kp::LineQuality::kNone); // (over it: not)
+  if (std::getenv("TEST_VERBOSE") || wrong)
+    std::printf("  (line quality: N/S %.3f for 0.1, %d rows high over the burst, %d wrong)\n", r, high, wrong);
+}
+
+// Two adapters on one transmitter, each with its own noise, merged (video tap params "merge", "lead"): the lead
+// sends the merged picture and the other nothing; its noise is well under one adapter's alone, and each says its
+// share. A much weaker second adapter gets a small share and does not make the picture worse.
+static void test_video_merge() {
+  // A picture's noise: the steps from the field of the same parity before, over the still picture, as a sigma
+  const auto noise = [](const std::vector<std::vector<uint8_t>> &fr) {
+    double s = 0, n = 0;
+    std::vector<DecodedVideo> v(fr.size());
+    for (size_t i = 0; i < fr.size(); i++)
+      if (!decode_video(fr[i].data(), fr[i].size(), v[i]))
+        return -1.0;
+    for (size_t i = 6; i < v.size(); i++)
+      for (int r = 20; r < v[i].height - 20; r++)
+        for (int x = 100; x < 620; x++) {
+          s += std::abs(int(v[i].y[r * v[i].width + x]) - int(v[i - 2].y[r * v[i].width + x]));
+          n++;
+        }
+    return n ? s / n * 1.2533 / std::sqrt(2.0) : -1.0;
+  };
+  for (const double weak_db : {0.0, 12.0}) {
+    FmVideo gen(false, 40e6, 4e6, 8e6, 1, 80);
+    std::vector<std::vector<uint8_t>> one, lead, other, clean;
+    const std::string key = "test " + std::to_string(weak_db);
+    auto d0 = video_tap().make(40e6, 4e6, nlohmann::json::object(), [&](std::vector<uint8_t> &&f) { clean.push_back(std::move(f)); });
+    auto d1 = video_tap().make(40e6, 4e6, nlohmann::json::object(), [&](std::vector<uint8_t> &&f) { one.push_back(std::move(f)); });
+    auto dl = video_tap().make(40e6, 4e6, {{"merge", key}, {"lead", true}}, [&](std::vector<uint8_t> &&f) { lead.push_back(std::move(f)); });
+    auto d2 = video_tap().make(40e6, 4e6, {{"merge", key}}, [&](std::vector<uint8_t> &&f) { other.push_back(std::move(f)); });
+    std::mt19937 rng(5);
+    const float sa = 1000.f * std::sqrt(std::pow(10.f, -10.f / 10) / 2), sb = sa * std::pow(10.f, static_cast<float>(weak_db) / 20);
+    std::normal_distribution<float> g(0, 1);
+    std::vector<std::complex<float>> x(8192), a(8192), b(8192);
+    double t = 1.8e9; // (capture times as the banks carry them: the system clock)
+    nlohmann::json sl, s2;
+    for (int k = 0; k < static_cast<int>(0.6 * 40e6 / 8192); k++) {
+      gen.fill(x.data(), x.size());
+      for (size_t i = 0; i < x.size(); i++) {
+        a[i] = 1000.f * x[i] + sa * std::complex<float>(g(rng), g(rng));
+        b[i] = 1000.f * x[i] + sb * std::complex<float>(g(rng), g(rng));
+      }
+      for (auto &v : x)
+        v *= 1000.f;
+      d0->feed(x.data(), x.size(), nullptr, t);
+      d1->feed(a.data(), a.size(), nullptr, t);
+      dl->feed(a.data(), a.size(), nullptr, t);
+      d2->feed(b.data(), b.size(), nullptr, t);
+      t += 8192 / 40e6;
+    }
+    sl = dl->stats();
+    s2 = d2->stats();
+    // (the test picture's own steps, the same in every decoder's: noise power above them)
+    const double f = noise(clean), n1 = noise(one), nm = noise(lead), p1 = n1 * n1 - f * f, pm = nm * nm - f * f;
+    CHECK(other.empty());
+    CHECK(lead.size() + 2 >= one.size() && lead.size() <= one.size() + 2);
+    const bool has = sl.contains("merge") && s2.contains("merge");
+    CHECK(has);
+    const double share_l = has ? sl["merge"]["share"].get<double>() : -1, share_2 = has ? s2["merge"]["share"].get<double>() : -1;
+    if (weak_db == 0) {
+      CHECK(f > 0 && pm > 0 && pm < 0.65 * p1); // (two alike: the noise's power halved)
+      CHECK(share_l > 0.35 && share_l < 0.65 && share_2 > 0.35 && share_2 < 0.65 && sl["merge"]["of"] == 2);
+    } else {
+      CHECK(f > 0 && pm < 1.05 * p1);
+      CHECK(share_2 >= 0 && share_2 < 0.2);
+    }
+    if (std::getenv("TEST_VERBOSE") || !(pm < (weak_db == 0 ? 0.65 : 1.05) * p1))
+      std::printf("  (video merge, second adapter %+.0f dB noise: %zu / %zu fields, noise clean %.2f one %.2f merged %.2f: power"
+                  " above clean %.0f %%, shares %.2f %.2f)\n", weak_db, lead.size(), one.size(), f, n1, nm, 100 * pm / p1, share_l, share_2);
+  }
 }
 
 // The video tap: analog video (FmVideo) to pictures. NTSC at 40 MS/s and PAL at 20 MS/s: locked, its
@@ -3373,6 +3560,9 @@ static const struct {
     {"tap", test_tap},
     {"tap_backlog", test_tap_backlog},
     {"video_tap", test_video_tap},
+    {"field_merge", test_field_merge},
+    {"line_quality", test_line_quality},
+    {"video_merge", test_video_merge},
     {"ble", test_ble},
     {"tx_signal", test_tx_signal},
 };

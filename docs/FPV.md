@@ -27,6 +27,7 @@ drone's video transmitter yet**: that is the first open item (below).
   transmitter (25-800 mW) will overload the adapter at high fixed gain: lower it.
 - **Two antennas.** The 8812BU's paths A and B are coherent at 40 MS/s (B led A by ~146 ns on
   the one measured; it differs by adapter). The picture is made from both, joined by their signal-to-noise (below).
+  In Fleet, several adapters on one transmitter are merged into one picture: [ANALOG-MERGE.md](ANALOG-MERGE.md).
 - **The adapter's own artefacts.**
   - The 8822B has a DC spike at its centre. The detector takes it off (below).
   - A ~1 MHz centre dip was seen once on an 8812BU at 40 MS/s on 2.4 GHz, and not at 5190 MHz. It is
@@ -278,9 +279,9 @@ spans the panel says so, and when the transmitter is not inside the span it says
 5. **The new decoder's cost in the app.** Measure the video tap's CPU on an 8812BU at 20 and 40 MS/s with
    the current decoder (the figures above are the decoder before kepyur v0.0.2), on a clean signal and on a weak one
    (its channel filter is in while the sync is noisy: about 82 ms per second of signal more on a phone).
-6. **The comb filter as a tap param.** The decoder's whole-line comb filter (`PictureOpts::comb`) keeps the fine
-   detail and takes the rainbow fringes off it and off OSD text, for about an eighth more of the decoder's
-   time; off by default in fpvDROID too. It is chosen when the decoder is made, so a change builds a new one.
+6. **The comb filter** (`PictureOpts::comb`) is on: it keeps the fine detail and takes the rainbow fringes off it
+   and off OSD text. On a real PAL recording it halved the colour on fine detail and cut red to yellow pixels from
+   16.9 to 12.5 %, for 1.1 % of a core more on this PC (16.5 -> 17.6 %). Off by default in fpvDROID.
 7. **Low latency.** The decoder can send each field in strips of 32 lines as they are drawn
    (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
    the parts); strips would need a binary frame that carries a band of lines and a page that draws them into

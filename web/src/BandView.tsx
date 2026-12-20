@@ -14,7 +14,7 @@ import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device, Look } from './protocol';
-import { assign, canElrs, canScan, canWatch, eitherOr, jobState, REACH, reaches, watcher, type Job, type Want } from './fleetjobs';
+import { assign, canElrs, canScan, canWatch, eitherOr, jobState, mates, REACH, reaches, watcher, type Job, type Want, type Watch } from './fleetjobs';
 import type { AnalogStore } from './look/analog';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
@@ -531,7 +531,8 @@ export function BandView(p: {
   const eyeMac = useRef('');
   const kept = able.find((x) => x.open && x.mac === eyeMac.current);
   const eye = p.watched === null || (eyeMac.current && !kept) ? undefined : kept && reaches(kept, p.watched) ? kept : watcher(able, p.jobs, p.want, p.watched);
-  const watch = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched } : undefined;
+  const watch: Watch | undefined = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched, with: mates(able, p.jobs, p.want, p.watched, eye).map((s) => s.stream) } : undefined;
+  const withKey = watch?.with.join(',') ?? '';
   useEffect(() => {
     eyeMac.current = eye?.mac ?? '';
     if (p.watched === null || eye) return;
@@ -542,35 +543,47 @@ export function BandView(p: {
   const tapSink = useRef<((f: TapFrame) => void) | null>(null);
   const tapFrames = useCallback((s: ((f: TapFrame) => void) | null) => void (tapSink.current = s), []);
   const closePicture = useCallback(() => p.setWatched(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A tap on one adapter: its watch id once the hub answers; stop() ends it, also one still asked for
+  const openTap = (stream: number, freq: number, params: Record<string, unknown>, failed: (e: Error) => void) => {
+    let id = -1, over = false;
+    const end = () => void p.hub.request('tap', { stream, kind: 'video', freq: 0, watch: id }).catch(() => {}); // (gone with the adapter: fine)
+    p.hub.request('tap', { stream, kind: 'video', freq, params }).then((r: { watch?: number }) => {
+      id = r.watch ?? 0;
+      if (over) end();
+    }, (e: Error) => void (over || failed(e)));
+    return { id: () => id, stop: () => void ((over = true), id >= 0 && end()) };
+  };
+  // The picture: the watcher's, merged with the others' (src/video.h: the same key; it alone sends the picture)
+  const mergeKey = watch ? `${watch.stream}:${watch.hz}` : '';
   useEffect(() => {
     if (!watch) return;
     const { stream, hz: freq } = watch;
-    let id = -1, over = false;
-    const stop = () => void p.hub.request('tap', { stream, kind: 'video', freq: 0, watch: id }).catch(() => {}); // (gone with the adapter: fine)
+    const tap = openTap(stream, freq, { merge: mergeKey, lead: true }, (e) => {
+      setNote(`picture: ${e.message}`);
+      p.setWatched(null);
+    });
     const off = p.hub.subscribe({
       slot: stream,
-      tap: (f) => void (f.watch === id && tapSink.current?.(f)),
+      tap: (f) => void (f.watch === tap.id() && tapSink.current?.(f)),
       event: (e) => {
+        const id = tap.id();
         if (e.type !== 'tap' || id < 0) return;
         if (e.watch > id || (e.watch === id && !e.on && e.state !== 'error')) p.setWatched(null); // (another window's now, or stopped there)
         else if (e.watch === id) setTapStatus(e);
       },
     });
-    p.hub.request('tap', { stream, kind: 'video', freq }).then((r: { watch?: number }) => {
-      id = r.watch ?? 0;
-      if (over) stop();
-    }, (e: Error) => {
-      if (over) return;
-      setNote(`picture: ${e.message}`);
-      p.setWatched(null);
-    });
     return () => {
-      over = true;
       off();
       setTapStatus(null);
-      if (id >= 0) stop();
+      tap.stop();
     };
   }, [p.hub, watch?.stream, watch?.hz]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The others, opened and closed as they join and leave without touching the watcher's (one that cannot is left out)
+  useEffect(() => {
+    if (!watch?.with.length) return;
+    const taps = watch.with.map((s) => openTap(s, watch.hz, { merge: mergeKey }, () => {}));
+    return () => taps.forEach((t) => t.stop());
+  }, [p.hub, mergeKey, withKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const does = assign(able, p.jobs, p.want, watch);
   const steps = (s: Station) => {
     const d = does.get(s.stream);
@@ -578,7 +591,7 @@ export function BandView(p: {
   };
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
-    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || s === eye).map((s) => s.stream));
+    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || (jobOf(s) === 'watch' && s.stream === watch?.stream)).map((s) => s.stream)); // (as the finder: not the others merged into the picture)
     const most = Math.max(0, ...[...does.values()].map((d) => (d.job === 'analog' ? d.centres.length : 0)));
     p.analog.keep = Math.max(15, (2 * most * p.period) / 1e3);
   });
@@ -623,7 +636,9 @@ export function BandView(p: {
       p.setListen(listen);
     }
     for (const s of stations) {
-      const job = jobOf(s), want: Look = job === 'analog' || job === 'watch' ? 'analog' : job === 'elrs' && !s.sweeping ? 'elrs' : 'off';
+      // (the analog finder on the picture's adapter, which keeps its channel lit, and not on the others merged into it:
+      // 10 % of a core each)
+      const job = jobOf(s), want: Look = job === 'analog' || (job === 'watch' && s.stream === watch?.stream) ? 'analog' : job === 'elrs' && !s.sweeping ? 'elrs' : 'off';
       if (!s.open || s.look === undefined || s.look === want) asked.current.delete(s.stream);
       else if (asked.current.get(s.stream) !== want) {
         asked.current.set(s.stream, want);

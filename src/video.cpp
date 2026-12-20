@@ -4,10 +4,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 
 #include "../third_party/fpvdroid/combine.h"
 #include "../third_party/fpvdroid/video.h"
+#include "kp/field_merge.h"
+#include "kp/line_quality.h"
 #include "protocol.h"
 
 namespace studio {
@@ -82,31 +87,138 @@ bool decode_video(const uint8_t *p, size_t n, DecodedVideo &o) {
 }
 
 namespace {
+// Several adapters' decoders on one transmitter, one picture of them (kp::FieldMerge): the taps whose params carry the
+// same "merge" key. The one with "lead" sends the merged fields as its own; the others send none. Each decoder's
+// fields go in on its own thread, under the group's lock, and the merged one goes out on the thread that completed
+// it, through the lead's sink (under the lock too: the lead leaves only under it).
+class MergeGroup {
+public:
+  static constexpr int kMost = 8; // decoders a group (an adapter's next decoder takes the place its last one left)
+
+  static std::shared_ptr<MergeGroup> join(const std::string &key) {
+    static std::mutex m;
+    static std::map<std::string, std::weak_ptr<MergeGroup>> groups;
+    std::lock_guard<std::mutex> l(m);
+    std::erase_if(groups, [](const auto &g) { return g.second.expired(); });
+    auto &w = groups[key];
+    auto g = w.lock();
+    if (!g)
+      w = g = std::make_shared<MergeGroup>();
+    return g;
+  }
+
+  MergeGroup() : _merge(kMost, [this](const kp::Frame &f) { out(f); }) {}
+
+  // A place for a decoder (-1: all taken: it goes on alone); lead: its sink sends the merged fields
+  int enter(const BinarySink *lead) {
+    std::lock_guard<std::mutex> l(_m);
+    for (int i = 0; i < kMost; i++)
+      if (!_used[i]) {
+        _used[i] = true;
+        if (lead)
+          _lead = lead;
+        return i;
+      }
+    return -1;
+  }
+  void leave(int i, const BinarySink *lead) {
+    std::lock_guard<std::mutex> l(_m);
+    _used[i] = false;
+    _merge.leave(i);
+    if (lead && _lead == lead)
+      _lead = nullptr;
+  }
+  // A finished field of place i, its rows' noise q, and whether its decoder found the colour; lock: the lead's
+  // decoder's, for the merged field
+  void field(int i, const kp::Frame &f, std::span<const float> q, bool colour, const float *lock = nullptr) {
+    std::lock_guard<std::mutex> l(_m);
+    if (lock)
+      _lock = *lock;
+    _colour[i] = colour;
+    _merge.field(i, f, q);
+  }
+  // Place i has no field of the moment t (its decoder lost the signal)
+  void none(int i, double t) {
+    std::lock_guard<std::mutex> l(_m);
+    _merge.none(i, t);
+  }
+  // Place i's share of the last merged field, and how many places gave to it (0: none merged yet)
+  std::pair<double, int> share(int i) {
+    std::lock_guard<std::mutex> l(_m);
+    const auto sh = _merge.shares();
+    return {sh[i], static_cast<int>(std::count_if(sh.begin(), sh.end(), [](float x) { return x > 0; }))};
+  }
+
+private:
+  void out(const kp::Frame &f) {
+    if (!_lead)
+      return;
+    // in colour when an adapter that gave to it decoded the colour (one that did not gave its rows in grey)
+    const auto sh = _merge.shares();
+    bool colour = false;
+    for (int i = 0; i < kMost; i++)
+      colour |= _colour[i] && sh[i] > 0;
+    (*_lead)(encode_video(f, _seq++, now_s(), _lock, colour));
+  }
+
+  std::mutex _m;
+  kp::FieldMerge _merge; // (its sink: out(), under _m)
+  const BinarySink *_lead = nullptr;
+  bool _used[kMost] = {};
+  uint32_t _seq = 0;
+  float _lock = 0;
+  bool _colour[kMost] = {}; // each place's last field's
+};
+
 // fpvDROID's Combiner over the two antennas, then its FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
 // sync and colour decoder; each field goes to the page as it is finished.
 class VideoDecoder : public TapDecoder {
 public:
   // comb: the tap's, kept from one decoder to the next: the adapter's time offset between its antennas, once measured,
   // holds for the next picture, which may have too little in it to measure one
-  VideoDecoder(double fs, double shift_hz, const BinarySink &out, std::shared_ptr<kp::Combiner> comb)
-      : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)),
-        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
-            kp::PictureOpts{.hold_torn = true}) { // (a line torn by interference keeps the picture before; fpvDROID's default too)
+  // params: "merge" (a key: the taps with the same one merge their pictures, MergeGroup) and "lead" (this one sends
+  // the merged picture)
+  VideoDecoder(double fs, double shift_hz, const json &params, const BinarySink &out, std::shared_ptr<kp::Combiner> comb)
+      : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)), _lq(fs, kp::LineQuality::kLag + 2 * kp::LineQuality::kLine),
+        // The comb filter: the colour taken off the fine detail (on a real PAL recording half the colour on it, and red
+        // to yellow pixels 16.9 -> 12.5 %) for 1.1 % of a core more. Held torn lines: a line torn by interference
+        // keeps the picture before (fpvDROID's default too).
+        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}, kp::PictureOpts{.comb = true, .hold_torn = true}) {
     _comb->reset(fs);
+    if (params.contains("merge")) {
+      _lead = params.value("lead", false);
+      _group = MergeGroup::join(params["merge"].get<std::string>());
+      _place = _group->enter(_lead ? &_out : nullptr);
+      if (_place < 0)
+        _group.reset();
+    }
+  }
+  ~VideoDecoder() override {
+    if (_group)
+      _group->leave(_place, _lead ? &_out : nullptr);
   }
 
-  void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b) override {
+  void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b, double t) override {
     _both = b != nullptr;
     if (b) {
       _iq.assign(x, x + n); // (the samples are shared, read-only)
       _comb->process(_iq.data(), b, n);
       x = _iq.data();
     }
-    _fe.feed(x, n);
+    // The capture time of the block's last sample, for the fields' LineTimes (by which pictures are merged)
+    const double t_end = t > 0 ? t + static_cast<double>(n) / _fs : 0;
+    if (_group)
+      _lq.feed(x, n, t_end);
+    _d.clear();
+    _fe.demod(x, n, _d);
+    _fe.decode(_d, t_end);
+    if (_group && !_lead && t_end > 0 && _fe.stats().acquiring) // (searching gives no fields: the others are not to wait for it)
+      _group->none(_place, t_end);
   }
 
   // The decoder runs its line grid on over a short hole, and the lines it cuts into keep the picture before.
   void lost(uint64_t n) override {
+    _lq.lost();
     _comb->cut();
     if (const double s = static_cast<double>(n) / _fs; s <= kp::FrontEnd::kLostMostS)
       _fe.lost(static_cast<uint64_t>(std::llround(s * _fe.fs_demod())));
@@ -126,6 +238,11 @@ public:
       const kp::Combiner::Stats c = _comb->take_stats();
       j["antennas"] = {{"a", c.snr_a_db}, {"b", c.snr_b_db}};
     }
+    if (_group) { // its share of the last merged field, and of how many adapters that was
+      const auto [share, of] = _group->share(_place);
+      if (of > 0)
+        j["merge"] = {{"share", share}, {"of", of}};
+    }
     _fields_at = _fields;
     _t0 = now;
     return j;
@@ -139,7 +256,15 @@ private:
       return;
     const kp::DecoderStats s = _fe.stats();
     _fields++;
-    _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));
+    // Merged: a locked decoder's fields with their capture times go to the group (the lead's always: alone it
+    // passes them through); without times (a stream that has none) or a group, its own picture as it is
+    if (_group && f.times.t_first > 0 && (_lead || !s.acquiring)) {
+      _q.resize(f.height);
+      _lq.rows(f, _q);
+      _group->field(_place, f, _q, s.colour, _lead ? &s.lock_recent : nullptr);
+    } else if (!_group || _lead) {
+      _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));
+    }
   }
 
   BinarySink _out;
@@ -150,7 +275,12 @@ private:
   mutable double _t0;
   bool _both = false; // the samples come from two antennas
   std::vector<std::complex<float>> _iq;
+  std::vector<float> _d, _q; // the discriminator's output; the rows' noise of a field
   std::shared_ptr<kp::Combiner> _comb;
+  kp::LineQuality _lq;
+  std::shared_ptr<MergeGroup> _group; // merged with other adapters' decoders (null: alone)
+  int _place = -1;
+  bool _lead = false;
   kp::FrontEnd _fe; // (last: its sink uses the members above)
 };
 } // namespace
@@ -160,8 +290,14 @@ TapKind video_tap() {
   k.name = "video";
   k.rate_ok = continuous_rate;
   k.margin_hz = 4e6; // the sync tip (~4 MHz below the mean) must be inside the span
-  k.make = [comb = std::make_shared<kp::Combiner>()](double fs, double shift, const json &, const BinarySink &out) -> std::unique_ptr<TapDecoder> {
-    return std::make_unique<VideoDecoder>(fs, shift, out, comb);
+  k.make = [comb = std::make_shared<kp::Combiner>()](double fs, double shift, const json &p, const BinarySink &out) -> std::unique_ptr<TapDecoder> {
+    return std::make_unique<VideoDecoder>(fs, shift, p, out, comb);
+  };
+  k.check = [](const json &p) {
+    if (p.contains("merge") && !p["merge"].is_string())
+      throw std::invalid_argument("merge: a string");
+    if (p.contains("lead") && !p["lead"].is_boolean())
+      throw std::invalid_argument("lead: true or false");
   };
   return k;
 }

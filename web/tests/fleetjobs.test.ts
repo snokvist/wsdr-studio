@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assign, eitherOr, jobState, watcher, scanSteps, type Adapter, type Job, type Want } from '../src/fleetjobs';
+import { assign, eitherOr, jobState, mates, watcher, scanSteps, type Adapter, type Job, type Want } from '../src/fleetjobs';
 
 const bu = (stream: number, node = ''): Adapter => ({ stream, mac: `m${stream}`, node, bands: ['2.4', '5'], widest: 40e6, top: 6165e6 });
 const mt = (stream: number, node = 'n1'): Adapter => ({ ...bu(stream, node), top: 5850e6 });
@@ -54,7 +54,7 @@ test('what the switches say', () => {
 test('watching: the adapter that scans stays on the transmitter, the others keep their jobs and take its steps', () => {
   const w = (all: Adapter[], s: string, hz: number, set: Record<string, Job> = {}) => {
     const a = watcher(all, set, want(s), hz);
-    return a ? [...assign(all, set, want(s), { stream: a.stream, hz })].map(([n, d]) => `${n}:${d.job}${'centres' in d ? ` ${d.centres[0] / 1e6}${d.centres.length > 1 ? `-${d.centres.at(-1)! / 1e6}` : ''}` : ''}`).join(' ') : 'none';
+    return a ? [...assign(all, set, want(s), { stream: a.stream, hz, with: [] })].map(([n, d]) => `${n}:${d.job}${'centres' in d ? ` ${d.centres[0] / 1e6}${d.centres.length > 1 ? `-${d.centres.at(-1)! / 1e6}` : ''}` : ''}`).join(' ') : 'none';
   };
   assert.equal(w([bu(2), bu(3), mt(16)], 'ea', 5806e6), '2:elrs 2462 3:watch 5805 16:elrs 2422');
   assert.equal(w([bu(2), bu(3), mt(16)], 'a', 5806e6), '2:watch 5805 3:analog 5820-5945 16:analog 5645-5795');
@@ -62,4 +62,15 @@ test('watching: the adapter that scans stays on the transmitter, the others keep
   assert.equal(w([mt(16)], 'a', 5806e6), 'none'); // (a node sends no picture)
   assert.equal(w([mt(2, '')], 'a', 5806e6), '2:watch 5805');
   assert.equal(w([mt(2, '')], 'a', 5880e6), 'none'); // (out of its reach)
+});
+test('merged pictures: the other adapters that scan for analog video and can show it join the watcher, the rest keep their jobs', () => {
+  const m = (all: Adapter[], s: string, hz: number, set: Record<string, Job> = {}) => {
+    const a = watcher(all, set, want(s), hz)!;
+    const w = mates(all, set, want(s), hz, a).map((x) => x.stream);
+    return `${a.stream} with [${w}]: ${[...assign(all, set, want(s), { stream: a.stream, hz, with: w })].map(([n, d]) => `${n}:${d.job}`).join(' ')}`;
+  };
+  assert.equal(m([bu(2), bu(3), mt(16)], 'a', 5806e6), '2 with [3]: 2:watch 3:watch 16:analog'); // (a node's picture is not merged yet)
+  assert.equal(m([bu(2), bu(3), bu(4)], 'ea', 5806e6), '4 with []: 2:elrs 3:elrs 4:watch'); // (ELRS keeps its own)
+  assert.equal(m([bu(2), bu(3), bu(4)], 'ea', 5806e6, { m3: 'analog', m4: 'analog' }), '3 with [4]: 2:elrs 3:watch 4:watch');
+  assert.equal(m([bu(2), { ...bu(3), top: 5850e6 }], 'a', 5880e6), '2 with []: 2:watch 3:analog'); // (out of its reach)
 });
