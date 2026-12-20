@@ -248,6 +248,41 @@ static void test_level_vs_fft() {
   }
 }
 
+// A node's light rows (DspConfig::light): as many, at the same level, from 10 MS/s worth of FFTs at any continuous span
+static void test_light() {
+  for (const auto &[fs, every] : {std::pair{80e6, 8}, std::pair{40e6, 4}, std::pair{20e6, 2}, std::pair{10e6, 1}, std::pair{5e6, 1}})
+    for (int fft : {1024, 8192, 16384}) {
+      uint64_t ffts[2];
+      std::vector<Row> rows[2];
+      for (int light = 0; light < 2; light++) {
+        Spectrum sp;
+        DspConfig c;
+        c.fft = fft;
+        c.paths = 3;
+        c.light = light;
+        sp.configure(c);
+        wsdr::BankMeta m;
+        m.gen = 1;
+        m.fs = fs;
+        m.centre_hz = 5190e6;
+        m.paths = 2;
+        for (int k = 0; k < 8 * 2 * 2 * 25; k++) { // (whole rounds of every span's share)
+          const auto b = tone_bank(fs / 8, fs, 512, static_cast<uint64_t>(k) * 8192, true);
+          sp.process(b.data(), b.size(), m, [&](const Row &r) { rows[light].push_back(r); });
+        }
+        ffts[light] = sp.ffts();
+      }
+      CHECK(ffts[1] * every == ffts[0]);
+      CHECK(rows[0].size() == rows[1].size() && !rows[0].empty());
+      const auto peak = [](const Row &r) { return *std::max_element(r.avg.begin(), r.avg.end()); };
+      for (size_t i = 0; i < std::min(rows[0].size(), rows[1].size()); i++) { // (the tone is on path A)
+        CHECK(rows[1][i].path == rows[0][i].path);
+        CHECK(std::abs(peak(rows[1][i]) - peak(rows[0][i])) < 0.5f);
+      }
+      CHECK(!rows[1].empty() && rows[1][0].path == 0 && peak(rows[1][0]) > -12.5f);
+    }
+}
+
 static void test_reduce_and_frame() {
   Spectrum sp;
   DspConfig c;
@@ -3093,6 +3128,7 @@ int main(int argc, char **argv) {
   test_planner();
   test_recorder();
   test_gapped();
+  test_light();
   test_one_path_run();
   test_crop();
   test_wifi_frames();

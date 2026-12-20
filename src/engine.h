@@ -100,6 +100,7 @@ public:
   // (its "usb3" field) or this default is off (--no-usb3).
   void set_usb3_default(bool on) { _usb3_default = on; }
   void set_continuous_limit(double fs) { _cont_limit = fs; } // (wsdr::Receiver::limit_continuous; 0: none)
+  void set_light(bool on) { std::lock_guard<std::mutex> l(_dm); _dsp_cfg.light = on; } // (DspConfig::light; before any open)
   ~Engine();
 
   // A command from a client ({"cmd": ..., ...}); `reply` gets {"type":"ack"|"error", ...}. Non-blocking.
