@@ -24,6 +24,8 @@ RestartSec=5s
 RestartPreventExitStatus=2
 # (the streams above a desktop's other work; FFT plans are measured below it, once per CPU: dsp.cpp)
 Nice=-5
+# (the threads that collect the samples ask for real-time priority 10: without it an adapter drops banks when two stream)
+LimitRTPRIO=10
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
