@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { fpvChannels, videoStandard } from '../fpv';
 import type { JobState, Want } from '../fleetjobs';
 import { mhz } from '../util';
-import type { AnalogStore } from './analog';
+import { SAME, type AnalogStore } from './analog';
 import { ElrsPanel } from './ElrsPanel';
 import type { ElrsStore } from './elrs';
 import type { Listen } from './index';
@@ -14,7 +14,7 @@ const NAME = { elrs: 'ELRS', analog: 'Analog video' };
 
 // watched: the transmitter whose picture is shown (Hz)
 type Watch = { watched: number | null; setWatched: (hz: number | null) => void };
-const same = (mhz: number, hz: number | null) => hz !== null && Math.abs(mhz * 1e6 - hz) < 10e6;
+const same = (mhz: number, hz: number | null) => hz !== null && Math.abs(mhz * 1e6 - hz) <= SAME * 1e6;
 
 function Found({ analog, picture, watched, setWatched }: { analog: AnalogStore; picture: boolean } & Watch) {
   const [list, setList] = useState(() => analog.list(Date.now()));

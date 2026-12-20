@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The video tap's panel: the analog video transmitter's picture (a clicked analog video mark), with what
+// The video tap's panel: the analog video transmitter's picture (a clicked analog video mark, or Fleet's Watch), with what
 // the decoder found (its standard, colour, how many lines hold their sync).
 import { useEffect, useRef, useState } from 'react';
 import type { TapPanelProps } from './index';

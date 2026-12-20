@@ -62,10 +62,11 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want, wat
 const tuned = (a: Adapter, hz: number) => Math.min(a.top, Math.round(hz / 5e6) * 5e6);
 // The picture is decoded on this PC, from 40 MHz without gaps
 export const canWatch = (a: Adapter) => !a.node && canScan(a);
+export const reaches = (a: Adapter, hz: number) => Math.abs(tuned(a, hz) - hz) <= 5e6;
 // The adapter to watch a transmitter with: one that scans, else one on the spectrum, else one on ELRS
 export function watcher(all: Adapter[], set: Record<string, Job>, want: Want, hz: number): Adapter | undefined {
   const does = assign(all, set, want), rank = (a: Adapter) => ['analog', 'spectrum', 'elrs'].indexOf(does.get(a.stream)!.job);
-  return all.filter((a) => canWatch(a) && rank(a) >= 0 && Math.abs(tuned(a, hz) - hz) <= 5e6).sort((a, b) => rank(a) - rank(b) || a.stream - b.stream)[0];
+  return all.filter((a) => canWatch(a) && rank(a) >= 0 && reaches(a, hz)).sort((a, b) => rank(a) - rank(b) || a.stream - b.stream)[0];
 }
 
 // What a switch says: how many adapters it has, what they cover, why it has none, and whether it can be used

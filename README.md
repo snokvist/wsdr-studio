@@ -162,9 +162,9 @@ The window needs at least 1280 × 720.
   on A's frequency and gain, the two stacked, each with the other's trace overlaid; X switches);
   **Sweep** (one dongle sweeps a range of channels; each sweep is a row of a heatmap); **Fleet** (all of
   this PC's dongles and the nodes' at once, opened and put to work by themselves: switch on **ELRS** or
-  **Analog video** in the panel at the right, or both, and they set themselves up for it, and **Watch** shows a found
-  transmitter's picture; the rest share the
-  channels of a spectrum sweep. Each line under the plots says what a dongle does, and **Job** gives it another, or
+  **Analog video** in the panel at the right, or both, and they set themselves up for it; the rest share the
+  channels of a spectrum sweep. **Watch** shows the picture of an analog transmitter found. Each line under the
+  plots says what a dongle does, and **Job** gives it another, or
   Off; docs/MULTISTATION.md; other Linux hosts and boards join as nodes with the wsdr-node package: docs/NODE.md). Switching
   mode closes the old one (what the new mode does not show stops; only a recording that would end is
   asked about). Two views need two dongles. Beside the modes: what the colours show (the waterfall,

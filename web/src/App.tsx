@@ -38,7 +38,7 @@ const KEYS: [string, string, Mode[]][] = [
   ['Enter', 'go to the frequency field', VIEWS],
   ['Space', 'Start / Stop', VIEWS],
   ['Space', 'start / stop the sweep', ['map']],
-  ['Esc', 'close the sweep’s channels; else stop pairing (a node asking: Esc in its bar refuses)', ['band']],
+  ['Esc', 'close the picture; else the sweep’s channels; else stop pairing (a node asking: Esc in its bar refuses)', ['band']],
   ['Ctrl+R', 'Record / end the recording', VIEWS],
   ['L', 'link the frequencies of A and B', TWO],
   ['X', 'switch Extend ↔ Compare', TWO],
