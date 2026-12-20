@@ -197,7 +197,7 @@ private:
   std::mutex _wm;
   std::condition_variable _wcv;
   std::deque<WifiChunk> _wq;
-  SamplePool _samples; // path A's buffers, unpacked once a bank for the Wi-Fi finder and the taps
+  SamplePool _samples; // the paths' buffers, unpacked once a bank for the Wi-Fi finder and the taps
   bool _wquit = false;
   std::atomic<Look> _look{Look::off};
   std::atomic<uint64_t> _wifi_dropped{0};

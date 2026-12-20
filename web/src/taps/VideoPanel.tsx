@@ -62,7 +62,7 @@ export function VideoPanel(p: TapPanelProps) {
   const held = s?.held === true;
   const fields = typeof s?.fields === 'number' ? s.fields : 0;
   // Both antennas joined: each one's signal-to-noise, so a missing or turned-away one shows
-  const ant = s?.antennas as { a: number; b: number } | undefined, db = (x: number) => (x > -20 ? `${x.toFixed(0)} dB` : 'nothing');
+  const ant = s?.antennas as { a: number; b: number } | undefined, db = (x: number) => (x > -20 ? `${x.toFixed(0)} dB` : 'too weak to read');
   return (
     <aside className={`inspector video${big ? ' big' : ''}`} aria-label="Analog video">
       <header>

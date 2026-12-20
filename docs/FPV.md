@@ -25,8 +25,8 @@ drone's video transmitter yet**: that is the first open item (below).
   unmeasured.** It may be weaker.
 - **Gain.** FM has a constant envelope, so the chip's AGC or fixed gain both work. A nearby
   transmitter (25-800 mW) will overload the adapter at high fixed gain: lower it.
-- **Two antennas.** The 8812BU's paths A and B are coherent at 40 MS/s (B leads A by ~146 ns,
-  uncompensated). The picture is made from both, joined by their signal-to-noise (below).
+- **Two antennas.** The 8812BU's paths A and B are coherent at 40 MS/s (B led A by ~146 ns on
+  the one measured; it differs by adapter). The picture is made from both, joined by their signal-to-noise (below).
 - **The adapter's own artefacts.**
   - The 8822B has a DC spike at its centre. The detector takes it off (below).
   - A ~1 MHz centre dip was seen once on an 8812BU at 40 MS/s on 2.4 GHz, and not at 5190 MHz. It is

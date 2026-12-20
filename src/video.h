@@ -13,8 +13,8 @@
 // Status fields: "state" ("searching" / "locked"), "std" ("NTSC" / "PAL" once locked), "colour", "lock"
 // (the fraction of recent lines that found their own sync pulse), "held" (the signal is too weak for that:
 // the decoder holds the line grid by the fold of many lines, and "lock" says little), "coasted" (fields begun
-// without their vertical sync, since the decoder was made), "fields" (a second), "antennas" (with both: {"a", "b"}
-// each one's signal-to-noise over the span in dB, -99 where none reads; "b_share" 0-1, B's part of the joined signal).
+// without their vertical sync, since the decoder was made), "fields" (a second), "antennas" (with both: {"a", "b"},
+// each one's signal-to-noise over the span in dB, about -99 where it is too weak to read).
 #pragma once
 
 #include <cstdint>

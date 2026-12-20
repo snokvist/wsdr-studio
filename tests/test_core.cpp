@@ -2022,25 +2022,12 @@ static void test_tap() {
   CHECK(wait([&] { return n_made() == 2; }));
   CHECK(std::abs(made[1].shift - 4e6) < 1 && made[1].mode == "fm");
   CHECK(wait([&] { return frame_watch == id2; }));
-  // banks lost on the way are told; path B only goes to a kind that takes it, from a run that has it
-  meta.seq = 4; // (the last was 0)
-  meta.paths = 2;
-  CHECK(!t.accepts_b(meta));
+  // banks lost on the way are told; path B goes along, from a run that has it
+  const Samples second = std::make_shared<const std::vector<std::complex<float>>>(bank);
   const uint64_t before = fed;
-  t.push(sbank, meta, sbank);
-  CHECK(wait([&] { return fed > before; }) && gone == 3 * 8192 && seen_b == nullptr);
-  {
-    TapKind k2 = k;
-    k2.both = true;
-    Tap t2(k2, 0, [](std::vector<uint8_t> &&) {}, [](const nlohmann::json &) {});
-    t2.watch(5803e6);
-    CHECK(t2.accepts_b(meta));
-    const Samples second = std::make_shared<const std::vector<std::complex<float>>>(bank);
-    t2.push(sbank, meta, second);
-    CHECK(wait([&] { return seen_b == second->data(); }) && gone == 3 * 8192); // (a first bank follows on from none)
-    std::lock_guard<std::mutex> l(m);
-    made.pop_back();
-  }
+  meta.seq = 4; // (the last was 0)
+  t.push(sbank, meta, second);
+  CHECK(wait([&] { return fed > before; }) && gone == 3 * 8192 && seen_b == second->data());
   meta.gen = 2; // a retune: a new decoder
   t.push(sbank, meta);
   CHECK(wait([&] { return n_made() == 3; }));
@@ -2162,48 +2149,60 @@ static void test_video_tap() {
     if (s["held"] != true || std::getenv("TEST_VERBOSE"))
       std::printf("  (video tap, weak: %s, %zu fields)\n", s.dump().c_str(), n);
   }
-  // Two antennas, each gone for half of the time in turn (B turned and 2 samples early): joined, the picture stays
-  // locked all along and the status says how each receives; from antenna A alone, half of its lines are noise.
-  // Every 20th bank lost: the fields go on at their rate, as long as the decoder is told.
-  for (const bool both : {true, false}) {
+  // Two antennas, each gone for half of the time in turn (B turned and 2 samples early), and later every 20th bank
+  // lost. Joined, and told of the lost banks, the picture stays locked all along and the status says how each antenna
+  // receives; untold, or from antenna A alone, it loses its lines.
+  {
     FmVideo gen(false, 40e6, 4e6, 8e6, 1, 25);
     size_t n = 0;
-    auto dec = video_tap().make(40e6, 4e6, nlohmann::json::object(), [&](std::vector<uint8_t> &&) { n++; });
+    const auto make = [&](size_t *fields) {
+      return video_tap().make(40e6, 4e6, nlohmann::json::object(), [fields](std::vector<uint8_t> &&) { (*fields)++; });
+    };
+    size_t other = 0;
+    const std::unique_ptr<TapDecoder> dec[3] = {make(&n), make(&other), make(&other)}; // told, untold, A alone
     std::vector<std::complex<float>> x(8192 + 2), a(8192), b(8192);
-    std::mt19937 rng(5);
-    std::normal_distribution<float> g(0, 40);
     gen.fill(x.data(), 2);
-    double lock = 0;
+    const std::complex<float> turn = std::polar(1.f, 2.f);
+    const float to40 = 40 / gen.sigma;
+    size_t at = 0;
+    const auto noise = [&] { return to40 * gen.noise[at++ & (gen.noise.size() - 1)]; };
+    double lock[3] = {}, best_a = -100, best_b = -100; // (the antennas' best looks: each is gone half of the time)
     int looks = 0;
     const int banks = static_cast<int>(0.8 * 40e6 / 8192);
     for (int k = 0; k < banks; k++) {
       gen.fill(x.data() + 2, 8192);
       const float ga = k % 200 < 100 ? 1000.f : 5.f, gb = k % 200 < 100 ? 5.f : 1000.f; // (20 ms each)
       for (int i = 0; i < 8192; i++) {
-        a[i] = ga * x[i] + std::complex<float>(g(rng), g(rng));
-        b[i] = gb * x[i + 2] * std::polar(1.f, 2.f) + std::complex<float>(g(rng), g(rng));
+        a[i] = ga * x[i] + std::complex<float>(noise(), noise());
+        b[i] = gb * turn * x[i + 2] + std::complex<float>(noise(), noise());
       }
       x[0] = x[8192];
       x[1] = x[8193];
-      if (both && k > banks / 2 && k % 20 == 0) {
-        dec->lost(8192);
+      if (k > banks / 2 && k % 20 == 0) {
+        dec[0]->lost(8192);
         continue;
       }
-      dec->feed(a.data(), 8192, both ? b.data() : nullptr);
-      if (k > banks / 4 && k % 50 == 0) {
-        lock += dec->stats()["lock"].get<double>();
+      for (int d = 0; d < 3; d++)
+        dec[d]->feed(a.data(), 8192, d < 2 ? b.data() : nullptr);
+      if (k > banks / 2 && k % 50 == 1) {
+        for (int d = 0; d < 3; d++) {
+          const nlohmann::json s = dec[d]->stats();
+          lock[d] += s["lock"].get<double>();
+          if (d == 0) {
+            best_a = std::max(best_a, s["antennas"]["a"].get<double>());
+            best_b = std::max(best_b, s["antennas"]["b"].get<double>());
+          }
+        }
         looks++;
       }
     }
-    lock /= looks;
-    const nlohmann::json s = dec->stats();
+    const nlohmann::json s = dec[0]->stats();
     if (std::getenv("TEST_VERBOSE"))
-      std::printf("  (video tap, %s: lock %.2f, %zu fields, %s)\n", both ? "two antennas" : "one of them", lock, n, s.dump().c_str());
-    CHECK(s.contains("antennas") == both);
-    if (both)
-      CHECK(s["state"] == "locked" && lock > 0.85 && n >= 34 && s["antennas"]["b_share"].is_number());
-    else
-      CHECK(lock < 0.75);
+      std::printf("  (video tap, two antennas: lock %.2f, untold %.2f, A alone %.2f, %zu fields, %s)\n", lock[0] / looks,
+                  lock[1] / looks, lock[2] / looks, n, s.dump().c_str());
+    CHECK(s["state"] == "locked" && lock[0] > 0.85 * looks && n >= 34);
+    CHECK(lock[1] < lock[0] - 0.05 * looks && lock[2] < 0.75 * looks);
+    CHECK(best_a > 10 && best_b > 10 && !dec[2]->stats().contains("antennas"));
   }
   std::vector<uint8_t> red(720 * 576 * 4);
   for (size_t i = 0; i < red.size(); i += 4)

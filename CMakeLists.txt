@@ -22,7 +22,7 @@ find_package(nlohmann_json 3 REQUIRED)
 find_package(Boost 1.74 REQUIRED CONFIG COMPONENTS headers)
 find_package(Threads REQUIRED)
 
-# fpvDROID's analog video decoder: its native/dsp/ (and its antenna combiner) vendored unchanged, every .cpp there (third_party/fpvdroid/README.md).
+# fpvDROID's analog video decoder: its native/dsp/ vendored unchanged, every .cpp there (third_party/fpvdroid/README.md).
 # Not on the include path: its video.h would shadow src/video.h; src/video.cpp includes it by path. Built as
 # fpvDROID builds it (-ffast-math; -O3 but in Debug, so it can be stepped through there).
 file(GLOB FPVDROID_DSP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid/*.cpp)

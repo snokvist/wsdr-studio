@@ -59,7 +59,7 @@ void Tap::push(const Samples &x, const wsdr::BankMeta &m, const Samples &b) {
     _dropped++;
     return;
   }
-  _q.push_back({x, _kind.both ? b : Samples{}, m.fs, m.centre_hz, m.seq, m.gen, _watch.id});
+  _q.push_back({x, b, m.fs, m.centre_hz, m.seq, m.gen, _watch.id});
   if (_q.size() == kBatch) // (a batch ready: wake the tap's thread; more while it works need no wake)
     _cv.notify_one();
 }

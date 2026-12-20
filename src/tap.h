@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Taps: decoders that follow one signal in a view's samples and turn it into something to see or hear
 // (analog video now; an FM/AM audio receiver would be another kind). The engine hands every bank to its
-// taps; a tap that is on takes path A's samples (and path B's, TapKind::both) to a thread of its own, where its decoder runs, and
+// taps; a tap that is on takes the samples of both paths to a thread of its own, where its decoder runs, and
 // sends what the decoder makes to the page as binary frames, with a status event twice a second.
 //
 // What a tap does for every kind: the handoff from the DSP thread (shared samples, in batches;
@@ -49,7 +49,7 @@ class TapDecoder {
 public:
   virtual ~TapDecoder() = default;
   // path A's samples at the run's rate, centred on the run's centre (the signal sits at shift_hz); b: path B's of
-  // the same moments (TapKind::both), null where the run has path A only
+  // the same moments, null where the run has path A only
   virtual void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b = nullptr) = 0;
   // n samples were lost just before the next feed: banks the stream or a full queue dropped
   virtual void lost(uint64_t /*n*/) {}
@@ -61,7 +61,6 @@ struct TapKind {
   std::string name; // the command's and the status event's "kind"
   // the rates its decoder takes (continuous spans only: a gapped bank never reaches it)
   std::function<bool(double fs)> rate_ok;
-  bool both = false;    // its decoder takes path B too
   double margin_hz = 0; // how far inside the span's edge the signal's frequency must be
   // a decoder for a run at fs with the signal at shift_hz; params: the "tap" command's, checked by check
   std::function<std::unique_ptr<TapDecoder>(double fs, double shift_hz, const nlohmann::json &params,
@@ -86,11 +85,10 @@ public:
   // returns the current watch's id.
   uint32_t stop(uint32_t id);
   bool on() const { return _freq.load() > 0; }
-  // DSP thread, every bank: does it want this bank's path A (on, and a span its kind decodes)?
+  // DSP thread, every bank: does it want this bank (on, and a span its kind decodes)?
   bool accepts(const wsdr::BankMeta &m) const { return on() && !m.gapped && _kind.rate_ok(m.fs); }
-  bool accepts_b(const wsdr::BankMeta &m) const { return _kind.both && m.paths > 1 && accepts(m); } // and its path B?
   // DSP thread, every bank: path A's samples (x: may be null when accepts() was false), and path B's, shared with the
-  // tap's thread (no copy), or dropped while it is behind (the decoder finds the sync again after the gap).
+  // tap's thread (no copy), or dropped while it is behind (the decoder is told: lost).
   void push(const Samples &x, const wsdr::BankMeta &m, const Samples &b = {});
   nlohmann::json status() const; // the latest status event
 

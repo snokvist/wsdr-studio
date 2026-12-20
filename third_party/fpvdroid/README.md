@@ -14,8 +14,7 @@ to the carrier, a halfband to 20 MS/s, a channel filter while the sync is noisy,
 through a dropout, and the colour decoder (NTSC and PAL; black and white when the colour burst is too weak).
 Pictures are 720 x 484 (NTSC) or 720 x 576 (PAL). `combine.*` joins an adapter's two antennas before it.
 
-wsdr-studio uses it through `src/video.cpp` (`kp::FrontEnd`, `kp::Combiner`); CMakeLists.txt builds every `.cpp` here
-(fpvDROID lists the same files as its `fpvdroid_dsp` library). To update, empty this folder but for this
+wsdr-studio uses it through `src/video.cpp` (`kp::FrontEnd`, `kp::Combiner`); CMakeLists.txt builds every `.cpp` here. To update, empty this folder but for this
 README, copy in a newer fpvDROID's `native/dsp/*.cpp` and `*.h` (not `hdz/`) and `native/radio/combine.*` and
 `m2m4.h`, and change the commit above;
 keep them unchanged here so that is all an update takes.
