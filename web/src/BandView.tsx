@@ -312,7 +312,7 @@ export function BandView(p: {
       for (const a of pe.assignments ?? []) {
         const s = st.current.stations.get(a.stream);
         if (!s || a.hi < lo || a.lo > hi) continue; // (one on the other band: not here)
-        const x0 = L + w * pos(p.range, a.lo), x1 = L + w * pos(p.range, a.hi), up = a.own ? 1 + Math.min(2, ownN++) : 0;
+        const own = pe.adapters?.[s.mac], x0 = L + w * pos(p.range, a.lo), x1 = L + w * pos(p.range, a.hi), up = own && own !== 'out' && own.stretches ? 1 + Math.min(2, ownN++) : 0;
         c.fillStyle = colourOf(s);
         c.fillRect(Math.round(x0), Math.round(T - (4 + 3 * up) * d), Math.max(1, Math.round(x1 - x0)), Math.round(2 * d));
       }
