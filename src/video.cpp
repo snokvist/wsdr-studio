@@ -128,13 +128,13 @@ public:
     if (lead && _lead == lead)
       _lead = nullptr;
   }
-  // A finished field of place i, its rows' noise q; lock, colour: the lead's decoder's, for the merged field
-  void field(int i, const kp::Frame &f, std::span<const float> q, const float *lock = nullptr, bool colour = false) {
+  // A finished field of place i, its rows' noise q, and whether its decoder found the colour; lock: the lead's
+  // decoder's, for the merged field
+  void field(int i, const kp::Frame &f, std::span<const float> q, bool colour, const float *lock = nullptr) {
     std::lock_guard<std::mutex> l(_m);
-    if (lock) {
+    if (lock)
       _lock = *lock;
-      _colour = colour;
-    }
+    _colour[i] = colour;
     _merge.field(i, f, q);
   }
   // Place i has no field of the moment t (its decoder lost the signal)
@@ -151,8 +151,14 @@ public:
 
 private:
   void out(const kp::Frame &f) {
-    if (_lead)
-      (*_lead)(encode_video(f, _seq++, now_s(), _lock, _colour));
+    if (!_lead)
+      return;
+    // in colour when an adapter that gave to it decoded the colour (one that did not gave its rows in grey)
+    const auto sh = _merge.shares();
+    bool colour = false;
+    for (int i = 0; i < kMost; i++)
+      colour |= _colour[i] && sh[i] > 0;
+    (*_lead)(encode_video(f, _seq++, now_s(), _lock, colour));
   }
 
   std::mutex _m;
@@ -161,7 +167,7 @@ private:
   bool _used[kMost] = {};
   uint32_t _seq = 0;
   float _lock = 0;
-  bool _colour = false;
+  bool _colour[kMost] = {}; // each place's last field's
 };
 
 // fpvDROID's Combiner over the two antennas, then its FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
@@ -255,10 +261,7 @@ private:
     if (_group && f.times.t_first > 0 && (_lead || !s.acquiring)) {
       _q.resize(f.height);
       _lq.rows(f, _q);
-      if (_lead)
-        _group->field(_place, f, _q, &s.lock_recent, s.colour);
-      else
-        _group->field(_place, f, _q);
+      _group->field(_place, f, _q, s.colour, _lead ? &s.lock_recent : nullptr);
     } else if (!_group || _lead) {
       _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));
     }

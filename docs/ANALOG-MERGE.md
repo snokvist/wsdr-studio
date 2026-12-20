@@ -62,6 +62,11 @@ The score is the noise in the still parts of the picture, in grey levels, lower 
 | as received | 4.82 | 4.56 | 4.31 | **3.62** |
 | 12 dB of noise added | 6.06 | 6.17 | 5.94 | **4.64** |
 | 5 dB of noise added | 9.20 | 10.01 | 9.29 | **7.17** |
+| as received, a second recording (22:44) | 3.37 | 6.66 | | **3.14** |
+
+The adapters change from minute to minute (the first one's noise alone ranged 3.4 to 9 grey levels over an hour),
+so one adapter alone and the merge are compared on recordings made at the same moment. On the second recording the
+merge gave the first adapter 86 % of the weight.
 
 ## What was measured and left out
 
