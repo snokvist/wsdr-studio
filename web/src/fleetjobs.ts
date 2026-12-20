@@ -26,7 +26,7 @@ export const scanSteps = (low: boolean) => {
 
 // watch: the adapter that shows a transmitter's picture stays on it, and with it (with) the others whose pictures are
 // merged with its; the rest keep their jobs and share their scan steps
-export type Watch = { stream: number; hz: number; with?: number[] };
+export type Watch = { stream: number; hz: number; with: number[] };
 export function assign(all: Adapter[], set: Record<string, Job>, want: Want, watch?: Watch): Map<number, Does> {
   const out = new Map<number, Does>();
   const by = (j: Job) => all.filter((a) => set[a.mac] === j);
@@ -48,7 +48,7 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want, wat
     if (!elrs.length && a) take(a); // (one adapter for both: ELRS has it)
   }
   if (want.analog) scan.push(...free.filter(canScan));
-  const on = new Set(watch ? [watch.stream, ...(watch.with ?? [])] : []);
+  const on = new Set(watch ? [watch.stream, ...watch.with] : []);
   const rest = (l: Adapter[]) => l.filter((a) => !on.has(a.stream));
   rest(elrs).forEach((a, i, l) => out.set(a.stream, { job: 'elrs', centres: [l.length === 1 ? 2442e6 : [2422e6, 2462e6, 2442e6][i % 3]] }));
   // The scan: neighbouring steps to each, the low ones to those that do not reach the top

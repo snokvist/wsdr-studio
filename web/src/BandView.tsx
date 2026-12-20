@@ -532,7 +532,7 @@ export function BandView(p: {
   const kept = able.find((x) => x.open && x.mac === eyeMac.current);
   const eye = p.watched === null || (eyeMac.current && !kept) ? undefined : kept && reaches(kept, p.watched) ? kept : watcher(able, p.jobs, p.want, p.watched);
   const watch: Watch | undefined = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched, with: mates(able, p.jobs, p.want, p.watched, eye).map((s) => s.stream) } : undefined;
-  const withKey = watch?.with?.join(',') ?? '';
+  const withKey = watch?.with.join(',') ?? '';
   useEffect(() => {
     eyeMac.current = eye?.mac ?? '';
     if (p.watched === null || eye) return;
@@ -543,46 +543,47 @@ export function BandView(p: {
   const tapSink = useRef<((f: TapFrame) => void) | null>(null);
   const tapFrames = useCallback((s: ((f: TapFrame) => void) | null) => void (tapSink.current = s), []);
   const closePicture = useCallback(() => p.setWatched(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A tap on one adapter: its watch id once the hub answers; stop() ends it, also one still asked for
+  const openTap = (stream: number, freq: number, params: Record<string, unknown>, failed: (e: Error) => void) => {
+    let id = -1, over = false;
+    const end = () => void p.hub.request('tap', { stream, kind: 'video', freq: 0, watch: id }).catch(() => {}); // (gone with the adapter: fine)
+    p.hub.request('tap', { stream, kind: 'video', freq, params }).then((r: { watch?: number }) => {
+      id = r.watch ?? 0;
+      if (over) end();
+    }, (e: Error) => void (over || failed(e)));
+    return { id: () => id, stop: () => void ((over = true), id >= 0 && end()) };
+  };
+  // The picture: the watcher's, merged with the others' (src/video.h: the same key; it alone sends the picture)
+  const mergeKey = watch ? `${watch.stream}:${watch.hz}` : '';
   useEffect(() => {
     if (!watch) return;
-    const { stream, hz: freq } = watch, others = watch.with ?? [];
-    let id = -1, over = false;
-    const stop = () => void p.hub.request('tap', { stream, kind: 'video', freq: 0, watch: id }).catch(() => {}); // (gone with the adapter: fine)
-    // Merged: the others' pictures go into the watcher's (src/video.h), which alone sends one; they send none
-    const merge = others.length ? `${stream}:${freq}` : '';
-    const theirs = others.map((s) => {
-      const t = { stream: s, id: -1 };
-      p.hub.request('tap', { stream: s, kind: 'video', freq, params: { merge } }).then((r: { watch?: number }) => {
-        t.id = r.watch ?? 0;
-        if (over) void p.hub.request('tap', { stream: s, kind: 'video', freq: 0, watch: t.id }).catch(() => {});
-      }, () => {}); // (one that cannot is left out: the picture goes on without it)
-      return t;
+    const { stream, hz: freq } = watch;
+    const tap = openTap(stream, freq, { merge: mergeKey, lead: true }, (e) => {
+      setNote(`picture: ${e.message}`);
+      p.setWatched(null);
     });
     const off = p.hub.subscribe({
       slot: stream,
-      tap: (f) => void (f.watch === id && tapSink.current?.(f)),
+      tap: (f) => void (f.watch === tap.id() && tapSink.current?.(f)),
       event: (e) => {
+        const id = tap.id();
         if (e.type !== 'tap' || id < 0) return;
         if (e.watch > id || (e.watch === id && !e.on && e.state !== 'error')) p.setWatched(null); // (another window's now, or stopped there)
         else if (e.watch === id) setTapStatus(e);
       },
     });
-    p.hub.request('tap', { stream, kind: 'video', freq, ...(merge ? { params: { merge, lead: true } } : {}) }).then((r: { watch?: number }) => {
-      id = r.watch ?? 0;
-      if (over) stop();
-    }, (e: Error) => {
-      if (over) return;
-      setNote(`picture: ${e.message}`);
-      p.setWatched(null);
-    });
     return () => {
-      over = true;
       off();
       setTapStatus(null);
-      if (id >= 0) stop();
-      for (const t of theirs) if (t.id >= 0) void p.hub.request('tap', { stream: t.stream, kind: 'video', freq: 0, watch: t.id }).catch(() => {});
+      tap.stop();
     };
-  }, [p.hub, watch?.stream, watch?.hz, withKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.hub, watch?.stream, watch?.hz]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The others, opened and closed as they join and leave without touching the watcher's (one that cannot is left out)
+  useEffect(() => {
+    if (!watch?.with.length) return;
+    const taps = watch.with.map((s) => openTap(s, watch.hz, { merge: mergeKey }, () => {}));
+    return () => taps.forEach((t) => t.stop());
+  }, [p.hub, mergeKey, withKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const does = assign(able, p.jobs, p.want, watch);
   const steps = (s: Station) => {
     const d = does.get(s.stream);

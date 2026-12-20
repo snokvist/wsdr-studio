@@ -115,7 +115,6 @@ public:
     for (int i = 0; i < kMost; i++)
       if (!_used[i]) {
         _used[i] = true;
-        _sum[i] = _count[i] = 0;
         if (lead)
           _lead = lead;
         return i;
@@ -137,25 +136,16 @@ public:
     }
     _merge.field(i, f, q);
   }
-  // Place i's mean share of the merged fields since it last asked, and how many places gave to them; -1: none merged
+  // Place i's share of the last merged field, and how many places gave to it; -1: none merged yet
   std::pair<double, int> share(int i) {
     std::lock_guard<std::mutex> l(_m);
-    const double s = _count[i] ? _sum[i] / _count[i] : -1;
-    _sum[i] = _count[i] = 0;
-    return {s, _givers};
+    const auto sh = _merge.shares();
+    return {_merged ? sh[i] : -1, static_cast<int>(std::count_if(sh.begin(), sh.end(), [](float x) { return x > 0; }))};
   }
 
 private:
   void out(const kp::Frame &f) {
-    const auto sh = _merge.shares();
-    _givers = 0;
-    for (int i = 0; i < kMost; i++) {
-      _givers += sh[i] > 0;
-      if (_used[i]) {
-        _sum[i] += sh[i];
-        _count[i]++;
-      }
-    }
+    _merged = true;
     if (_lead)
       (*_lead)(encode_video(f, _seq++, now_s(), _lock, _colour));
   }
@@ -163,9 +153,7 @@ private:
   std::mutex _m;
   kp::FieldMerge _merge; // (its sink: out(), under _m)
   const BinarySink *_lead = nullptr;
-  bool _used[kMost] = {};
-  double _sum[kMost] = {};
-  int _count[kMost] = {}, _givers = 0;
+  bool _used[kMost] = {}, _merged = false;
   uint32_t _seq = 0;
   float _lock = 0;
   bool _colour = false;
@@ -235,7 +223,7 @@ public:
       const kp::Combiner::Stats c = _comb->take_stats();
       j["antennas"] = {{"a", c.snr_a_db}, {"b", c.snr_b_db}};
     }
-    if (_group) { // its share of the merged picture, and of how many adapters that was
+    if (_group) { // its share of the last merged field, and of how many adapters that was
       const auto [share, of] = _group->share(_place);
       if (share >= 0)
         j["merge"] = {{"share", share}, {"of", of}};

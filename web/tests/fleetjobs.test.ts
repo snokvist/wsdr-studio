@@ -54,7 +54,7 @@ test('what the switches say', () => {
 test('watching: the adapter that scans stays on the transmitter, the others keep their jobs and take its steps', () => {
   const w = (all: Adapter[], s: string, hz: number, set: Record<string, Job> = {}) => {
     const a = watcher(all, set, want(s), hz);
-    return a ? [...assign(all, set, want(s), { stream: a.stream, hz })].map(([n, d]) => `${n}:${d.job}${'centres' in d ? ` ${d.centres[0] / 1e6}${d.centres.length > 1 ? `-${d.centres.at(-1)! / 1e6}` : ''}` : ''}`).join(' ') : 'none';
+    return a ? [...assign(all, set, want(s), { stream: a.stream, hz, with: [] })].map(([n, d]) => `${n}:${d.job}${'centres' in d ? ` ${d.centres[0] / 1e6}${d.centres.length > 1 ? `-${d.centres.at(-1)! / 1e6}` : ''}` : ''}`).join(' ') : 'none';
   };
   assert.equal(w([bu(2), bu(3), mt(16)], 'ea', 5806e6), '2:elrs 2462 3:watch 5805 16:elrs 2422');
   assert.equal(w([bu(2), bu(3), mt(16)], 'a', 5806e6), '2:watch 5805 3:analog 5820-5945 16:analog 5645-5795');

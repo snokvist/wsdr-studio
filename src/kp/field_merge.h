@@ -13,10 +13,11 @@
 // sync pulse, and the fields go by their capture time, which the adapters' streams carry on one clock.
 //
 // The decoders' fields come in, each with its LineTimes and its rows' noise over carrier, in any order between
-// the adapters. A field is merged with the other adapters' fields of the same moment (capture times within
-// kMatch): once each adapter that is giving fields has given its own, or once a later field has come from any of
-// them (one that fell behind or lost the signal is not waited for). An adapter whose decoder gives a picture of
-// another size (another standard, or not locked yet) is left out of that field.
+// the adapters and as late as their threads are. A field is merged with the other adapters' fields of the same
+// moment (capture times within kMatch), and the merged fields go out in time order, each once every adapter that is
+// giving fields has given its own of that moment or one after it (one that stopped giving fields, kAlive, is not
+// waited for). A field that comes after its moment went out is left out. An adapter whose decoder gives a picture of
+// another size (another standard) is left out of that field.
 //
 // Whole fields only: low latency strips (PictureOpts::strips) are not merged.
 #pragma once
@@ -30,20 +31,17 @@ namespace kp {
 
 class FieldMerge {
 public:
-  enum class Mode : uint8_t {
-    select,  // each row from the adapter whose row was cleanest
-    mean,    // each row the mean of the adapters', weighted by 1 / (N / S)^2
-  };
-  // Fields within this of each other (s) are of the same moment: well under a field apart (NTSC 16.7 ms).
-  static constexpr double kMatch = 4e-3;
+  // Fields within this of each other (s) are of the same moment: a third of a field (NTSC 16.7 ms). Two RTL8812BUs'
+  // fields of the same moment were 11 us apart on average, 24 at most.
+  static constexpr double kMatch = 6e-3;
   // A row's noise over carrier is taken as no less than this for its weight, so one near-perfect row does not take
   // all of it: 1 / 0.01^2 against a row of 1 (a carrier at the noise's level) is 10000:1.
   static constexpr float kFloor = 0.01f;
 
-  FieldMerge(int sources, FrameSink sink, Mode mode = Mode::mean);
-  void set_mode(Mode m) { _mode = m; }
+  FieldMerge(int sources, FrameSink sink);
   // A finished field of adapter `source`, with its rows' noise over carrier (LineQuality::rows), q[0, f.height).
-  // The merged picture goes to the sink, on this thread.
+  // Merged pictures go to the sink, on this thread: each row the mean of the adapters' rows, weighted by
+  // 1 / (N / S)^2.
   void field(int source, const Frame &f, std::span<const float> q);
   // How much of the last merged picture each adapter gave: its share of the weight over all rows, [0, 1].
   std::span<const float> shares() const { return _shares; }
@@ -59,15 +57,15 @@ private:
     int width = 0, height = 0;
     std::vector<Part> parts;   // one per adapter
   };
-  void emit(Pending &p);
-  bool waiting_for(const Pending &p) const;
+  void emit(const Pending &p);
+  bool ready(const Pending &p) const;
 
-  Mode _mode;
   FrameSink _sink;
   int _n;
-  std::vector<Pending> _pending;  // oldest first, at most a few
+  std::vector<Pending> _pending;  // oldest first
   std::vector<Pending> _spare;    // merged ones, their storage to use again
   std::vector<double> _last;      // the capture time of each adapter's last field (0: none yet)
+  double _sent = 0;               // ... and of the last moment that went out
   std::vector<uint8_t> _out;
   std::vector<float> _shares, _w;
   std::vector<uint16_t> _wq, _acc;

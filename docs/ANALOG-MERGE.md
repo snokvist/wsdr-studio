@@ -10,25 +10,25 @@ ELRS and spectrum adapters keep their jobs.
 - **When each line was taken.** Every bank carries its capture time on the system clock (`BankMeta::t_utc`), so
   two adapters of one PC share a clock. The video tap now gives the decoder that time (`FrontEnd::decode`), and each
   field comes out with its `LineTimes`. Two adapters' fields of the same moment are 11 µs apart on average and 24 µs
-  at most; the merge takes fields within 4 ms of each other as the same moment.
+  at most; the merge takes fields within 6 ms of each other (a third of a field) as the same moment.
 - **How clean each line is** (`src/kp/line_quality.*`). The noise over the carrier (N/S) of the IQ each line was
   made of, by M2M4: an FM carrier has a constant envelope and noise has not, so the 2nd and 4th moments of the samples
   tell them apart. The moments are kept per 6.4 µs block with the block's capture time, and a field's rows are placed
-  in time by its `LineTimes`. Samples that never arrived (a dropped bank) make a line unknown, which reads as very noisy.
-  The meter costs 1.2–1.7 % of a core at 40 MS/s.
+  in time by its `LineTimes`. A line over samples that never arrived (a dropped bank: the decoder does not draw it and
+  its row keeps the picture before's) is unknown, which reads as very noisy. The meter costs 1.2–1.7 % of a core at
+  40 MS/s.
 - **The merge** (`src/kp/field_merge.*`). For each row, the weighted mean of the adapters' rows, each weighted by
   1 / (N/S)², with N/S no lower than 0.01 for its weight. It works in 16-bit fixed point on the decoder's RGBX picture
-  before Studio turns it into Y, U and V (RGB is a fixed matrix of Y, U and V, so the mean is the same picture). A field
-  waits for the other adapters' fields of its moment, but not for an adapter that has given nothing for 0.1 s, and not
-  past the next field from any adapter. An adapter whose picture has another size (another standard) is left out of that
-  field. The merge costs 0.44 ms a field with two adapters and 0.79 ms with four.
-- **In Studio** (`src/video.cpp`). Video taps whose params carry the same `"merge"` key give their fields to one merge.
-  The one with `"lead"` sends the merged fields, and the others send none. A decoder still searching gives nothing but
-  the lead's fields. Each tap's status gives its share of the merged picture (`"merge": {"share", "of"}`), and the video
-  panel shows it. The page's Watch opens the lead on the adapter it picked, as before, and the others with the same key.
+  before Studio turns it into Y, U and V (RGB is a fixed matrix of Y, U and V, so the mean is the same picture). The
+  merged fields go out in time order, each once every adapter has given its field of that moment or one after it, so an
+  adapter whose decoder runs behind is waited for; one that has given nothing for 0.1 s is not. A field that comes after
+  its moment went out, or of another size (another standard), is left out. The merge costs 0.44 ms a field with two
+  adapters and 0.79 ms with four.
+- **In Studio** (`src/video.cpp`, `src/video.h`). Fleet's Watch opens the picture's adapter as the lead of a merge and
+  the others with the same key; they come and go without the lead's picture starting again. A decoder still searching
+  gives nothing to it. The video panel shows how many adapters were merged and this one's share.
 
-`src/kp/` is written to fpvDROID's conventions and uses only its decoder's headers, so it can be offered upstream
-as it is (`src/kp/README.md`).
+`src/kp/` is written to be offered to fpvDROID as it is (`src/kp/README.md`).
 
 ## What it gives
 
@@ -37,7 +37,7 @@ Measured offline on a real 40 MS/s recording of a PAL camera at 5806 MHz. Each s
 clean recording's decode. PSNR is of Y, in dB, higher is better. Sparkles are pixels off by more than a quarter of
 black to white, per field.
 
-| Adapters | Signal | One adapter | Cleanest field | `select` (cleanest row) | `mean` (this) | Sparkles: one → `mean` |
+| Adapters | Signal | One adapter | Cleanest field | Cleanest row | Weighted mean (this) | Sparkles: one → mean |
 |---|---|---|---|---|---|---|
 | 2 | steady, 6 dB CNR | 26.3 | 26.3 | 26.3 | **29.0** | 60 → 15 |
 | 2 | steady, 10 dB | 30.0 | 30.0 | 30.0 | **32.7** | 26 → 7 |
@@ -56,7 +56,7 @@ are equally good. In fading the mean is 0.7 to 2.3 dB better than choosing.
 Two real adapters recorded at the same moment (two RTL8812BUs, both antennas each, joined as Studio joins them).
 The score is the noise in the still parts of the picture, in grey levels, lower is better:
 
-| Signal | Adapter 1 | Adapter 2 | `select` | `mean` |
+| Signal | Adapter 1 | Adapter 2 | Cleanest row | Weighted mean |
 |---|---|---|---|---|
 | as received | 4.82 | 4.56 | 4.31 | **3.62** |
 | 12 dB of noise added | 6.06 | 6.17 | 5.94 | **4.64** |
@@ -76,13 +76,11 @@ The score is the noise in the still parts of the picture, in grey levels, lower 
 - **The antennas' lag.** Antenna B is 0.77 samples off A on both adapters, and the combiner turns only whole samples.
   Moving B by the fraction first changed nothing (±0.1 grey level).
 
-## The antenna combiner (fpvDROID's, not changed here)
+## fpvDROID's antenna combiner (not changed here)
 
 At strong signal one antenna alone can give a cleaner picture than both joined (4.15 against 4.70 grey levels on one
-adapter). fpvDROID's combiner weights each antenna by its M2M4 estimate, and on that adapter M2M4 rated the noisier
-antenna (B) the cleaner one, so `Best` mode even picked B. Probably the channel fades across the carrier's swing on
-antenna A, and M2M4 takes the envelope's ripple for noise. Worth raising with fpvDROID. Not changed here: the vendored
-decoder stays as upstream has it.
+adapter): the combiner weights each antenna by M2M4, which rated the noisier antenna the cleaner one there (above), so
+its `Best` mode even picked it. Worth raising with fpvDROID.
 
 ## Not done yet
 

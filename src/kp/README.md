@@ -9,7 +9,7 @@ those two include lines back to `"video.h"` and `"m2m4.h"`.
 - `line_quality.*`: how clean each row of a picture came out, from the IQ the decoder was given (M2M4 over the
   line's samples, placed by the field's `LineTimes`).
 - `field_merge.*`: one picture from several adapters' decoders on the same channel, row by row: the weighted
-  mean of their rows by that quality, or the cleanest row (`select`).
+  mean of their rows by that quality.
 
 CMakeLists.txt builds them with fpvDROID's decoder, with its flags (`-ffast-math`: the quality's inner loop is
 vectorised by it). `docs/ANALOG-MERGE.md` has the measurements behind them.

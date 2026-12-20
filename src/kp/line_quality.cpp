@@ -8,8 +8,8 @@
 
 namespace kp {
 
-LineQuality::LineQuality(double fs, double lag)
-    : _fs(fs), _lag(lag), _len(std::max<size_t>(16, static_cast<size_t>(std::lround(fs * 6.4e-6)))) {
+LineQuality::LineQuality(double fs)
+    : _fs(fs), _len(std::max<size_t>(16, static_cast<size_t>(std::lround(fs * 6.4e-6)))) {
   // 80 ms of blocks: four fields and some, so a field still waiting to be merged finds its lines
   _ring.resize(static_cast<size_t>(std::ceil(0.08 * fs / static_cast<double>(_len))));
 }
@@ -19,11 +19,10 @@ void LineQuality::feed(const std::complex<float> *x, size_t n, double t_end) {
   std::complex<float> mean{};
   for (size_t i = 0; i < n; i++) mean += x[i];
   mean /= static_cast<float>(n);
-  if (!_have) {
+  if (!_have) {  // (the start, or after a hole: a new DC, and the block under way dropped)
     _dc = mean;
     _sum2 = _sum4 = 0;
     _in = 0;
-    _count = 0;  // (a hole: the blocks before it no longer line up with the decoder's)
     _have = true;
   } else {
     _dc += (mean - _dc) * 0.01f;
@@ -43,9 +42,11 @@ void LineQuality::feed(const std::complex<float> *x, size_t n, double t_end) {
     _in += m;
     i += m;
     if (_in == _len) {
-      const double inv = 1.0 / static_cast<double>(_len);
-      _ring[_next] = {t_end - static_cast<double>(n - i) / _fs, static_cast<float>(_sum2 * inv),
-                      static_cast<float>(_sum4 * inv)};
+      const double inv = 1.0 / static_cast<double>(_len), t = t_end - static_cast<double>(n - i) / _fs;
+      if (_count && t <= block(_count - 1).t) _count = 0;  // (the clock stepped back: the blocks before are dropped)
+      _ring[_next] = {t, _c2, _c4};
+      _c2 += _sum2 * inv;
+      _c4 += _sum4 * inv;
       _next = (_next + 1) % _ring.size();
       _count = std::min(_count + 1, _ring.size());
       _sum2 = _sum4 = 0;
@@ -54,21 +55,25 @@ void LineQuality::feed(const std::complex<float> *x, size_t n, double t_end) {
   }
 }
 
-float LineQuality::at(double t0, double t1) const {
-  // The blocks are in time order in the ring: walk back from the newest while they are within reach
-  double m2 = 0, m4 = 0;
-  size_t k = 0;
-  for (size_t j = 0; j < _count; j++) {
-    const Block &b = _ring[(_next + _ring.size() - 1 - j) % _ring.size()];
-    if (b.t < t0) break;
-    if (b.t > t1) continue;
-    m2 += b.m2;
-    m4 += b.m4;
-    k++;
+size_t LineQuality::find(double t) const {
+  size_t lo = 0, hi = _count;
+  while (lo < hi) {
+    const size_t mid = (lo + hi) / 2;
+    if (block(mid).t < t) lo = mid + 1;
+    else hi = mid;
   }
-  if (k == 0 || m2 <= 0) return kNone;
-  m2 /= static_cast<double>(k);
-  m4 /= static_cast<double>(k);
+  return lo;
+}
+
+float LineQuality::at(double t0, double t1) const {
+  // The blocks that ended in [t0, t1], [a, b): the running sums after the last of them less those before the first.
+  // Fewer than 3/4 of the blocks such a stretch holds (samples lost: a line the decoder did not draw, keeping the
+  // picture before's) is not known.
+  const size_t a = find(t0), b = find(std::nextafter(t1, t1 + 1));
+  const double k = static_cast<double>(b - a), whole = (t1 - t0) * _fs / static_cast<double>(_len);
+  if (b <= a || k < 0.75 * whole) return kNone;
+  const double m2 = ((b < _count ? block(b).c2 : _c2) - block(a).c2) / k, m4 = ((b < _count ? block(b).c4 : _c4) - block(a).c4) / k;
+  if (m2 <= 0) return kNone;
   const double s = m2m4_signal(m2, m4);
   if (s <= m2 / kNone) return kNone;
   return static_cast<float>(std::min((m2 - s) / s, static_cast<double>(kNone)));
@@ -87,7 +92,7 @@ void LineQuality::rows(const Frame &f, std::span<float> q) const {
   // (a line-doubled row pair is one line's: both find the same line period, near enough)
   const double span = f.times.t_last - f.times.t_first, step = y1 - y0 > 1 ? span / (y1 - y0 - 1) : 0;
   for (int r = y0; r < y1; r++) {
-    const double t = f.times.t_first + (r - y0) * step - _lag;
+    const double t = f.times.t_first + (r - y0) * step - kLag;
     q[r] = at(t - kLine, t);
   }
 }
