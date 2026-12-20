@@ -2691,7 +2691,15 @@ static void test_planner() {
   CHECK(own_share({{5945e6, 5965e6}}, mt)->centres == std::vector<double>{5955e6}); // 6 GHz ch 1: a stare
   // an MT7921: the MT7922's limits at 5 GHz, nothing above (the 8812BU hears up to 6174 MHz), and it shares with one
   const PlanAdapter m21{4, 40e6, true, true, false, false, true};
-  CHECK(plan(g6, {m21}).empty() && plan({{5945e6, 6170e6}}, {m21}).empty() && plan({{6100e6, 6170e6}}, {{0, 40e6, true, true}, m21}).size() == 1);
+  CHECK(plan(g6, {m21}).empty());
+  CHECK(plan({{5945e6, 6170e6}}, {m21}).empty());
+  CHECK(plan({{6100e6, 6170e6}}, {{0, 40e6, true, true}, m21}).size() == 1);
+  // its own channels at the top of 5 GHz (ch 173, 169 + 173, 173 + 177): 5850 MHz, the highest it tunes
+  for (const auto &[lo, hi] : {std::pair{5855e6, 5875e6}, std::pair{5835e6, 5875e6}, std::pair{5855e6, 5895e6}})
+    for (const auto &a : {mt, m21}) {
+      const auto o = own_share({{lo, hi}}, a);
+      CHECK(o && o->centres == std::vector<double>{5850e6});
+    }
   const auto m5 = plan(g5, {m21});
   CHECK(m5.size() == 1 && m5[0].centres == mt5[0].centres && m5[0].hi == mt5[0].hi);
   const auto both = plan(g5, {{3, 40e6, true, true}, m21});

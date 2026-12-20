@@ -751,7 +751,7 @@ export function BandView(p: {
                 )}
                 {!levelsCompare(cmp.a, cmp.b) && (
                   <span className="amber" title="Each receiver's gain counts from its own lowest gain: at the same setting an MT7922 read 5 to 25 dB lower than an 8812BU, by band and gain (docs/MULTISTATION.md)">
-                    {' · '}an MT7922 or MT7921 and another receiver: levels do not compare
+                    {' · '}a MediaTek card and another receiver: levels do not compare
                   </span>
                 )}
               </>

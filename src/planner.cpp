@@ -199,7 +199,7 @@ std::optional<Assignment> own_share(const Stretches &stretches, const PlanAdapte
   // channels that fit in its span (ch 36 + 40 on 40 MHz): it stares at them, one step at their centre,
   // their guard bands on its span's edges (a share keeps a margin there and would take two steps)
   Assignment &as = v.front();
-  const double lo = stretches.front().first, hi = stretches.back().second, mid = tunable(snap((lo + hi) / 2), as.fs, a.has6);
+  const double lo = stretches.front().first, hi = stretches.back().second, mid = tunable(snap((lo + hi) / 2), as.fs, a.mt);
   if (hi - lo <= as.fs && mid - as.fs / 2 <= lo && mid + as.fs / 2 >= hi)
     as.centres = {mid};
   return as;

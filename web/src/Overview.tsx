@@ -639,7 +639,7 @@ export function Overview() {
       ],
       note: [
         !a || !b ? ''
-          : !levelsCompare(a, b) ? 'An MT7922 or MT7921 and another receiver: their levels do not compare.'
+          : !levelsCompare(a, b) ? 'A MediaTek card and another receiver: their levels do not compare.'
           : `${nameOf(a)} reads ${Math.abs(a.val[k] - b.val[k]).toFixed(1)} dB ${a.val[k] < b.val[k] ? 'below' : 'above'} ${nameOf(b)} here.`,
         g ? `${nameOf(g)} hears${pctOf(g)} of the time (gapped).` : '',
       ].filter(Boolean).join(' '),

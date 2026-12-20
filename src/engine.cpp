@@ -388,7 +388,7 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
     Tap *t = tap(c["kind"].get<std::string>());
     if (!t)
       throw CmdError("bad_request", "no tap of kind " + c["kind"].get<std::string>());
-    const double f = num(c, "freq", 0, max_freq(wsdr::kPidMt7922));
+    const double f = num(c, "freq", 0, max_freq(wsdr::kPidMt7922)); // (the highest of any adapter)
     if (f > 0) {
       const auto r = rx();
       if (!r || !r->is_open())

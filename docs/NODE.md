@@ -89,6 +89,7 @@ A node also lends a MediaTek MT7921 or MT7922 card (PCIe) while it is in SDR mod
 comes from the separate mt-wifi-sdr kernel module: its `tools/sdr-up.sh` takes the host's Wi-Fi and Bluetooth, and the
 node opens the card within seconds. The node never switches the card itself, and SDR mode does not survive a reboot.
 Before `tools/sdr-down.sh`, stop the node (`sudo systemctl stop wsdr-node`): it holds the card open.
+For an MT7921 the hub's studio must be newer than 0.4.0 too: an older one plans frequencies the card does not tune.
 
 ## Kernel drivers
 
