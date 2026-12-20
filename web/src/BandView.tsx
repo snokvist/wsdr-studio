@@ -464,10 +464,10 @@ export function BandView(p: {
       opening.current.delete(stream);
     }
   }
-  async function setFull(x: Station, full: boolean) {
+  async function tell(x: Station, cmd: 'dsp' | 'set', args: Record<string, unknown>) {
     setNote(null);
     try {
-      await ask('dsp', { stream: x.stream, light: !full });
+      await ask(cmd, { stream: x.stream, ...args });
     } catch (e) {
       setNote(`${x.label}: ${(e as Error).message}`);
     }
@@ -871,8 +871,14 @@ export function BandView(p: {
                       ELRS
                     </button>
                   )}
+                  {s.open && s.gainSet && (s.gainSet === 'AGC' || (!planEv.on && !s.sweeping)) && (
+                    <button className={s.gainSet === 'AGC' ? 'on' : ''} aria-pressed={s.gainSet === 'AGC'} onClick={() => tell(s, 'set', { agc: s.gainSet !== 'AGC' })}
+                      title="The adapter sets its gain itself. Off: back to its fixed gain. With AGC on, its levels do not compare with the other adapters'">
+                      AGC
+                    </button>
+                  )}
                   {s.node && s.open && s.light !== undefined && (
-                    <button className={s.light ? '' : 'on'} aria-pressed={!s.light} onClick={() => setFull(s, !!s.light)}
+                    <button className={s.light ? '' : 'on'} aria-pressed={!s.light} onClick={() => tell(s, 'dsp', { light: !s.light })}
                       title="Use every sample for its picture, not an even share of them: short bursts are not missed, for more CPU on the node (until the node restarts)">
                       Full receive
                     </button>
