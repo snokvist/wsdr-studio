@@ -3001,6 +3001,24 @@ static void test_elrs_narrow(double fs, int channels) {
   }
 }
 
+// A strong burst, its samples given from every place within a symbol on
+static void test_elrs_starts() {
+  using namespace studio::elrs;
+  const int ch[4] = {532, 517, 12, 513};
+  uint8_t b[kBytes], r[kBytes];
+  elrs_packet(b, kSticks, ch, 0x85, 0x1234);
+  const Mode &m = *mode_for(250);
+  std::vector<int> syms, back;
+  symbols_from_bytes(b, m, syms);
+  const double fs = 40e6;
+  const auto x = elrs_burst(m, syms, fs, 0, 0.01f, 9, 0.15e-3);
+  Demod d(m, fs);
+  int bad = 0;
+  for (size_t k = 0; k < static_cast<size_t>(m.symbol_s() * fs); k++)
+    bad += !(d.run(x.data() + k, x.size() - k, 0, back, nullptr) && bytes_from_symbols(back.data(), m, r) && !std::memcmp(r, b, kBytes));
+  CHECK(bad == 0);
+}
+
 static void test_elrs_scanner(double fs, double centre, int channels) {
   using namespace studio::elrs;
   const double secs = 0.45;
@@ -3210,6 +3228,7 @@ static const struct {
 } kSteps[] = {
     {"channels", test_channels},
     {"elrs", test_elrs},
+    {"elrs_starts", test_elrs_starts},
     {"elrs_narrow 2.5e6, 2", [] { test_elrs_narrow(2.5e6, 2); }}, // an 8812BU on a slow USB 2 host
     {"elrs_narrow 5e6, 4", [] { test_elrs_narrow(5e6, 4); }},
     {"elrs_narrow 10e6, 10", [] { test_elrs_narrow(10e6, 10); }},

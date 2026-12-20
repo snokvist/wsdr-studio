@@ -90,7 +90,7 @@ struct Packet {
 };
 
 // A whole span's samples to the packets of the ExpressLRS links in it. A short-time spectrum gives the power in
-// each of the band's channels (2400.4 + k MHz, k = 0..79) every 25.6 us; a narrow burst of a rate's length on one
+// each of the band's channels (2400.4 + k MHz, k = 0..79) every 51.2 us; a narrow burst of a rate's length on one
 // channel is demodulated. A seed counts as a link from its third packet (after 7 s without one it starts again):
 // before that, and for a burst that does not decode (not on a 2.5 MHz span: most are on no channel of it), missed()
 // counts. (ExpressLRS 3 with "hybrid" switches: the seed is one per link. With

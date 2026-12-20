@@ -260,12 +260,20 @@ struct Demod::Impl {
   void decimate(const std::complex<float> *x, size_t nx, double f_off) {
     const size_t d1 = static_cast<size_t>(dec1), q1 = nx / d1 + 1; // mix: d1 rows of q1
     mix.resize(d1 * q1);
+    // (the carrier is taken out 256 columns at a time: its turn at the first one, times a table of the turns from there)
     const double step = -2 * kPi * f_off / fs;
-    const std::complex<double> rot(std::cos(step), std::sin(step));
-    std::complex<double> w(1, 0);
-    for (size_t i = 0, col = 0; i < nx; col++)
-      for (size_t row = 0; row < d1 && i < nx; row++, i++, w *= rot)
-        mix[row * q1 + col] = x[i] * std::complex<float>(static_cast<float>(w.real()), static_cast<float>(w.imag()));
+    const auto turn = [&](size_t i) { return std::complex<float>(std::polar(1.0, step * static_cast<double>(i))); };
+    std::complex<float> tab[256];
+    for (size_t j = 0; j < 256; j++)
+      tab[j] = turn(j * d1);
+    for (size_t row = 0; row < d1; row++)
+      for (size_t at = row; at < nx; at += 256 * d1) {
+        const std::complex<float> w = turn(at);
+        std::complex<float> *to = &mix[row * q1 + at / d1];
+        const size_t cols = std::min<size_t>(256, (nx - at + d1 - 1) / d1);
+        for (size_t j = 0; j < cols; j++)
+          to[j] = x[at + j * d1] * (tab[j] * w);
+      }
     // y1[i] = sum over k of mix[d1 * i + k] * h1[k]
     const size_t l1 = h1.size(), n1 = nx >= l1 ? (nx - l1) / d1 + 1 : 0, q2 = n1 / 40 + 1; // y1: 40 rows of q2
     y1.resize(40 * q2);
@@ -316,7 +324,8 @@ struct Demod::Impl {
     double best = -1, sum = 0;
     int where = 0;
     for (int i = 0; i < nfft / 2; i++) { // the tone or its copy one bandwidth away: the two halves together
-      const double a = std::hypot(out[i][0], out[i][1]) + std::hypot(out[i + nfft / 2][0], out[i + nfft / 2][1]);
+      const float *u = out[i], *v = out[i + nfft / 2];
+      const double a = std::sqrt(u[0] * u[0] + u[1] * u[1]) + std::sqrt(v[0] * v[0] + v[1] * v[1]);
       sum += a;
       if (a > best)
         best = a, where = i;
@@ -428,7 +437,7 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
       return false;
     if (std::abs(a) < 1.5 && std::abs(b - 8) < 1.5)
       start += d.win;
-    else if (std::abs(a - 16) < 1.5)
+    else if (std::abs(a - 15) < 3) // (16, or down to 14: the mean then has the sync word's first symbol in it)
       start -= d.win;
     else
       return false;
@@ -458,7 +467,9 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
 // ---- a span to packets ------------------------------------------------------------------------------------------
 namespace {
 constexpr size_t kRing = 1u << 20; // samples kept: 13 ms at 80 MS/s (the longest burst is 10.8)
-constexpr int kBridge = 3;         // blocks a burst may dip for (77 us)
+constexpr int kEvery = 2;          // every 2nd block is looked at: half the work, and a packet still has 65 or more of
+                                   // them (kBridge, the floor's steps and the blocks before a burst are set for this)
+constexpr int kBridge = 5;         // blocks a burst may dip for (128 us)
 constexpr float kOver = 8;         // a channel is on from 9 dB over its floor ...
 constexpr float kNarrow = 4;       // ... and 6 dB over the channels 2 MHz away
 } // namespace
@@ -467,7 +478,7 @@ struct Scanner::Impl {
   double fs = 0, centre = 0;
   int blk = 0; // samples a block (25.6 us)
   std::vector<std::complex<float>> ring;
-  uint64_t fed = 0, blocks = 0; // samples fed; blocks done (block b is samples [b * blk, (b + 1) * blk))
+  uint64_t fed = 0, blocks = 0; // samples fed; the next block to look at (block b is samples [b * blk, (b + 1) * blk))
   double t_end = 0, utc_end = 0;
   std::vector<float> win;
   fftwf_complex *in = nullptr, *out = nullptr;
@@ -589,7 +600,7 @@ void Scanner::feed(const std::complex<float> *x, size_t n, double t_end, double 
   }
   while ((d.blocks + 1) * static_cast<uint64_t>(d.blk) <= d.fed) {
     d.block(out);
-    d.blocks++;
+    d.blocks += kEvery;
   }
 }
 
@@ -617,7 +628,7 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
     if (c.floor <= 0)
       c.floor = p;
     else
-      c.floor *= p > c.floor ? 1.0004f : 0.9984f;
+      c.floor *= p > c.floor ? 1.0008f : 0.9968f;
   }
   const size_t n = ch.size();
   for (size_t i = 0; i < n; i++) {
@@ -670,8 +681,8 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     const Mode &m = kModes[mi];
     if (std::abs(dur - m.burst_s()) > 0.12 * m.burst_s())
       continue;
-    // the burst with two blocks before it and what has come since (kBridge blocks)
-    const uint64_t s0 = c.first >= 2 ? (c.first - 2) * static_cast<uint64_t>(blk) : 0, s1 = (blocks + 1) * static_cast<uint64_t>(blk);
+    // the burst with four blocks before it (it may have begun in one not looked at) and what has come since
+    const uint64_t s0 = c.first >= 4 ? (c.first - 4) * static_cast<uint64_t>(blk) : 0, s1 = (blocks + 1) * static_cast<uint64_t>(blk);
     if (fed - s0 > kRing)
       break;
     const size_t len = static_cast<size_t>(s1 - s0), from = static_cast<size_t>(s0 % kRing);
@@ -685,7 +696,7 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     }
     Demod::Info info;
     Packet pk;
-    const double p = c.sum / static_cast<double>(nblk);
+    const double p = c.sum / static_cast<double>((c.last - c.first) / kEvery + 1);
     const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
     done.push_back({c.first, c.last, p, mi, ok});
     if (!ok)
