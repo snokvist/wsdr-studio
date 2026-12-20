@@ -505,8 +505,8 @@ export function BandView(p: {
     const key = JSON.stringify([views, planEv.on]);
     if (key !== told.current) {
       told.current = key;
-      const tune = (hz: number) => views.forEach((v, i) => // (40 MHz each: rate_sel 1, as a plan's share)
-        void ask('set', { stream: v.stream, freq: hz + (i % 2) * 40e6, rate_sel: 1, wide: true, allow_gapped: false }).catch((e: Error) => setNote(`tune: ${e.message}`)));
+      const tune = (hz: number) => views.forEach((v, i) => // (rate_sel 1: 40 MHz, or the adapter's widest span without gaps)
+        void ask('set', { stream: v.stream, freq: hz + [0, 40e6, 20e6][i % 3], rate_sel: 1, wide: true, allow_gapped: false }).catch((e: Error) => setNote(`tune: ${e.message}`)));
       p.setListen({ views, tune: planEv.on ? undefined : tune });
     }
     for (const s of stations) {

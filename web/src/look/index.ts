@@ -19,7 +19,8 @@ export type LookView = {
 };
 
 // The Fleet's adapters that are searched (BandView knows them). tune (none while a plan runs) spreads them over the
-// band: the first to hz, the next to where its span ends, the third to hz again, and so on.
+// band: the first to hz, the next to where its span ends, the third between them, where both are weak, the
+// fourth to hz again.
 export type Listen = { views: LookView[]; tune?: (hz: number) => void };
 
 // What a family's panel gets: the views shown (A; A and B in the two-view modes), whether they are Extend's

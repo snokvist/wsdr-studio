@@ -4,6 +4,7 @@
 // that is not searched) or that it is searching. The figures are the store's (elrs.ts), read a few times a second,
 // the sticks as their packets come.
 import { Fragment, useEffect, useId, useState } from 'react';
+import { EDGE } from '../fleetdata';
 import { SLOT_NAME, mhz, searched, spanLabel } from '../util';
 import { LINK_COLOUR, type ElrsLink, type ElrsStore } from './elrs';
 import type { LookPanelProps, LookView } from './index';
@@ -108,9 +109,10 @@ export function ElrsPanel(p: LookPanelProps) {
   const out = cells.flatMap((inside, k) => (inside ? [] : [(2400.4 + k).toFixed(1)]));
   const outside = out.length && out.length <= 4 ? ` Outside ${heard.length > 1 ? 'them' : 'it'}: ${out.join(' and ')} MHz.` : '';
   // the Fleet's: there is no sidebar for its adapters, so the panel tunes them, over as much of the band as they
-  // have, or when one is where it hears nothing
-  const spread = p.fleet && p.tune && open.length && (covered < (p.extend ? 78 : 40) || heard.length < open.length) ? (
-    <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>{p.extend ? 'Tune them to 2422 and 2462 MHz' : 'Tune it to 2442 MHz'}</button>
+  // have, or when one is where it hears nothing; with three, also when all are weak in the middle (at their spans' edges)
+  const three = p.fleet && open.length > 2;
+  const spread = p.fleet && p.tune && open.length && (covered < (p.extend ? 78 : 40) || heard.length < open.length || (three && !heard.some((v) => Math.abs(v.centre - 2442e6) < EDGE * v.fs))) ? (
+    <button onClick={() => p.tune?.(p.extend ? 2422e6 : 2442e6)}>{three ? 'Tune them to 2422, 2442 and 2462 MHz' : p.extend ? 'Tune them to 2422 and 2462 MHz' : 'Tune it to 2442 MHz'}</button>
   ) : null;
   const [dot, state] = links.length
     ? links.every((l) => l.lost) ? (heard.length ? ['dot warn', 'no packets'] : ['dot', open.length ? 'not listening' : 'stopped']) : ['dot ok', `${links.length} link${links.length > 1 ? 's' : ''}`]
