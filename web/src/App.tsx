@@ -17,6 +17,9 @@ import { BandView, PairBar, type FleetKeys, type Pairing } from './BandView';
 import { survey, type Survey } from './survey';
 import { NumField, Seg } from './ui';
 import { ElrsStore, seedOfPhrase } from './look/elrs';
+import type { Job, Want } from './fleetjobs';
+import { AnalogStore } from './look/analog';
+import { FleetPanel } from './look/FleetPanel';
 import { LOOKS, lookIn, type Listen } from './look/index';
 import type { Look } from './protocol';
 import {
@@ -35,8 +38,7 @@ const KEYS: [string, string, Mode[]][] = [
   ['Enter', 'go to the frequency field', VIEWS],
   ['Space', 'Start / Stop', VIEWS],
   ['Space', 'start / stop the sweep', ['map']],
-  ['Space', 'start / stop the plan', ['band']],
-  ['Esc', 'close the plan settings; else stop pairing (a node asking: Esc in its bar refuses)', ['band']],
+  ['Esc', 'close the sweep’s channels; else stop pairing (a node asking: Esc in its bar refuses)', ['band']],
   ['Ctrl+R', 'Record / end the recording', VIEWS],
   ['L', 'link the frequencies of A and B', TWO],
   ['X', 'switch Extend ↔ Compare', TWO],
@@ -51,7 +53,7 @@ const MODES: [Mode, string, string][] = [
   ['panorama', 'Extend', 'B continues where A ends · one stitched picture'],
   ['compare', 'Compare', 'B on A’s frequency and gain · one above the other'],
   ['map', 'Sweep', 'One adapter sweeps the band: a heatmap of what each channel had'],
-  ['band', 'Fleet', 'The fleet’s adapters (this PC’s added ones and the nodes’) share the band: as each heard it, merged'],
+  ['band', 'Fleet', 'All adapters at once, this PC’s and the nodes’: they look for what you switch on, or share the band'],
 ];
 
 // The mode bar: "Two views" stands for Extend and Compare (picked beside it; it opens the last one used)
@@ -107,7 +109,7 @@ export default function App() {
   const [drawer, setDrawer] = useState(false);
   const [sbEl, setSbEl] = useState<HTMLDivElement | null>(null);
   const handles = useRef<(StationHandle | null)[]>([null, null]);
-  const fleetKeys = useRef<FleetKeys | null>(null); // Fleet's Space and Esc
+  const fleetKeys = useRef<FleetKeys | null>(null); // Fleet's Esc
   const leaving = useRef(0); // "Stop B" sent (and a few seconds after): B's recording note goes to A
   const [surveyMap] = useState<Survey>(() => new Map()); // grows in place; the ruler redraws it itself
   // networks heard this session (beacons decoded from the samples): BSSID -> name and channel; the
@@ -120,8 +122,9 @@ export default function App() {
   const inMap = mode === 'map';
   const inBand = mode === 'band';
   const sel = inMap ? mapSlot : dual ? selSlot : 0;
-  const look = lookIn(mode, prefs.look); // what is looked for now (the mode may leave the switch's choice out)
-  const [listen, setListen] = useState<Listen | null>(null); // the Fleet's adapters that are searched
+  // what is looked for now (the mode may leave the switch's choice out; the Fleet has its own switches)
+  const look: Look = inBand ? (prefs.fleetLook.elrs ? 'elrs' : 'off') : lookIn(mode, prefs.look);
+  const [listen, setListen] = useState<Listen | null>(null); // what the Fleet's adapters do (for its panel)
   const now = useRef({ mode, locks, views, look, listen });
   const [pairing, setPairing] = useState<Pairing | null>(null); // a node asking to join: PairBar, in every mode
   // Look for ELRS: the links in views A and B's "elrs" events (the panel shows them, the waterfalls mark their
@@ -138,6 +141,30 @@ export default function App() {
   }, [look, elrs]);
   const heardOn = inBand ? listen?.views.map((v) => v.stream).join() ?? '' : null;
   useEffect(() => elrs.clear(), [heardOn, elrs]); // (nor are other adapters')
+  // The Fleet's analog scan: what it found, and its switches
+  const [analog] = useState(() => new AnalogStore());
+  const { fleetLook } = prefs, scans = inBand && fleetLook.analog;
+  useEffect(() => {
+    if (!scans) analog.clear();
+  }, [scans, analog]);
+  const fleetRange: Range = !fleetLook.analog && RANGES[prefs.fleetRange].whole ? '5' : prefs.fleetRange === 'fpvl' && !fleetLook.low ? 'fpv' : prefs.fleetRange;
+  const setWant = (k: keyof Want, on: boolean) => updatePrefs((old) => {
+    const want = { ...old.fleetLook, [k]: on };
+    if (on && k !== 'low' && listen?.either) want[k === 'elrs' ? 'analog' : 'elrs'] = false; // (adapters for one of them only)
+    // a job set by hand goes back to Auto with its switch
+    const fleetJobs = Object.fromEntries(Object.entries(old.fleetJobs).filter(([, j]) => (j !== 'elrs' && j !== 'analog') || want[j]));
+    return { fleetLook: want, fleetJobs, ...(on ? { fleetRange: k === 'elrs' ? '2.4' : k === 'low' ? 'fpvl' : 'fpv' } : {}) };
+  });
+  // one of this PC's off (with its MAC: it may be listed on another bus next time) or, without, back on Auto
+  const setOff = (key: string, mac?: string) => updatePrefs((old) => {
+    const was = mac ?? old.fleetOff[key], { [was]: _, ...jobs } = old.fleetJobs;
+    const fleetOff = Object.fromEntries(Object.entries(old.fleetOff).filter(([k, m]) => k !== key && (mac !== undefined || !was || m !== was))); // (Auto: wherever it was listed)
+    return mac === undefined ? { fleetOff, fleetJobs: jobs } : { fleetOff: { ...fleetOff, [key]: mac }, fleetJobs: mac ? { ...jobs, [mac]: 'off' } : jobs };
+  });
+  const setJob = (mac: string, j: Job | 'auto') => updatePrefs((old) => {
+    const { [mac]: _, ...rest } = old.fleetJobs;
+    return { fleetJobs: j === 'auto' ? rest : { ...rest, [mac]: j }, fleetLook: j === 'elrs' || j === 'analog' ? { ...old.fleetLook, [j]: true } : old.fleetLook };
+  });
 
   useEffect(() => {
     hub.start();
@@ -169,8 +196,9 @@ export default function App() {
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
   }, []);
-  const sidebarShown = narrow ? drawer : prefs.sidebar;
-  const toggleSidebar = () => (narrow ? setDrawer((v) => !v) : updatePrefs({ sidebar: !prefs.sidebar }));
+  const side = inBand ? 'fleetSidebar' : 'sidebar';
+  const sidebarShown = narrow ? drawer : prefs[side];
+  const toggleSidebar = () => (narrow ? setDrawer((v) => !v) : updatePrefs({ [side]: !prefs[side] }));
   // The drawer (narrow windows) is a dialog: focus moves into it, Escape closes it, focus returns.
   const toggleRef = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
@@ -561,9 +589,8 @@ export default function App() {
       if (typing) return; // typing there
       const onButton = !!t.closest('button') && !focusByPointer.current;
       if (inBand) {
-        // the fleet: no view runs, nothing for the keys to tune; Space is the plan's
-        if (k === ' ' && !onButton) fleetKeys.current?.space();
-        else if (k === 'Escape' && !drawerOpen && fleetKeys.current?.esc()) return e.preventDefault(); // (the drawer's Esc is its own)
+        // the fleet: no view runs, nothing for the keys to tune
+        if (k === 'Escape' && !drawerOpen && fleetKeys.current?.esc()) return e.preventDefault(); // (the drawer's Esc is its own)
         else if (k === '?') setHelp((v) => !v);
         else return;
         e.preventDefault();
@@ -639,12 +666,10 @@ export default function App() {
   const lookOff: Partial<Record<Look, string>> =
     inMap
       ? Object.fromEntries(LOOKS.map((l) => [l.id, 'Signals are looked for in Single, Two views and the Fleet, not in the Sweep']))
-      : mode === 'panorama' || inBand
-        ? Object.fromEntries(LOOKS.filter((l) => l.id !== 'off' && l.id !== 'elrs').map((l) => [l.id, inBand
-            ? 'Not in the Fleet: it looks for ELRS only'
-            : 'Not in Extend: its stitched picture marks ELRS only (Single and Compare mark these)']))
+      : mode === 'panorama'
+        ? Object.fromEntries(LOOKS.filter((l) => l.id !== 'off' && l.id !== 'elrs').map((l) => [l.id, 'Not in Extend: its stitched picture marks ELRS only (Single and Compare mark these)']))
         : {};
-  const Dock = LOOKS.find((l) => l.id === look)?.Panel;
+  const Dock = inBand ? undefined : LOOKS.find((l) => l.id === look)?.Panel;
   const selSpan = views[sel];
   const notSearched = !!selSpan && !searched(look, selSpan.fsNow, selSpan.gapped);
 
@@ -685,16 +710,18 @@ export default function App() {
             if (auto && !inBand) fit(m); // the floor depends on it (Fleet fits its own scale; fit() leaves the sweep's alone)
           }}
         />
-        <div className="look-seg" role="group" aria-label="Look for">
-          <span className="muted ctl-lbl">Look for</span>
-          <Seg
-            value={prefs.look}
-            options={LOOKS.map((l) => [l.id, l.label, l.title])}
-            off={lookOff}
-            title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans; ELRS in any without gaps) and marks each on the waterfall"
-            onChange={(l) => updatePrefs({ look: l, fleetEars: prefs.fleetEars?.length ? prefs.fleetEars : null })}
-          />
-        </div>
+        {!inBand && (
+          <div className="look-seg" role="group" aria-label="Look for">
+            <span className="muted ctl-lbl">Look for</span>
+            <Seg
+              value={prefs.look}
+              options={LOOKS.map((l) => [l.id, l.label, l.title])}
+              off={lookOff}
+              title="Finds signals in the samples themselves (continuous 20 and 40 MHz spans; ELRS in any without gaps) and marks each on the waterfall"
+              onChange={(l) => updatePrefs({ look: l })}
+            />
+          </div>
+        )}
         {/* a look that marks on the waterfall, on a span it cannot search: said here (the sidebar may be closed) */}
         {look !== 'off' && !Dock && !lookOff[look] && notSearched ? (
           <span className="hint amber" role="status">
@@ -923,7 +950,7 @@ export default function App() {
                     v && (i === 0 || dual) ? [{ slot: i, lo: v.centre - v.fsNow / 2, hi: v.centre + v.fsNow / 2, locked: v.locked, gapped: v.gapped }] : [],
                   )
             }
-            range={inMap ? mapRange : inBand ? prefs.bandRange : undefined}
+            range={inMap ? mapRange : inBand ? fleetRange : undefined}
             bands={inBand ? ['2.4', '5'] : bandsOf(inMap ? mapDev : selDev)}
             sel={sel}
             compact={mode === 'compare'}
@@ -948,7 +975,7 @@ export default function App() {
                   link={link}
                   selected={sel === i}
                   onSelect={() => setSelSlot(i)}
-                  sidebar={sbEl}
+                  sidebar={inBand ? null : sbEl}
                   linksBox={linksBox}
                   otherSel={dual ? views[i ^ 1]?.selKey ?? null : null}
                   otherOpen={openKey[i ^ 1]}
@@ -957,14 +984,14 @@ export default function App() {
                 />
               ))}
             {inBand && (
-              <BandView hub={hub} pairing={pairing} range={prefs.bandRange} setRange={(r) => updatePrefs({ bandRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
+              <BandView hub={hub} pairing={pairing} range={fleetRange} setRange={(r) => updatePrefs({ fleetRange: r })} wfMode={prefs.wfMode} smooth={prefs.smooth} scale={prefs.scale}
                 setKeys={(k) => void (fleetKeys.current = k)} period={prefs.bandPeriod} setPeriod={(ms) => updatePrefs({ bandPeriod: ms })}
                 plan={prefs.fleetPlan} setPlan={(x) => updatePrefs((old) => ({ fleetPlan: { ...old.fleetPlan, ...x } }))}
                 showAvg={prefs.showAvg} showPeak={prefs.showPeak}
                 toggleTrace={(t) => updatePrefs(t === 'avg' ? { showAvg: !prefs.showAvg } : { showPeak: !prefs.showPeak })}
-                devices={devices} fleetLocal={prefs.fleetLocal}
-                updateFleetLocal={(f) => updatePrefs((old) => ({ fleetLocal: f(old.fleetLocal) }))} look={look} setListen={setListen}
-                ears={prefs.fleetEars} setEars={(x) => updatePrefs({ fleetEars: x })} />
+                devices={devices} off={prefs.fleetOff}
+                setOff={setOff}
+                want={fleetLook} jobs={prefs.fleetJobs} setJob={setJob} setListen={setListen} analog={analog} sidebar={sbEl} />
             )}
             {inMap && (
               <SpectralMap
@@ -1023,17 +1050,21 @@ export default function App() {
             )}
           </div>
         </main>
+        {inBand && (
+          <aside className="dock" aria-label="Look for">
+            <FleetPanel listen={listen} want={fleetLook} setWant={setWant} analog={analog} elrs={elrs} phrase={phrase} setPhrase={setPhrase} />
+          </aside>
+        )}
         {Dock && (
           <aside className="dock" aria-label="What Look for found">
             <Dock
-              views={inBand ? listen?.views ?? [] : views.flatMap((v, i) =>
+              views={views.flatMap((v, i) =>
                 v && (i === 0 || dual)
                   ? [{ slot: i, centre: v.centre, fs: v.fsNow, open: v.open, gapped: v.gapped, bands: bandsOf(devices.find((d) => devKey(d) === v.selKey)) }]
                   : [],
               )}
-              extend={mode === 'panorama' || (inBand && (listen?.views.length ?? 0) > 1)}
-              fleet={inBand}
-              tune={inBand ? listen?.tune : (f) => (views[0]?.locked ? handles.current[0]?.notice(LOCKED) : handles.current[0]?.tune(f))}
+              extend={mode === 'panorama'}
+              tune={(f) => (views[0]?.locked ? handles.current[0]?.notice(LOCKED) : handles.current[0]?.tune(f))}
               elrs={elrs}
               phrase={phrase}
               setPhrase={setPhrase}

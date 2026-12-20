@@ -4,14 +4,18 @@
 // 6 GHz channel numbers (1, 5, 9, ...) repeat 2.4 GHz ones, so inside the app those channels go by the number
 // the 5 GHz formula gives them, 190 higher: 191 is 6 GHz channel 1 (5955 MHz). chName is what is shown.
 
+// A number over 1000 is an analog FPV channel (R1-R8, L1-L8), by its MHz.
+import { FPV_BANDS } from './fpv';
+
 export type Band = '2.4' | '5' | '6';
 export type Channel = { label: string; ch: number; width: 20 | 40; centre: number; band: Band };
 const SIX = 190;
-export const bandOfChan = (ch: number): Band => (ch <= 14 ? '2.4' : ch > SIX ? '6' : '5');
-export const chName = (ch: number) => `${ch > SIX ? ch - SIX : ch}`;
+export const bandOfChan = (ch: number): Band => (ch <= 14 ? '2.4' : ch > 1000 ? '5' : ch > SIX ? '6' : '5');
+const fpvName = new Map(['R', 'L'].flatMap((b) => FPV_BANDS[b].map((f, i) => [f, `${b}${i + 1}`])));
+export const chName = (ch: number) => fpvName.get(ch) ?? `${ch > SIX ? ch - SIX : ch}`;
 
 // a channel's centre frequency (Hz)
-export const centre = (ch: number) => (ch <= 14 ? (ch === 14 ? 2484 : 2407 + 5 * ch) : 5000 + 5 * ch) * 1e6;
+export const centre = (ch: number) => (ch > 1000 ? ch : ch <= 14 ? (ch === 14 ? 2484 : 2407 + 5 * ch) : 5000 + 5 * ch) * 1e6;
 const mhz = centre;
 
 const five20 = [

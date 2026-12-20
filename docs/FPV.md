@@ -38,7 +38,8 @@ drone's video transmitter yet**: that is the first open item (below).
 
 ## The "analog video" mark (implemented)
 
-With **Look for** on All or Analog (Single and Compare, continuous 20 and 40 MHz spans), the signal finder
+With **Look for** on All or Analog (Single and Compare, continuous 20 and 40 MHz spans), or **Analog video** on in
+Fleet (its adapters scan for it: docs/MULTISTATION.md), the signal finder
 (`src/signals.cpp`, `Finder::video`) looks for analog video once its warm-up ends (~13 ms after a start
 or retune). It then looks once per 200 ms window, at a pseudo-random point within the following 20 ms
 (a field), so successive looks fall on different parts of the picture. It also looks at once when five

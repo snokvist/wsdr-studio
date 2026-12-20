@@ -10,7 +10,7 @@
 // within their calibration (not done: a few dB between units). With AGC on the gain is unknown and stays in.
 import type { Band } from './channels';
 import type { Look, Rate, Row } from './protocol';
-import { chipNotchHalf, jaguar3, mtCard, rateOf } from './util';
+import { chipNotchHalf, jaguar3, mtCard, rateOf, tuneTop } from './util';
 
 export const COLOURS = ['#e6b450', '#59c2ff', '#aad94c', '#f07178', '#d2a6ff', '#95e6cb', '#ffb454', '#ff8f40'];
 export const EDGE = 0.4375; // the share of a step's span each side of its centre that is kept (its edges roll off)
@@ -44,6 +44,7 @@ export type Station = {
   look?: Look; // what its samples are searched for (settings)
   centre: number; // its span's centre now (Hz; 0 unknown)
   widest: number; // its widest span without gaps (Hz; caps)
+  top: number; // the highest centre it tunes of the 5 GHz band (Hz)
   // % of its banks its host had no time for, smoothed over some seconds; and the totals it is made of: the search's
   // (elrs event; undefined: none yet), and at the last status the banks and those lost
   skipped: number; dropped?: number; was: { banks: number; lost: number } | null;
@@ -57,7 +58,7 @@ export function newStation(stream: number, n: number): Station {
     stream, label: `stream ${stream}`, name: `#${stream}`, detail: '', mac: '', key: '', open: false, bands: ['2.4', '5'], mt: 0,
     val: new Float32Array(n).fill(NaN), at: new Float64Array(n), last: 0, sweeping: false, gain: 0,
     rowT: NaN, rowF0: NaN, rowPath: -1, lastWhen: 0, prev: new Float32Array(n).fill(NaN), pk: new Float32Array(n).fill(NaN),
-    run: '', runAt: 0, fs: 0, df: 0, centre: 0, widest: 0, skipped: 0, was: null, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
+    run: '', runAt: 0, fs: 0, df: 0, centre: 0, widest: 0, top: 0, skipped: 0, was: null, gainSet: '', cu: false, usb3: false, shipUs: 0, node: '', detached: false, gapped: false, spanLo: 0, spanHi: 0,
   };
 }
 
@@ -185,6 +186,7 @@ export function stationEvent(s: Station, e: any) {
     if (e.open) { // (closed caps say nothing of the adapter: it keeps these, what it heard is still shown)
       s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
       s.mt = mtCard(e.pid) ? e.pid : 0;
+      s.top = s.mt ? 5850e6 : tuneTop(e.pid); // (the MT7922 goes on at 5925)
       s.cu = jaguar3(e.chip ?? '');
       s.usb3 = !!e.superspeed;
       s.shipUs = e.ship_us ?? 0;
@@ -215,16 +217,6 @@ export function stationEvent(s: Station, e: any) {
   }
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
-
-// An adapter that can be searched in the Fleet (for ELRS, the only look there): one that receives 2.4 GHz
-export const canListen = (s: Station) => s.open && s.bands.includes('2.4');
-// Those that listen, the widest first: the chosen ones (by MAC), or until some are chosen (null) one on each host, as
-// a small board has room for one: not one that sweeps or is on 5 GHz while another could
-export const earsOf = (all: Station[], chosen: string[] | null) => {
-  const can = all.filter((s) => s.mac && canListen(s)).sort((a, b) => b.widest - a.widest || a.stream - b.stream);
-  const best = [...can.filter((s) => !s.sweeping && s.centre < 3.7e9), ...can];
-  return can.filter((s) => (chosen ? chosen.includes(s.mac) : best.find((x) => x.node === s.node) === s));
-};
 
 // The merged value of MHz k: the max over stations heard within the age window (NaN: none), and whose.
 export function mergedFrom(list: Station[], k: number, now: number, win: number): [number, Station | null] {

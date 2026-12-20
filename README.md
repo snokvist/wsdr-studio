@@ -160,11 +160,11 @@ The window needs at least 1280 × 720.
 - **Modes** (top bar): **Single** (one view); **Two views**, with **Extend** (B continues where A
   ends: one spectrum and waterfall across both; views far apart get a broken axis) or **Compare** (B
   on A's frequency and gain, the two stacked, each with the other's trace overlaid; X switches);
-  **Sweep** (one dongle sweeps a range of channels; each sweep is a row of a heatmap); **Fleet** (this
-  PC's dongles added to it and the nodes' share the channels you pick by a plan: Plan ▾ sets the channels,
-  the step time and which dongles take part, with a preview of what it gives; a dongle can also sweep or
-  sit on channels of its own; docs/MULTISTATION.md; other Linux hosts and boards join as nodes with the
-  wsdr-node package: docs/NODE.md). Switching
+  **Sweep** (one dongle sweeps a range of channels; each sweep is a row of a heatmap); **Fleet** (all of
+  this PC's dongles and the nodes' at once, opened and put to work by themselves: switch on **ELRS** or
+  **Analog video** in the panel at the right, or both, and they set themselves up for it; the rest share the
+  channels of a spectrum sweep. Each line under the plots says what a dongle does, and **Job** gives it another, or
+  Off; docs/MULTISTATION.md; other Linux hosts and boards join as nodes with the wsdr-node package: docs/NODE.md). Switching
   mode closes the old one (what the new mode does not show stops; only a recording that would end is
   asked about). Two views need two dongles. Beside the modes: what the colours show (the waterfall,
   the heatmap or Fleet's lanes): max or mean.
@@ -182,8 +182,8 @@ The window needs at least 1280 × 720.
   "Gapped N MHz steps" (8812CU: 40 MHz; 8812BU: 80 MHz) takes fewer, wider steps:
   all of 5 GHz in 11 steps of 80 MHz (~3.2 s a sweep) instead of 21 of 40 MHz (~6 s), but only part
   of each listen is sampled.
-- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans; ELRS on any without gaps, and in Extend and
-  Fleet): what the app searches the samples for. **Off**: nothing. **All**: Wi-Fi frames and the
+- **Look for** (top bar; Single and Compare, 20 and 40 MHz spans; ELRS on any without gaps, and in Extend; the
+  Fleet has switches of its own): what the app searches the samples for. **Off**: nothing. **All**: Wi-Fi frames and the
   other signals below. **Wi-Fi** and **Analog**: that family alone (only it is searched for and
   marked). **ELRS**: ExpressLRS links, with a panel of their own (next item). Not in Sweep. On a span
   that is not searched the top bar says why.

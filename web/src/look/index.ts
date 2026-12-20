@@ -3,10 +3,11 @@
 // "look"), a family at a time or all of them. Each family marks what it finds on the waterfall (display.ts);
 // one may add a panel, docked at the right of the plots, for what it found (ELRS: its links). A new family
 // adds its row here, and its marks and events where ELRS has them.
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import type { Band } from '../channels';
 import type { Look } from '../protocol';
 import type { Mode } from '../util';
+import type { JobState } from '../fleetjobs';
 import type { ElrsStore } from './elrs';
 import { ElrsPanel } from './ElrsPanel';
 
@@ -18,18 +19,18 @@ export type LookView = {
   stream?: number; name?: string; host?: string; sweeping?: boolean; skipped?: number;
 };
 
-// The Fleet's adapters that are searched (BandView knows them). tune (none while a plan runs) spreads them over the
-// band: the first to hz, the next to where its span ends, the third between them, where both are weak, the
-// fourth to hz again.
-export type Listen = { views: LookView[]; tune?: (hz: number) => void };
+// What the Fleet's panel needs to know of its adapters (BandView knows them): those on ELRS, what each switch got, and
+// whether there are adapters for either, not for both.
+export type Listen = { views: LookView[]; elrs: JobState; analog: JobState; either: boolean };
 
 // What a family's panel gets: the views shown (A; A and B in the two-view modes), whether they are Extend's
 // (B continues where A ends), and a way to retune view A. ELRS's own: its links' store, and the user's
 // binding phrase, which App keeps (in memory only) so that it outlives the panel.
 export type LookPanelProps = {
   views: LookView[];
-  extend: boolean;
-  fleet: boolean; // views are the Fleet's adapters that are searched (maybe none), not views A and B
+  extend?: boolean;
+  fleet?: boolean; // views are the Fleet's adapters on ELRS, not views A and B; its panel (FleetPanel.tsx) has the head
+  children?: ReactNode; // ... and puts its analog part under the links
   tune?: (hz: number) => void;
   elrs: ElrsStore;
   phrase: string;
@@ -52,6 +53,6 @@ export const LOOKS: { id: Look; label: string; title: string; Panel?: ComponentT
 ];
 
 // What is looked for in a mode: in Single and Compare what the switch says; in Extend ELRS only (its stitched
-// picture marks nothing else) and in the Fleet too (it has no waterfall to mark); in the Sweep nothing.
+// picture marks nothing else); in the Sweep nothing. (The Fleet has switches of its own: FleetPanel.tsx.)
 export const lookIn = (mode: Mode, look: Look): Look =>
-  mode === 'map' || ((mode === 'band' || mode === 'panorama') && look !== 'elrs') ? 'off' : look;
+  mode === 'map' || mode === 'band' || (mode === 'panorama' && look !== 'elrs') ? 'off' : look;

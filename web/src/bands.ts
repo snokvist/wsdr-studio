@@ -5,9 +5,11 @@
 // receives there, so they get cells too, marked as outside Wi-Fi.
 import type { Device } from './protocol';
 import { centre, chName, six20, type Band } from './channels';
+import { FPV_BANDS } from './fpv';
 import { bandsOf, mtCard, snap, tuneTop } from './util';
 
-export type Range = '2.4' | '5' | 'u12' | 'u2e' | 'u3' | '6';
+// fpv, fpvl: the analog FPV channels (all, and the low band), in the Fleet while it looks for analog video
+export type Range = '2.4' | '5' | 'u12' | 'u2e' | 'u3' | '6' | 'fpv' | 'fpvl';
 // half: a cell's half-width (Hz); out: no Wi-Fi channels (receive only, nothing to join there)
 export type Group = { name: string; chans: number[]; half: number; out?: boolean };
 // A piece of the axis: frequencies f0..f1 drawn over units u0..u1 (one unit = one cell).
@@ -23,13 +25,16 @@ const U3: Group = { name: 'UNII-3', chans: [149, 153, 157, 161, 165], half: 10e6
 const U59: Group = { name: '5.9 GHz', chans: [169, 173, 177], half: 10e6 };
 const U5: Group = { name: 'UNII-5', chans: six20, half: 10e6 };
 // edge: the frequencies the range covers (the radio tunes 2.4 GHz and 5080-6165 MHz, the MT7922 to 6440)
-export const RANGES: Record<Range, { label: string; title: string; groups: Group[]; edge: [number, number] }> = {
+// whole: its edges outside the groups are part of it, as wide as their MHz
+export const RANGES: Record<Range, { label: string; title: string; groups: Group[]; edge: [number, number]; whole?: boolean }> = {
   '2.4': { label: '2.4 GHz', title: 'Channels 1–13 (2400–2483.5 MHz)', groups: [{ name: '', chans: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], half: 2.5e6 }], edge: [2400e6, 2490e6] },
   '5': { label: '5 GHz', title: 'All 5 GHz channels', groups: [U1, U2, OUT, U2E, U3, U59], edge: [5080e6, 5925e6] },
   u12: { label: '36–80', title: 'Channels 36–80: UNII-1, UNII-2 and 68–80 (5150–5410 MHz)', groups: [U1, U2, OUT_LO], edge: [5080e6, 5410e6] },
   u2e: { label: '84–144', title: 'Channels 84–144: 84–96 and UNII-2e (5410–5730 MHz)', groups: [OUT_HI, U2E], edge: [5410e6, 5732.5e6] },
   u3: { label: '149–177', title: 'Channels 149–177: UNII-3 and 5.9 GHz (5735–5895 MHz)', groups: [U3, U59], edge: [5732.5e6, 5925e6] },
   '6': { label: '6 GHz', title: 'Channels 1–93: UNII-5 (5945–6425 MHz)', groups: [U5], edge: [5925e6, 6460e6] },
+  fpv: { label: 'FPV', title: 'Analog FPV channels: 5645–5945 MHz, Raceband marked', groups: [{ name: 'Raceband', chans: [...FPV_BANDS.R], half: 18.5e6 }], edge: [5632e6, 5958e6], whole: true },
+  fpvl: { label: 'FPV low', title: 'Analog FPV channels: the low band, 5362–5621 MHz', groups: [{ name: 'Low band', chans: [...FPV_BANDS.L], half: 18.5e6 }], edge: [5343e6, 5640e6], whole: true },
 };
 // The ranges in the order shown, for an adapter's bands (also: one shown whatever they are)
 export const rangesFor = (bands: Band[], also?: Range): Range[] =>
@@ -43,12 +48,12 @@ const BREAK = 0.6; // units for a gap between groups (or a range edge), whatever
 // The axis of a range: groups at one unit per cell, gaps and edges as short breaks.
 function axis(range: Range): { pieces: Piece[]; units: number } {
   const pieces: Piece[] = [];
-  const { groups, edge } = RANGES[range];
+  const { groups, edge, whole } = RANGES[range], most = whole ? Infinity : BREAK;
   let u = 0, f = edge[0];
   for (const g of groups) {
     const lo = centre(g.chans[0]) - g.half, hi = centre(g.chans[g.chans.length - 1]) + g.half;
     if (lo > f) {
-      const w = Math.min(BREAK, (lo - f) / (2 * g.half));
+      const w = Math.min(most, (lo - f) / (2 * g.half));
       pieces.push({ f0: f, f1: lo, u0: u, u1: u + w });
       u += w;
     }
@@ -57,7 +62,7 @@ function axis(range: Range): { pieces: Piece[]; units: number } {
     f = hi;
   }
   if (edge[1] > f) {
-    const w = Math.min(BREAK, (edge[1] - f) / (2 * groups[groups.length - 1].half));
+    const w = Math.min(most, (edge[1] - f) / (2 * groups[groups.length - 1].half));
     pieces.push({ f0: f, f1: edge[1], u0: u, u1: u + w });
     u += w;
   }
@@ -116,7 +121,7 @@ export const stretchesOf = (range: Range) => stretchesOfChans(chansOf(range));
 export const fitRange = (stretches: [number, number][]): Range | undefined => {
   const lo = stretches[0]?.[0], hi = stretches.at(-1)?.[1];
   if (lo === undefined || hi === undefined) return undefined;
-  return (Object.keys(RANGES) as Range[]).filter((r) => RANGES[r].edge[0] <= lo && RANGES[r].edge[1] >= hi)
+  return (Object.keys(RANGES) as Range[]).filter((r) => !RANGES[r].whole && RANGES[r].edge[0] <= lo && RANGES[r].edge[1] >= hi)
     .sort((x, y) => RANGES[x].edge[1] - RANGES[x].edge[0] - (RANGES[y].edge[1] - RANGES[y].edge[0]))[0];
 };
 // The Spectral Map's steps for a range on this adapter: the widest continuous span it has (gapped 40 MHz
