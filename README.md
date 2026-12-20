@@ -269,8 +269,8 @@ The window needs at least 1280 × 720.
   waterfall holds its newest value until it comes back (a sweep's pass; a node's link pausing a few
   seconds), so its rows are whole. Point at an area for its tools: move
   it up or down, and drag the dividers to size the areas (kept on this PC). While ELRS is looked for, the
-  waterfall's **ELRS** button shows the links heard beside it: sticks, level, share of packets seen, battery,
-  armed or not. Double-click or F: full screen. It changes nothing: the app runs the radios. Its waterfall
+  links heard show beside the waterfall: sticks, level, share of packets seen, battery, armed or not; its
+  **ELRS** button hides them. Double-click or F: full screen. It changes nothing: the app runs the radios. Its waterfall
   starts when the page opens.
   Where an MT7922 and another adapter overlap it says that their levels do not compare.
 - **Keyboard** (? shows the list): ←/→ tune 5 MHz (Shift 20), [ ] span, digits or Enter type a

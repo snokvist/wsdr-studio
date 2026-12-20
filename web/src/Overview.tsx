@@ -12,7 +12,7 @@
 // over an axis of only what runs (ovaxis.ts). Each area can move up or down and the dividers resize
 // them (the tools show while the pointer is over an area); the layout stays on this PC. After 3 s
 // without a move the pointer and the tools hide. Double-click or F: full screen. The screen stays awake
-// while something runs. While ELRS is looked for, the waterfall's ELRS button shows the links heard beside it.
+// while something runs. While ELRS is looked for, the links heard show beside the waterfall (its ELRS button hides them).
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { RANGES } from './bands';
 import { bandOfChan, centre, chName } from './channels';
@@ -46,7 +46,7 @@ const GAP = 0xff130e0b, NONE = 0xff1c1712, EMPTY = 0xff1c1510; // a break, a lan
 
 type AreaId = 'spec' | 'lanes' | 'wf';
 type Layout = { order: AreaId[]; spec: number; lane: number; elrs: boolean }; // sizes in em; the waterfall takes the rest. elrs: the links show
-const LAYOUT: Layout = { order: ['spec', 'lanes', 'wf'], spec: 18, lane: 1.5, elrs: false };
+const LAYOUT: Layout = { order: ['spec', 'lanes', 'wf'], spec: 18, lane: 1.5, elrs: true };
 const SIZE = { spec: [5, 60], lane: [0.8, 4] } as const;
 const STORE = 'wsdr-overview-layout';
 const NAME: Record<AreaId, string> = { spec: 'spectrum', lanes: 'lanes', wf: 'waterfall' };
@@ -59,7 +59,7 @@ function loadLayout(): Layout {
   try {
     const l = JSON.parse(localStorage.getItem(STORE) ?? 'null');
     if (l && Array.isArray(l.order) && l.order.length === 3 && LAYOUT.order.every((k) => l.order.includes(k)))
-      return { order: l.order, spec: clamp(+l.spec || LAYOUT.spec, ...SIZE.spec), lane: clamp(+l.lane || LAYOUT.lane, ...SIZE.lane), elrs: l.elrs === true };
+      return { order: l.order, spec: clamp(+l.spec || LAYOUT.spec, ...SIZE.spec), lane: clamp(+l.lane || LAYOUT.lane, ...SIZE.lane), elrs: l.elrs !== false };
   } catch {
     /* (no storage, or not ours: the default) */
   }
