@@ -22,7 +22,7 @@ const edges = (v: LookView) => `${mhz(lo(v), 0)}–${mhz(hi(v), 0)}`;
 // hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a view's span
 const inSpan = (v: LookView, k: number) => lo(v) <= (2400 + k) * 1e6 && (2400.8 + k) * 1e6 <= hi(v);
 
-// A stick's square (Mode 2: throttle and yaw on the left, pitch and roll on the right)
+// A stick's square
 function Gimbal(p: { x: number; y: number; label: string; what: string }) {
   const at = (v: number) => `calc(7px + (100% - 14px) * ${(v / 1023).toFixed(3)})`;
   return (
@@ -34,6 +34,13 @@ function Gimbal(p: { x: number; y: number; label: string; what: string }) {
     </div>
   );
 }
+// Both sticks from channels 1-4 (Mode 2: throttle and yaw on the left, pitch and roll on the right); the overview shows them too
+export const Sticks = ({ ch: [roll, pitch, throttle, yaw] }: { ch: number[] }) => (
+  <>
+    <Gimbal x={yaw} y={throttle} label={`Left stick: throttle ${throttle}, yaw ${yaw}`} what="throttle · yaw" />
+    <Gimbal x={roll} y={pitch} label={`Right stick: pitch ${pitch}, roll ${roll}`} what="pitch · roll" />
+  </>
+);
 
 const level = (db: number) => (
   <span className="level">
@@ -231,8 +238,7 @@ export function ElrsPanel(p: LookPanelProps) {
             </h3>
             {sel.sticks ? (
               <div className={`gimbals${dim}`}>
-                <Gimbal x={sel.sticks[3]} y={sel.sticks[2]} label={`Left stick: throttle ${sel.sticks[2]}, yaw ${sel.sticks[3]}`} what="throttle · yaw" />
-                <Gimbal x={sel.sticks[0]} y={sel.sticks[1]} label={`Right stick: pitch ${sel.sticks[1]}, roll ${sel.sticks[0]}`} what="pitch · roll" />
+                <Sticks ch={sel.sticks} />
                 <dl>
                   {STICKS.map((name, i) => (
                     <Fragment key={name}>

@@ -12,7 +12,7 @@
 // over an axis of only what runs (ovaxis.ts). Each area can move up or down and the dividers resize
 // them (the tools show while the pointer is over an area); the layout stays on this PC. After 3 s
 // without a move the pointer and the tools hide. Double-click or F: full screen. The screen stays awake
-// while something runs.
+// while something runs. While ELRS is looked for, the waterfall's ELRS button shows the links heard beside it.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { RANGES } from './bands';
 import { bandOfChan, centre, chName } from './channels';
@@ -20,6 +20,8 @@ import { diffPx, fadePx, heatPx } from './colormap';
 import { COLOURS, EDGE, fitScale, ingestRow, levelsCompare, newPass, newStation, stationEvent, trackPass, weakest, type Fit, type Pass, type Station } from './fleetdata';
 import { Client } from './protocol';
 import { Hub, VIEWS } from './hub';
+import { ElrsStore, type ElrsLink } from './look/elrs';
+import { Sticks } from './look/ElrsPanel';
 import { BANDS, WIDE, coverage, gridFor, makeAxis, regrid, sameRanges, type Axis } from './ovaxis';
 import { gappedPct } from './util';
 
@@ -31,6 +33,7 @@ const HEARD_MS = 60_000; // lines and lanes: what was heard within this; the lan
 const PAIR_MS = 10_000; // two adapters compared (shading, difference, readout) only where both heard within this
 const HOLD_MS = 5000; // the waterfall holds an adapter's newest value at least this long (a sweep: longer)
 const IDLE_MS = 3000; // the pointer and the tools hide after this without a move
+const ELRS_GONE = 10; // s: a lost link shows this long
 const STALL_MS = 3000; // an adapter open and no row for this long: "no data for N s"
 const BUSY_TAU_MS = 60_000; // a channel's busy share: over about this long
 const BUSY_DB = 6; // busy: this far over the adapter's floor (its quietest fifth within FLOOR_MHZ each side)
@@ -42,8 +45,8 @@ const mhzOf = (c: number) => centre(c) / 1e6;
 const GAP = 0xff130e0b, NONE = 0xff1c1712, EMPTY = 0xff1c1510; // a break, a lane cell not heard, a waterfall cell not heard
 
 type AreaId = 'spec' | 'lanes' | 'wf';
-type Layout = { order: AreaId[]; spec: number; lane: number }; // sizes in em; the waterfall takes the rest
-const LAYOUT: Layout = { order: ['spec', 'lanes', 'wf'], spec: 18, lane: 1.5 };
+type Layout = { order: AreaId[]; spec: number; lane: number; elrs: boolean }; // sizes in em; the waterfall takes the rest. elrs: the links show
+const LAYOUT: Layout = { order: ['spec', 'lanes', 'wf'], spec: 18, lane: 1.5, elrs: false };
 const SIZE = { spec: [5, 60], lane: [0.8, 4] } as const;
 const STORE = 'wsdr-overview-layout';
 const NAME: Record<AreaId, string> = { spec: 'spectrum', lanes: 'lanes', wf: 'waterfall' };
@@ -56,7 +59,7 @@ function loadLayout(): Layout {
   try {
     const l = JSON.parse(localStorage.getItem(STORE) ?? 'null');
     if (l && Array.isArray(l.order) && l.order.length === 3 && LAYOUT.order.every((k) => l.order.includes(k)))
-      return { order: l.order, spec: clamp(+l.spec || LAYOUT.spec, ...SIZE.spec), lane: clamp(+l.lane || LAYOUT.lane, ...SIZE.lane) };
+      return { order: l.order, spec: clamp(+l.spec || LAYOUT.spec, ...SIZE.spec), lane: clamp(+l.lane || LAYOUT.lane, ...SIZE.lane), elrs: l.elrs === true };
   } catch {
     /* (no storage, or not ours: the default) */
   }
@@ -82,7 +85,32 @@ const perCell = (n: number) => ({
 
 type Lane = { kind: 'all' } | { kind: 'ad'; s: Station } | { kind: 'diff' };
 
+// The ELRS links heard, beside the waterfall: as many as fit
+function Links({ elrs }: { elrs: ElrsStore }) {
+  const [links, setLinks] = useState<ElrsLink[]>([]);
+  useEffect(() => {
+    const id = setInterval(() => setLinks(elrs.links(performance.now())), 250);
+    return () => clearInterval(id);
+  }, [elrs]);
+  return (
+    <div className="ov-links">
+      {links.filter((l) => l.quiet < ELRS_GONE).map((l) => {
+        const state = l.lost ? 'lost' : l.arm === null ? '' : l.arm ? 'armed' : 'disarmed';
+        return (
+          <div key={l.id} role="group" aria-label="ELRS link" className={`ov-link ${state}`}>
+            {l.sticks && <div><Sticks ch={l.sticks} /></div>}
+            <p><span><b>{l.txDb === null ? '–' : minus(Math.round(l.txDb))}</b> dB</span><span><b>{l.seen}</b> %</span></p>
+            {l.tlm.battery && <p className={l.telemetry || l.lost ? '' : 'ov-old'}><span><b>{l.tlm.battery.volts.toFixed(1)}</b> V</span></p>}
+            <p className="ov-arm">{state}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function Overview() {
+  const [elrs] = useState(() => new ElrsStore());
   const st = useRef({
     stations: new Map<number, Station>(),
     colours: new Map<number, string>(), // stream -> its colour (stable: as the Fleet view's)
@@ -215,6 +243,7 @@ export function Overview() {
           // (the app may come back without some: each open one says so again, in its caps)
           for (const s of t.stations.values()) s.open = false;
           t.pass.clear();
+          elrs.clear();
         }
         // (each time the socket comes up: the hub's nodes send rows while someone watches)
         if (up) void h.request('fleet', { watch: true }).catch(() => {});
@@ -227,6 +256,7 @@ export function Overview() {
           t.plan = e.on && Array.isArray(e.assignments) ? e.assignments.map((a: { lo: number; hi: number }) => [a.lo / 1e6, a.hi / 1e6]) : [];
           return;
         }
+        if (e.type === 'elrs') return elrs.add(e.slot, e, performance.now());
         if (typeof e.slot === 'number') stationEvent(station(e.slot), e);
       },
     });
@@ -749,9 +779,11 @@ export function Overview() {
               {sweepMarks.map((s) => (
                 <span key={s.stream} className="ov-sweep" style={{ left: `${ax.X(s.spanLo / 1e6) * 100}%`, width: `${(ax.X(s.spanHi / 1e6) - ax.X(s.spanLo / 1e6)) * 100}%` }} />
               ))}
-              {tools('wf')}
+              {tools('wf', [...t.stations.values()].some((s) => s.open && s.look === 'elrs') && (
+                <button aria-pressed={layout.elrs} onClick={() => setLayout({ ...layout, elrs: !layout.elrs })}>ELRS</button>
+              ))}
             </div>
-            <div className="ov-t"><span>now</span><span>−5 min</span></div>
+            <div className="ov-t"><span>now</span>{layout.elrs && <Links elrs={elrs} />}<span>−5 min</span></div>
           </section>
           <div className="ov-row ov-mhz">
             <span />

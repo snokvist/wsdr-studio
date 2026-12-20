@@ -32,9 +32,10 @@ constexpr size_t kMaxQueuedTap = 4; // a tap's frames (video fields, ~260 KB eac
 constexpr size_t kMaxQueuedText = 1024; // a client this far behind is dropped
 
 // The text a view (/ws/view, no token) gets: the state the overview draws and the answers to its watch
-// commands. Never what the decoders found (wifi, tap, ...: devices' and networks' names and addresses).
+// commands. Of what the decoders find, only the ELRS links: the rest (wifi, tap, ...) carries devices' and
+// networks' names and addresses.
 bool view_may_see(const std::string &text) {
-  static const std::set<std::string> kTypes = {"hello", "caps", "settings", "status", "plan", "ack", "error"};
+  static const std::set<std::string> kTypes = {"hello", "caps", "settings", "status", "plan", "elrs", "ack", "error"};
   const nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
   return j.is_object() && j.contains("type") && j["type"].is_string() && kTypes.count(j["type"].get<std::string>());
 }
