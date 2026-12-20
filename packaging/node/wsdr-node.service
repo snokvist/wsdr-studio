@@ -11,6 +11,8 @@ StartLimitIntervalSec=0
 User=wsdr-node
 SupplementaryGroups=plugdev
 Environment=XDG_CONFIG_HOME=/var/lib/wsdr-node XDG_CACHE_HOME=/var/cache/wsdr-node XDG_RUNTIME_DIR=/run/wsdr-node
+# the receivers collect samples every 1 ms, not at each transfer: far fewer wake-ups (0: at each)
+Environment=WSDR_REST_US=1000
 EnvironmentFile=-/etc/default/wsdr-node
 # (the pair token: plugdev members, such as a board's own app, may start pairing: docs/NODE.md)
 ExecStart=/bin/sh -c 'exec /usr/lib/wsdr-node/wsdr-studiod --node $${WSDR_NODE_HUB:+--node-url $$WSDR_NODE_HUB} --pair-token /run/wsdr-node/pair-token --pair-group plugdev $$WSDR_NODE_ARGS'
