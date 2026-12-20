@@ -141,15 +141,13 @@ export default function App() {
   }, [look, elrs]);
   const heardOn = inBand ? listen?.views.map((v) => v.stream).join() ?? '' : null;
   useEffect(() => elrs.clear(), [heardOn, elrs]); // (nor are other adapters')
-  // The Fleet's analog scan: what it found, and its switches
+  // The Fleet's analog scan: the channels it hears video on, and its switches
   const [analog] = useState(() => new AnalogStore());
-  const [watched, setWatched] = useState<number | null>(null); // the transmitter whose picture is shown (Hz)
+  const [watched, setWatched] = useState<number | null>(null); // the analog channel whose picture is shown (Hz)
   const { fleetLook } = prefs, scans = inBand && fleetLook.analog;
   useEffect(() => {
-    if (scans) return;
-    analog.clear();
-    setWatched(null);
-  }, [scans, analog]);
+    if (!scans) analog.clear();
+  }, [scans, inBand, analog]);
   const fleetRange: Range = !fleetLook.analog && RANGES[prefs.fleetRange].whole ? '5' : prefs.fleetRange === 'fpvl' && !fleetLook.low ? 'fpv' : prefs.fleetRange;
   const setWant = (k: keyof Want, on: boolean) => updatePrefs((old) => {
     const want = { ...old.fleetLook, [k]: on };

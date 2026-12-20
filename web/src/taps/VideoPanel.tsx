@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The video tap's panel: the analog video transmitter's picture (a clicked analog video mark, or Fleet's Watch), with what
-// the decoder found (its standard, colour, how many lines hold their sync).
+// The video tap's panel: the analog video transmitter's picture (a clicked analog video mark, or a channel
+// pressed in the Fleet), with what the decoder found (its standard, colour, how many lines hold their sync).
 import { useEffect, useRef, useState } from 'react';
 import type { TapPanelProps } from './index';
 import { decodeVideo, toRgba, type VideoField } from './video';
@@ -61,6 +61,8 @@ export function VideoPanel(p: TapPanelProps) {
   // A weak signal held by the decoder: few lines find their own sync pulse, so the share says little
   const held = s?.held === true;
   const fields = typeof s?.fields === 'number' ? s.fields : 0;
+  // Both antennas joined: each one's signal-to-noise, so a missing or turned-away one shows
+  const ant = s?.antennas as { a: number; b: number } | undefined, db = (x: number) => (x > -20 ? `${x.toFixed(0)} dB` : 'too weak to read');
   return (
     <aside className={`inspector video${big ? ' big' : ''}`} aria-label="Analog video">
       <header>
@@ -77,6 +79,7 @@ export function VideoPanel(p: TapPanelProps) {
       {locked ? (
         <p className="note">
           {String(s?.std || '')} · {s?.colour ? 'colour' : 'black and white'} · {held ? 'weak signal, held' : `${lock} % of lines locked`} · {fields.toFixed(0)} fields/s
+          {ant ? ` · antennas A ${db(ant.a)}, B ${db(ant.b)}` : ''}
           {s?.dropped ? ` · ${s.dropped} banks skipped (the decoder fell behind)` : ''}
         </p>
       ) : s?.state === 'error' ? (

@@ -44,6 +44,12 @@ public:
   // whose samples are not in the rings (past the stream's end, or too far back) are black. With the channel
   // filter in the colour is sized for the brightness it lies on as well, FilterColour::kStretch pixels at a time.
   void draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p);
+  // Row k of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it from
+  // the row above, as though it had been drawn so: started afresh after every hole, the first rows had their own
+  // noise's colour, which took a dozen rows to smooth away (a stream losing a third of its banks was striped with it).
+  void lost_row(int field, int64_t k) {
+    if (field == _calm_field && k == _calm_k + 1) _calm_k = k;
+  }
 
 private:
   // pixels [x0, x1) of the row, from the samples at base (the picture's start) on. sized: behind the channel

@@ -78,6 +78,12 @@ public:
   // that far before it and with the one that ended last, each if it is in colour as that line is and that many rows
   // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last.
   bool draw(uint32_t *row);
+  // Row k of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it from
+  // the row above, as LineDrawer::lost_row says. Not PAL's mean, which wants the line right above (and PAL's colour
+  // is never drawn calm).
+  void lost_row(int field, int64_t k) {
+    if (!_pal && field == _drawn.field && k == _drawn.k + 1) _drawn.k = k;
+  }
 
   // From where the brightness is rolled off (MHz; 0: not at all) for a signal whose sync reads this clean. An FM
   // signal's noise is mostly in the fine detail, so the noisier the signal the less of that is kept: as much as did

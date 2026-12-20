@@ -68,7 +68,10 @@ struct NodeClock {
   }
 };
 // A relayed row (lan.cpp): another stream number, and t on this host's clock (from t_utc, when known).
-void retag_row(std::vector<uint8_t> &frame, int stream);
+// Returns how far the sender's t was ahead of this host's, for a "wifi" event from the same host: its frames and marks
+// are stamped on the rows' clock.
+double retag_row(std::vector<uint8_t> &frame, int stream);
+void retag_marks(nlohmann::json &wifi, double ahead);
 // JSON as text, bad UTF-8 replaced (never thrown on).
 std::string dump_safe(const nlohmann::json &j);
 

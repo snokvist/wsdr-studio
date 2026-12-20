@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <utility>
 
 namespace kp {
 
@@ -144,6 +146,91 @@ void Deinterlacer::smooth(const uint8_t *f, bool upper, int W, int A, uint8_t *o
     for (; x + 4 + 2 <= W; x += 4) four(x);
     for (; x < W; x++) one(x);
   }
+}
+
+FieldFrames::FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep)
+    : _w(width), _fields(fields), _sink(std::move(sink)), _keep(std::move(keep)) {}
+
+void FieldFrames::set_std(const VideoStd &s) {
+  _std = &s;
+  _a.assign(static_cast<size_t>(_w) * s.window.lines * 4, 0);
+  _b = _a;
+  _frame.before.reset();
+  _frame.now = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(_w) * s.window.frame_lines() * 4, 0);
+  _row_t.assign(s.window.lines, 0);
+  _part_y = 0;
+}
+
+void FieldFrames::restart() {
+  _field = -1;
+  _strips = false;
+  _have_a = _have_b = false;
+}
+
+void FieldFrames::begin(int field, PictureOpts pic) {
+  const int H = _std->window.frame_lines();
+  if (_field == 0) _have_a = true;
+  if (_field == 1) _have_b = true;
+  if (_fields && _field >= 0) put_part(H, pic);
+  if (!_fields && _have_a && _have_b) {
+    weave(_a.data(), _b.data(), _w, _std->window.lines, _frame.now->data());
+    emit(0, H, {});
+    _have_a = _have_b = false;
+  }
+  _field = field;
+  if (field == 0) _have_b = false;  // a frame is A then B
+  _strips = _fields && pic.strips;
+  _part_y = 0;
+  std::fill(_row_t.begin(), _row_t.end(), 0);
+}
+
+uint32_t *FieldFrames::row(int64_t k) {
+  return reinterpret_cast<uint32_t *>((_field == 0 ? _a : _b).data()) + static_cast<size_t>(k) * _w;
+}
+
+void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
+  _row_t[k] = t;
+  if (!_strips) return;
+  const int y1 = static_cast<int>(pic.smooth_lines && _field == 1 ? 2 * k + 1 : 2 * k + 2);
+  if (y1 - _part_y >= 2 * kStripRows) put_part(y1, pic);
+}
+
+// Frame lines [_part_y, y1) of the field in hand into the frame, interpolated (smooth lines) or each of the field's
+// lines twice, and the frame to the sink with those lines new.
+void FieldFrames::put_part(int y1, PictureOpts pic) {
+  const int A = _std->window.lines;
+  y1 = std::min(y1, _std->window.frame_lines());
+  if (y1 <= _part_y) return;
+  const bool upper = _field == 1;
+  const uint8_t *f = (upper ? _b : _a).data();
+  if (pic.smooth_lines) _deint.smooth(f, upper, _w, A, _frame.now->data(), _part_y, y1);
+  else double_lines(f, _w, A, _frame.now->data(), _part_y, y1);
+  const int y0 = _part_y;
+  _part_y = y1;
+  emit(y0, y1, times_of(y0, y1));
+}
+
+// When the field rows in frame lines [y0, y1) were taken (LineTimes: of the first and the last of them drawn)
+LineTimes FieldFrames::times_of(int y0, int y1) const {
+  LineTimes t;
+  const int r0 = std::max(y0 >> 1, 0), r1 = std::min((y1 - 1) >> 1, _std->window.lines - 1);
+  for (int r = r0; r <= r1 && t.t_first <= 0; r++) t.t_first = _row_t[r];
+  for (int r = r1; r >= r0 && t.t_last <= 0; r--) t.t_last = _row_t[r];
+  return t;
+}
+
+// The frame to the sink, its lines [y0, y1) new; a finished picture then to the keeper
+void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
+  const int H = _std->window.frame_lines();
+  const bool done = y1 >= H;
+  if (done) {
+    _frames++;
+    _frame.finished();
+  }
+  if (!_sink) return;
+  const Frame f{_frame.now->data(), _w, H, y0, y1, t, _frame.rest()};
+  _sink(f);
+  if (done && _keep) _frame.offer(_keep, f);  // kept: the next picture's lines below come from it
 }
 
 }  // namespace kp

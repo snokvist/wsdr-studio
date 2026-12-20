@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Path A's samples of a bank, unpacked once on the DSP thread and shared, read-only, with every thread
+// One path's samples of a bank, unpacked once on the DSP thread and shared, read-only, with every thread
 // that decodes them (the Wi-Fi finder, the taps): no copy per consumer. A buffer goes back to its pool
 // when the last of them lets go of it (on that thread), so a steady stream reuses its buffers: what it
 // allocates a bank is the shared_ptr's control block (a few dozen bytes).

@@ -14,8 +14,8 @@ import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device, Look } from './protocol';
-import { assign, canElrs, canScan, canWatch, eitherOr, jobState, reaches, watcher, type Job, type Want } from './fleetjobs';
-import { copyDb, type AnalogStore } from './look/analog';
+import { assign, canElrs, canScan, canWatch, eitherOr, jobState, REACH, reaches, watcher, type Job, type Want } from './fleetjobs';
+import type { AnalogStore } from './look/analog';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
 import { bandOfChans, bandsOf, devKey, gappedPct, devLabel, mhz, type Prefs, type Scale } from './util';
@@ -52,7 +52,7 @@ export function BandView(p: {
   off: Prefs['fleetOff']; setOff: (key: string, mac?: string) => void; // which of them are left alone, by bus-port (mac: '' not known yet; left out: back on Auto)
   want: Want; jobs: Prefs['fleetJobs']; setJob: (mac: string, j: Job | 'auto') => void; // Look for's switches, the jobs set by hand
   setListen: (x: Listen | null) => void; analog: AnalogStore; // for the panel: what the adapters do, what the scan found
-  watched: number | null; setWatched: (hz: number | null) => void; // the analog transmitter whose picture is shown (Hz)
+  watched: number | null; setWatched: (hz: number | null) => void; // the analog channel whose picture is shown (Hz)
   sidebar: HTMLElement | null; // where the sidebar's groups go
 }) {
   const [lo, hi] = RANGES[p.range].edge;
@@ -116,7 +116,10 @@ export function BandView(p: {
         slot: null,
         any: (r) => {
           if (r.slot < VIEWS) return; // (views A and B are never the fleet's)
-          if (scanning.current.has(r.slot)) p.analog.row(r, station(r.slot).gain, copyDb(!!station(r.slot).mt));
+          if (scanning.current.has(r.slot)) {
+            const s = station(r.slot); // (levels compare between cards of a kind, and on AGC with no other's)
+            p.analog.row(r, s.gain, s.gainSet === 'AGC' ? `AGC ${r.slot}` : `${s.mt}`);
+          }
           if (ingestRow(station(r.slot), r, (f) => (f >= lo && f < lo + n * 1e6 ? Math.floor((f - lo) / 1e6) : -1), opts.current.smooth)) requestDraw();
         },
         event: (e) => {
@@ -179,6 +182,7 @@ export function BandView(p: {
           void p.hub.request('dsp', { stream: s.stream, look: 'off' }).catch(() => {});
       asked.current.clear();
       p.setListen(null);
+      p.setWatched(null);
       told.current = '';
       for (const stream of mine.current) void p.hub.request('close', { stream }).catch(() => {});
       mine.current.clear();
@@ -367,21 +371,6 @@ export function BandView(p: {
     const cover = !cells || (pe.on && now < firstPass.current) ? '' : missed
       ? ` · ${missed} of ${cells} MHz of the plan not heard within ${ageText}`
       : ` · every MHz of the plan heard ${coverRef.current.v < 300 ? 'continuously' : `at least every ${revisit} s`}`;
-    // the analog transmitters found, named over their peaks, and the copies of them that the list leaves out
-    c.textAlign = 'center';
-    for (const x of p.analog.list(now))
-      for (const [f, name] of [[x.mhz, `${x.mhz.toFixed(0)} MHz`] as const, ...x.copies.map((v) => [v, 'copy?'] as const)]) {
-        const k = Math.floor((f * 1e6 - lo) / 1e6);
-        if (k < 0 || k >= n) continue;
-        let v = -Infinity;
-        for (let i = Math.max(0, k - 5); i <= Math.min(n - 1, k + 5); i++) {
-          const pk = p.showPeak ? mergedPeak(list, i, now, win) : merged(list, i, now, win);
-          if (Number.isFinite(pk)) v = Math.max(v, pk);
-        }
-        if (!Number.isFinite(v)) continue;
-        c.fillStyle = name === 'copy?' ? '#8d99a8' : '#7fffd4';
-        c.fillText(name, L + w * pos(p.range, f * 1e6), Math.max(T + 10 * d, yOf(Math.min(dbMax, v)) - 6 * d));
-      }
     c.textAlign = 'left';
     c.fillStyle = missed ? '#e0a95a' : '#8d99a8';
     c.fillText(list.length ? `dB per MHz, gain removed · ${here} adapter${here === 1 ? '' : 's'} here${cover}` : 'no adapter yet', L + 6 * d, 14 * d);
@@ -590,6 +579,8 @@ export function BandView(p: {
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
     scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || s === eye).map((s) => s.stream));
+    const most = Math.max(0, ...[...does.values()].map((d) => (d.job === 'analog' ? d.centres.length : 0)));
+    p.analog.keep = Math.max(15, (2 * most * p.period) / 1e3);
   });
   // The spectrum sweep's channels: shared, and by MAC an adapter's own
   const chans = p.plan.chans ?? chansOf('5');
@@ -622,7 +613,7 @@ export function BandView(p: {
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
   const state = (k: 'elrs' | 'analog') => jobState(able, p.jobs, p.want, does, k, p.period);
-  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(able, p.jobs), picture: able.some((s) => s.open && canWatch(s)) };
+  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(able, p.jobs), top: Math.max(0, ...able.filter((s) => s.open && canWatch(s)).map((s) => s.top + REACH)) };
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
   // would count as having told)
   useEffect(() => {

@@ -1519,7 +1519,7 @@ void Engine::dsp_loop() {
         if (b->meta.step >= 0)
           hold.add(r, step, row_utc, emit_step);
       });
-      // Path A, unpacked once into a pooled buffer that the Wi-Fi finder and the taps that want it share
+      // Path A (and path B for a tap), unpacked once into a pooled buffer that the Wi-Fi finder and the taps share
       // (read-only, no copies; not unpacked at all when nobody takes it). Wi-Fi frames are stamped on the
       // rows' clock (a row is stamped when its last samples are processed, here, so a frame lands in
       // the row that holds it).
@@ -1544,15 +1544,15 @@ void Engine::dsp_loop() {
         }
         if (wifi && !room)
           _wifi_dropped++;
-        Samples a;
         const size_t na = b->bytes / 8;
-        if (room || tapping) {
+        const auto unpacked = [&](int path) -> Samples {
           auto buf = _samples.get(na);
-          Spectrum::unpack(b->data.data(), na, 0, b->meta.cu, buf->data());
-          a = std::move(buf);
-        }
+          Spectrum::unpack(b->data.data(), na, path, b->meta.cu, buf->data());
+          return buf;
+        };
+        const Samples a = room || tapping ? unpacked(0) : Samples{}, pb = tapping && b->meta.paths > 1 ? unpacked(1) : Samples{};
         for (const auto &t : _taps)
-          t->push(a, b->meta);
+          t->push(a, b->meta, pb);
         if (room) {
           WifiChunk w{a, now_s(), b->meta.t_utc + static_cast<double>(na) / b->meta.fs, b->meta.fs, b->meta.centre_hz, b->meta.gen, b->meta.seq};
           std::lock_guard<std::mutex> l(_wm);

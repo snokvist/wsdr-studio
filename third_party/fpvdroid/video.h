@@ -7,11 +7,16 @@
 // Single-threaded: feed() and every callback run on the caller's thread.
 #pragma once
 #include <atomic>
+#include <algorithm>
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <cstring>
+#include <span>
 #include <vector>
 
+#include "picture_layer.h"
 #include "video_std.h"
 
 namespace kp {
@@ -31,15 +36,54 @@ struct LineTimes {
 // Normally every frame is a finished picture with all of its lines new: [0, height). With low latency
 // (PictureOpts::strips) a field goes out as several frames instead, each as soon as its lines are drawn: in order
 // down the picture without gaps or overlaps, from line 0 to the bottom. The one that reaches the bottom finishes
-// the picture (finished()); until then the lines from y1 down are still the picture before's.
+// the picture (finished()); until then the lines from y1 down are still the picture before's: in data, or in rest
+// where the picture before was kept (PictureKeeper) and this one is drawn into other storage.
 struct Frame {
-  const uint8_t *data;  // the whole picture, line 0 first
+  const uint8_t *data;  // the picture, line 0 first: lines [0, y1) at least, the rest too unless rest says
   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
+  const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
+  // What is shown over the picture and is not in it: HDZero's OSD. Null: nothing.
+  std::shared_ptr<const PictureLayer> layer = {};
+  // Lines [lo, hi) of the picture as it stands into dst (rows of width * 4 bytes, line 0 first)
+  void copy_rows(uint8_t *dst, int lo, int hi) const {
+    const size_t stride = static_cast<size_t>(width) * 4;
+    const int split = rest ? std::clamp(y1, lo, hi) : hi;
+    if (split > lo) std::memcpy(dst + lo * stride, data + lo * stride, (split - lo) * stride);
+    if (hi > split) std::memcpy(dst + split * stride, rest + split * stride, (hi - split) * stride);
+  }
   bool finished() const { return y1 >= height; }
 };
 using FrameSink = std::function<void(const Frame &)>;
+
+// A finished picture's storage: its frame's data, width x height x 4 bytes.
+using PictureBuffer = std::shared_ptr<std::vector<uint8_t>>;
+// Offered each finished picture's storage after the sink has had its frame, on the decode thread: it may swap the
+// storage for a spare of the same size and so keep the picture without a copy; the decoder draws the next one into
+// the spare. It must not wait. Both decoders offer theirs (PictureInHand).
+using PictureKeeper = std::function<void(const Frame &, PictureBuffer &)>;
+
+// A decoder's picture while it is drawn, and the keeper's part in it. Where the keeper took the picture before, the
+// lines the decoder has not drawn yet of this one are still that picture's, in its storage: a frame says so
+// (Frame::rest) until this one is finished.
+struct PictureInHand {
+  PictureBuffer now;     // the picture being drawn
+  PictureBuffer before;  // the one before, while the keeper has it and `now` is not finished
+  // Frame::rest for a frame of `now`
+  const uint8_t *rest() const { return before ? before->data() : nullptr; }
+  // `now` has its last lines: all of them are its own.
+  void finished() { before.reset(); }
+  // The finished picture to the keeper, after the sink has had its frame f. True: the keeper took it, and `now` is
+  // the spare it gave, holding a picture long gone.
+  bool offer(const PictureKeeper &keep, const Frame &f) {
+    PictureBuffer drawn = now;
+    keep(f, now);
+    if (now == drawn) return false;
+    before = std::move(drawn);
+    return true;
+  }
+};
 
 
 struct DecoderStats {
@@ -69,7 +113,12 @@ struct DecoderStats {
   // depth of better times (MHz; 0: none yet), which a weak signal does not show (its levels shrink together).
   float sync_snr = 0, depth_ref = 0;
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
+  float filter_centre = 0;                // ... its middle as the samples now coming went through it (MHz) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
+  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as they were a frame ago
+  uint64_t rows_torn = 0, rows_held = 0;
+  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as they were a frame ago
+  uint64_t lines_lost = 0;
 };
 
 struct DecoderOpts {
@@ -130,6 +179,13 @@ struct PictureOpts {
   // pictures would have to wait for Frame::finished()).
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
+  // Hold torn lines: a line torn by a short burst of interference (a Wi-Fi network's beacon, say), with noise in its
+  // blanking and across a stretch of its picture, is shown as it was a frame ago, two frames in a row at most, while
+  // such lines are rare: a weak signal's noise is shown as it is. A line that is noise from end to end (a dropout) is
+  // held the same way, however many there are, so a dropout of a frame or two shows the picture before instead of
+  // snow. After an idea of tinkerglass's analog mod for DJI Goggles 3 (tinkerglass-org/tinkerglass-mod-analog,
+  // AGPL-3.0: the idea only, written anew).
+  bool hold_torn : 1 = false;
 };
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,
@@ -143,10 +199,10 @@ class ChannelFilter;
 // noisy] -> FM discriminator -> Decoder.
 class FrontEnd {
 public:
-  FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {});
+  FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {},
+           PictureKeeper keep = {});
   ~FrontEnd();
-  void set_shift(double shift_hz);  // carrier offset from the stream centre (Hz) to bring to 0
-  double shift() const { return _shift; }
+  double shift() const { return _shift; }  // carrier offset from the stream centre (Hz) brought to 0
   // Any thread. decode() takes the new set at the next line of video.
   void set_picture(const PictureOpts &p) { _picture.store(p, std::memory_order_relaxed); }
   void feed(const cf *x, size_t n);  // demod + decode
@@ -155,6 +211,28 @@ public:
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
   void demod(const cf *x, size_t n, std::vector<float> &out);
   void decode(const std::vector<float> &d, double t_end = 0);
+  // Samples [from, to) of a block of discriminator output, or of the input demod() made it of (reached()).
+  struct Stretch {
+    size_t from = 0, to = 0;
+  };
+  // The discriminator output of a demod() that its input's samples [from, to) reach: from their own place up to as
+  // far after it as the halfband's, the channel filter's and the discriminator's history keep anything of them, which
+  // may be past the end of that output, into the next demod()'s. (Through all of the input, the mean the DC is taken
+  // out by, a little.)
+  Stretch reached(size_t from, size_t to) const;
+  // decode() with stretches of d lost on the way, in turn (the holes of a bank the stream handed on short, as far as
+  // they reach: reached()): the decoder runs on over them as over samples lost before a block (lost()), whatever
+  // they hold, and over the start of the next block where one reaches past d's end. Empty ones are none.
+  void decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in);
+  // The decode half: n samples of discriminator output (at fs_demod()) were lost just before the block decode() is
+  // given next: banks the adapter dropped, or a block the decode thread had no time for. The line grid runs on over
+  // them at its period and the fields at their rhythm, and the lines they cut into are not drawn: their rows keep
+  // the picture before. (The stream joined over them instead, the grid moves by their length less whole lines, and
+  // the decoder finds it again a few lines later, the picture torn meanwhile.)
+  void lost(uint64_t n);
+  // The longest hole it is to be told of so (s): six fields. A longer one is no stutter of the stream but an outage,
+  // which whoever feeds it joins over: its frames are torn, as a restart's are.
+  static constexpr double kLostMostS = 0.1;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
 
@@ -176,9 +254,13 @@ private:
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
+  // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
+  // channel filter knows by it where the adapter's DC lies).
+  void set_shift(double shift_hz);
   void tune(double hz);
   Decoder *_dec;
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
+  size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached
 };
 
 }  // namespace kp

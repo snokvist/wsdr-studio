@@ -25,8 +25,8 @@ drone's video transmitter yet**: that is the first open item (below).
   unmeasured.** It may be weaker.
 - **Gain.** FM has a constant envelope, so the chip's AGC or fixed gain both work. A nearby
   transmitter (25-800 mW) will overload the adapter at high fixed gain: lower it.
-- **Two antennas.** The 8812BU's paths A and B are coherent at 40 MS/s (B leads A by ~146 ns,
-  uncompensated). That allows diversity combining like a diversity goggle receiver (not done).
+- **Two antennas.** The 8812BU's paths A and B are coherent at 40 MS/s (B led A by ~146 ns on
+  the one measured; it differs by adapter). The picture is made from both, joined by their signal-to-noise (below).
 - **The adapter's own artefacts.**
   - The 8822B has a DC spike at its centre. The detector takes it off (below).
   - A ~1 MHz centre dip was seen once on an 8812BU at 40 MS/s on 2.4 GHz, and not at 5190 MHz. It is
@@ -243,7 +243,7 @@ spans the panel says so, and when the transmitter is not inside the span it says
   discriminator, line and field sync that hold through a weak signal and coast through a dropout, and the
   colour decoder. It came through kepyur until 2026-12-13 (kepyur v0.0.2 took fpvDROID's decoder: on
   kepyur's real R4 NTSC recording with noise added to 4 dB CNR, 176 of 175 frames where the decoder before
-  gave 50); kepyur is no longer developed, so it is now vendored from fpvDROID directly.
+  gave 50); kepyur is no longer developed, so it is now vendored from fpvDROID directly (v1.1.0 since 2026-12-20).
 - **fpvDROID's against kepyur's** (2026-12-13, fpvDROID 0ea3d68 against kepyur 43406cd, `test_core --video`
   on one core): the same fields, lock, colour and coasting on `fpv_sim.py` recordings (NTSC and PAL at
   40 MS/s, 20 and 6 dB CNR; NTSC at 20 MS/s) and on a recording of `wsdr_vtx`'s black and white test card
@@ -251,16 +251,19 @@ spans the panel says so, and when the transmitter is not inside the span it says
   agree to the pixel, but for a level or two at 40 MS/s. 5-8 % faster at 40 MS/s (4.2x real time, about a
   quarter of a core), the same at 20 MS/s.
 - **In the app** it is the first *tap* (`src/tap.h`): a decoder that follows one signal in a view's
-  samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 242 at
+  samples on a thread of its own. Both antennas (paths A and B) are joined ahead of the decoder by fpvDROID's
+  combiner (`combine.h`): lined up in time and phase and weighted by their signal-to-noise, so a fade on one is
+  covered by the other. Banks lost on the way are told to the decoder, which keeps its lines in place over them; a
+  line torn by a burst of interference keeps the picture before. Each field goes to the page as YUV 4:2:0 (720 × 242 at
   60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields). In a view a click on an "analog
-  video" mark opens it, in Fleet **Watch** on a transmitter the scan found.
+  video" mark opens it, in Fleet a press on its channel in the table.
 - **Measured** (2026-11-18, with kepyur's decoder before v0.0.2): `fpv_sim.py` recordings, NTSC and PAL at 40 MS/s: 96.6 / 97.6 % of lines
   locked, colour, no lock losses; `test_core` checks NTSC at 40 MS/s and PAL at 20 MS/s synthesised in
   C++. Live on an 8812BU (no transmitter: the decoder searching): about 0.6 of a core at 40 MS/s and 0.3
   at 20 MS/s on top of the rest, with the Wi-Fi finder still dropping nothing on a busy channel 36.
 - **Offline:** `build/test_core --video REC.sigmf-data MHZ [field.ppm]` runs the decoder over a
   recording (the transmitter at MHZ) and writes its last field.
-- **Not done:** sound (the 6.0/6.5 MHz subcarrier), diversity (paths A and B combined), recording the
+- **Not done:** sound (the 6.0/6.5 MHz subcarrier), diversity between adapters, recording the
   picture.
 
 ## Next steps

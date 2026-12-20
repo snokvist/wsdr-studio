@@ -12,6 +12,7 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   const cf b = burst.mean;
   const float mag = std::abs(b);
   const double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
+  _bursts.add(b, burst.noise);
   const Way now = way();
   const bool mean = now == Way::mean;
   if (mean != _mean) {

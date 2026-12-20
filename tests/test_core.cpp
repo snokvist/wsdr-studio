@@ -1829,7 +1829,7 @@ static void test_video_follow() {
 static void test_tap_backlog() {
   struct Slow : TapDecoder {
     std::atomic<int> *fed;
-    void feed(const std::complex<float> *, size_t) override {
+    void feed(const std::complex<float> *, size_t, const std::complex<float> *) override {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
       (*fed)++;
     }
@@ -1918,14 +1918,19 @@ static void test_tap() {
   std::vector<Made> made;
   std::atomic<uint64_t> fed{0};
   std::atomic<int> first_i{0};
-  std::atomic<const void *> seen{nullptr}; // the samples the decoder was fed: the pushed ones, not a copy
+  std::atomic<const void *> seen{nullptr}, seen_b{nullptr}; // the samples the decoder was fed: the pushed ones, not a copy
+  std::atomic<uint64_t> gone{0};                            // the samples it was told are lost
   struct Dec : TapDecoder {
     std::atomic<uint64_t> *fed;
     std::atomic<int> *first_i;
     std::atomic<const void *> *seen;
+    std::atomic<const void *> *seen_b;
+    std::atomic<uint64_t> *gone;
     BinarySink out;
     bool first = true;
-    void feed(const std::complex<float> *x, size_t n) override {
+    void lost(uint64_t n) override { *gone += n; }
+    void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b) override {
+      *seen_b = b;
       *seen = x;
       if (first)
         *first_i = static_cast<int>(std::lround(x[0].real()));
@@ -1947,6 +1952,8 @@ static void test_tap() {
     d->fed = &fed;
     d->first_i = &first_i;
     d->seen = &seen;
+    d->seen_b = &seen_b;
+    d->gone = &gone;
     return d;
   };
   k.check = [](const nlohmann::json &p) {
@@ -2015,6 +2022,12 @@ static void test_tap() {
   CHECK(wait([&] { return n_made() == 2; }));
   CHECK(std::abs(made[1].shift - 4e6) < 1 && made[1].mode == "fm");
   CHECK(wait([&] { return frame_watch == id2; }));
+  // banks lost on the way are told; path B goes along, from a run that has it
+  const Samples second = std::make_shared<const std::vector<std::complex<float>>>(bank);
+  const uint64_t before = fed;
+  meta.seq = 4; // (the last was 0)
+  t.push(sbank, meta, second);
+  CHECK(wait([&] { return fed > before; }) && gone == 3 * 8192 && seen_b == second->data());
   meta.gen = 2; // a retune: a new decoder
   t.push(sbank, meta);
   CHECK(wait([&] { return n_made() == 3; }));
@@ -2135,6 +2148,62 @@ static void test_video_tap() {
     CHECK(s["state"] == "locked" && s["held"] == true && n >= 70);
     if (s["held"] != true || std::getenv("TEST_VERBOSE"))
       std::printf("  (video tap, weak: %s, %zu fields)\n", s.dump().c_str(), n);
+  }
+  // Two antennas, each gone for half of the time in turn (B turned and 2 samples early), and later every 20th bank
+  // lost. Joined, and told of the lost banks, the picture stays locked all along and the status says how each antenna
+  // receives; untold, or from antenna A alone, it loses its lines.
+  {
+    FmVideo gen(false, 40e6, 4e6, 8e6, 1, 25);
+    size_t n = 0;
+    const auto make = [&](size_t *fields) {
+      return video_tap().make(40e6, 4e6, nlohmann::json::object(), [fields](std::vector<uint8_t> &&) { (*fields)++; });
+    };
+    size_t other = 0;
+    const std::unique_ptr<TapDecoder> dec[3] = {make(&n), make(&other), make(&other)}; // told, untold, A alone (told)
+    std::vector<std::complex<float>> x(8192 + 2), a(8192), b(8192);
+    gen.fill(x.data(), 2);
+    const std::complex<float> turn = std::polar(1.f, 2.f);
+    const float to40 = 40 / gen.sigma;
+    size_t at = 0;
+    const auto noise = [&] { return to40 * gen.noise[at++ & (gen.noise.size() - 1)]; };
+    double lock[3] = {}, best_a = -100, best_b = -100; // (the antennas' best looks: each is gone half of the time)
+    int looks = 0;
+    const int banks = static_cast<int>(0.8 * 40e6 / 8192);
+    for (int k = 0; k < banks; k++) {
+      gen.fill(x.data() + 2, 8192);
+      const float ga = k % 200 < 100 ? 1000.f : 5.f, gb = k % 200 < 100 ? 5.f : 1000.f; // (20 ms each)
+      for (int i = 0; i < 8192; i++) {
+        a[i] = ga * x[i] + std::complex<float>(noise(), noise());
+        b[i] = gb * turn * x[i + 2] + std::complex<float>(noise(), noise());
+      }
+      x[0] = x[8192];
+      x[1] = x[8193];
+      if (k > banks / 2 && k % 20 == 0) {
+        dec[0]->lost(8192);
+        dec[2]->lost(8192);
+        continue;
+      }
+      for (int d = 0; d < 3; d++)
+        dec[d]->feed(a.data(), 8192, d < 2 ? b.data() : nullptr);
+      if (k > banks / 2 && k % 50 == 1) {
+        for (int d = 0; d < 3; d++) {
+          const nlohmann::json s = dec[d]->stats();
+          lock[d] += s["lock"].get<double>();
+          if (d == 0) {
+            best_a = std::max(best_a, s["antennas"]["a"].get<double>());
+            best_b = std::max(best_b, s["antennas"]["b"].get<double>());
+          }
+        }
+        looks++;
+      }
+    }
+    const nlohmann::json s = dec[0]->stats();
+    if (std::getenv("TEST_VERBOSE"))
+      std::printf("  (video tap, two antennas: lock %.2f, untold %.2f, A alone %.2f, %zu fields, %s)\n", lock[0] / looks,
+                  lock[1] / looks, lock[2] / looks, n, s.dump().c_str());
+    CHECK(s["state"] == "locked" && lock[0] > 0.85 * looks && n >= 34);
+    CHECK(lock[1] < lock[0] - 0.05 * looks && lock[2] < 0.75 * looks);
+    CHECK(best_a > 10 && best_b > 10 && !dec[2]->stats().contains("antennas"));
   }
   std::vector<uint8_t> red(720 * 576 * 4);
   for (size_t i = 0; i < red.size(); i += 4)
@@ -2621,6 +2690,24 @@ static void test_lan_auth() {
         load_secret(default_node_secret_file(), sec, err) && sec == at_node.secret);
   ::unsetenv("XDG_CONFIG_HOME");
   fs::remove_all(dir);
+}
+
+// A node's rows and marks, stamped on its own monotonic clock, come out on this host's, still as far apart.
+static void test_retag() {
+  Row r;
+  r.avg = r.max = std::vector<float>(8, -50.f);
+  const double here = now_s(), there = here + 12345; // (the node has been up for longer)
+  auto f = encode_row(r, {there, wsdr::utc_now(), 0});
+  const double ahead = retag_row(f, 17);
+  const double t = get_le<double>(f.data(), 16);
+  CHECK(get_le<uint16_t>(f.data(), 56) == 17 && std::abs(t - here) < 0.1 && std::abs(ahead - (there - t)) < 1e-6);
+  nlohmann::json e = {{"type", "wifi"}, {"frames", nlohmann::json::array({{there + 0.5, 5180.0, 20, "L"}})},
+                      {"other", nlohmann::json::array({{there + 0.25, 5806.0, 6, "A"}})}}; // (as the engine sends them)
+  retag_marks(e, ahead);
+  CHECK(std::abs(e["frames"][0][0].get<double>() - t - 0.5) < 1e-6 && std::abs(e["other"][0][0].get<double>() - t - 0.25) < 1e-6);
+  CHECK(e["other"][0][1] == 5806.0);
+  auto g = encode_row(r, {there, 0, 0}); // (no capture time: left as it is)
+  CHECK(retag_row(g, 17) == 0 && get_le<double>(g.data(), 16) == there);
 }
 
 // A node's clock against the hub's (protocol.h): it is `ahead`, and its answers take `there` and `back` (s).
@@ -3261,6 +3348,7 @@ static const struct {
     {"row_golden", test_row_golden},
     {"step_hold", test_step_hold},
     {"lan_auth", test_lan_auth},
+    {"retag", test_retag},
     {"node_clock", test_node_clock},
     {"planner", test_planner},
     {"recorder", test_recorder},

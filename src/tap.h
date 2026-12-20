@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Taps: decoders that follow one signal in a view's samples and turn it into something to see or hear
 // (analog video now; an FM/AM audio receiver would be another kind). The engine hands every bank to its
-// taps; a tap that is on copies path A's samples to a thread of its own, where its decoder runs, and
+// taps; a tap that is on takes the samples of both paths to a thread of its own, where its decoder runs, and
 // sends what the decoder makes to the page as binary frames, with a status event twice a second.
 //
-// What a tap does for every kind: the handoff from the DSP thread (path A's shared samples, in batches;
-// dropping while its thread is behind),
+// What a tap does for every kind: the handoff from the DSP thread (shared samples, in batches;
+// dropping while its thread is behind), telling the decoder of samples lost on the way,
 // a new decoder after every retune or rate change (it is told the signal's offset from the run's centre),
 // the rates it accepts, whether the signal is in the span at all, the "tap" command and the status.
 // A kind adds its decoder (TapDecoder) and its binary frame (its own magic; the first 8 bytes as below).
@@ -48,8 +48,11 @@ using EventSink = std::function<void(const nlohmann::json &)>;
 class TapDecoder {
 public:
   virtual ~TapDecoder() = default;
-  // path A's samples at the run's rate, centred on the run's centre (the signal sits at shift_hz)
-  virtual void feed(const std::complex<float> *x, size_t n) = 0;
+  // path A's samples at the run's rate, centred on the run's centre (the signal sits at shift_hz); b: path B's of
+  // the same moments, null where the run has path A only
+  virtual void feed(const std::complex<float> *x, size_t n, const std::complex<float> *b = nullptr) = 0;
+  // n samples were lost just before the next feed: banks the stream or a full queue dropped
+  virtual void lost(uint64_t /*n*/) {}
   // its fields of the status event; "state" among them ("searching", "locked", ...)
   virtual nlohmann::json stats() const = 0;
 };
@@ -82,11 +85,11 @@ public:
   // returns the current watch's id.
   uint32_t stop(uint32_t id);
   bool on() const { return _freq.load() > 0; }
-  // DSP thread, every bank: does it want this bank's path A (on, and a span its kind decodes)?
+  // DSP thread, every bank: does it want this bank (on, and a span its kind decodes)?
   bool accepts(const wsdr::BankMeta &m) const { return on() && !m.gapped && _kind.rate_ok(m.fs); }
-  // DSP thread, every bank: path A's samples (x: may be null when accepts() was false), shared with the
-  // tap's thread (no copy), or dropped while it is behind (the decoder finds the sync again after the gap).
-  void push(const Samples &x, const wsdr::BankMeta &m);
+  // DSP thread, every bank: path A's samples (x: may be null when accepts() was false), and path B's, shared with the
+  // tap's thread (no copy), or dropped while it is behind (the decoder is told: lost).
+  void push(const Samples &x, const wsdr::BankMeta &m, const Samples &b = {});
   nlohmann::json status() const; // the latest status event
 
 private:
@@ -94,8 +97,9 @@ private:
   static constexpr size_t kMaxTake = 32;    // banks decoded between looks at the watch and the status (~6.5 ms)
   static constexpr size_t kMaxQueued = 512; // ~100 ms at 40 MS/s waiting (plus the kMaxTake being decoded)
   struct Chunk {
-    Samples x;
+    Samples x, b;
     double fs = 0, centre = 0;
+    uint64_t seq = 0;
     uint32_t gen = 0;
     uint32_t watch = 0; // the watch it was pushed under (an older watch's chunks are dropped)
   };
