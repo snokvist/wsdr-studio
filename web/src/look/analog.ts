@@ -11,7 +11,7 @@ type Run = { key: string; t: number; centre: number; row: Row | null; gain: numb
 const SETTLE = 0.08, LEAD = 0.06; // s: a retune's transient; the finder looks at a step before its first row comes
 const TIP = 7; // MHz: the band a mark has goes this far past the sync tip and white
 const SPAN = 18; // MHz from the tuned centre: with its tip or white past this the signal is cut, and its frequency wrong
-const SAME = 10; // MHz: marks this close are one transmitter
+export const SAME = 10; // MHz: marks this close are one transmitter
 // A strong transmitter comes back weaker about 40 MHz below and above, in the adapters (measured 36 to 41 MHz off,
 // 21 to 38 dB weaker on 8812BUs, 7 to 10 on an MT7921)
 // (Raceband channels are 37 MHz apart: a signal there that is not this much weaker is another transmitter)

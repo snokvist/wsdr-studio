@@ -8,13 +8,13 @@
 // Above, the merged spectrum (the max over adapters heard within the age window) and, as layers, each
 // adapter's own line. Below, one lane per adapter, the merged lane on top and, for two picked adapters
 // on the same channels, the difference A − B.
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor, stretchesOfChans, sweepPlan, type Range } from './bands';
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device, Look } from './protocol';
-import { assign, canElrs, canScan, eitherOr, jobState, type Job, type Want } from './fleetjobs';
+import { assign, canElrs, canScan, canWatch, eitherOr, jobState, reaches, watcher, type Job, type Want } from './fleetjobs';
 import { copyDb, type AnalogStore } from './look/analog';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
@@ -23,6 +23,8 @@ import { COLOURS, PEAK_DB_S, clearStation, fitScale, ingestRow, levelsCompare, m
 import { BandDetail } from './BandDetail';
 import { PERIODS, PlanDrawer, type PlanRow, type PlanShare } from './PlanDrawer';
 import { Seg } from './ui';
+import { TapPanel } from './taps/TapPanel';
+import type { TapFrame, TapStatus } from './taps/index';
 
 const AXIS_W = 46; // CSS px gutter on the left, as the other plots (the band ruler above lines up with it)
 const TOP = 32; // (room under the caption for the plan's share bars)
@@ -50,6 +52,7 @@ export function BandView(p: {
   off: Prefs['fleetOff']; setOff: (key: string, mac?: string) => void; // which of them are left alone, by bus-port (mac: '' not known yet; left out: back on Auto)
   want: Want; jobs: Prefs['fleetJobs']; setJob: (mac: string, j: Job | 'auto') => void; // Look for's switches, the jobs set by hand
   setListen: (x: Listen | null) => void; analog: AnalogStore; // for the panel: what the adapters do, what the scan found
+  watched: number | null; setWatched: (hz: number | null) => void; // the analog transmitter whose picture is shown (Hz)
   sidebar: HTMLElement | null; // where the sidebar's groups go
 }) {
   const [lo, hi] = RANGES[p.range].edge;
@@ -143,14 +146,25 @@ export function BandView(p: {
     [p.hub, n, lo], // eslint-disable-line react-hooks/exhaustive-deps
   );
   // Each time the socket comes up (a reconnected client is a new one at the server)
-  useEffect(() => p.hub.subscribe({
-    slot: null,
-    connection: (up) => {
-      if (!up) return;
-      setLink((x) => x + 1);
-      p.hub.request('fleet', { watch: true }).catch(() => {});
-    },
-  }), [p.hub]);
+  const watching = useRef(false);
+  useEffect(() => void (watching.current = p.watched !== null));
+  useEffect(() => {
+    let since = 0;
+    return p.hub.subscribe({
+      slot: null,
+      // a picture still decoded for a page that went away (reloaded, or its socket dropped as it stopped it)
+      event: (e) => {
+        if (e.type === 'tap' && e.on && e.slot >= VIEWS && !watching.current && Date.now() - since < 2000)
+          p.hub.request('tap', { stream: e.slot, kind: e.kind, freq: 0, watch: e.watch }).catch(() => {});
+      },
+      connection: (up) => {
+        if (!up) return;
+        since = Date.now();
+        setLink((x) => x + 1);
+        p.hub.request('fleet', { watch: true }).catch(() => {});
+      },
+    });
+  }, [p.hub]);
   // Leaving closes the fleet down: the plan stops (the hub's one plan: another window in the Fleet then
   // sends its own again), the streams this view opened close, and the hub's nodes stop sending rows if no other window
   // shows the fleet.
@@ -524,14 +538,58 @@ export function BandView(p: {
   useEffect(() => {
     for (const x of fleet) here.current.set(x.stream, Date.now());
   });
-  const does = assign(able, p.jobs, p.want);
+  // The picture: the adapter it was started with stays on it; once that is gone, or none can, it closes
+  const eyeMac = useRef('');
+  const kept = able.find((x) => x.open && x.mac === eyeMac.current);
+  const eye = p.watched === null || (eyeMac.current && !kept) ? undefined : kept && reaches(kept, p.watched) ? kept : watcher(able, p.jobs, p.want, p.watched);
+  const watch = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched } : undefined;
+  useEffect(() => {
+    eyeMac.current = eye?.mac ?? '';
+    if (p.watched === null || eye) return;
+    setNote('The picture closed: no adapter of this PC can show it now');
+    p.setWatched(null);
+  });
+  const [tapStatus, setTapStatus] = useState<TapStatus | null>(null);
+  const tapSink = useRef<((f: TapFrame) => void) | null>(null);
+  const tapFrames = useCallback((s: ((f: TapFrame) => void) | null) => void (tapSink.current = s), []);
+  const closePicture = useCallback(() => p.setWatched(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!watch) return;
+    const { stream, hz: freq } = watch;
+    let id = -1, over = false;
+    const stop = () => void p.hub.request('tap', { stream, kind: 'video', freq: 0, watch: id }).catch(() => {}); // (gone with the adapter: fine)
+    const off = p.hub.subscribe({
+      slot: stream,
+      tap: (f) => void (f.watch === id && tapSink.current?.(f)),
+      event: (e) => {
+        if (e.type !== 'tap' || id < 0) return;
+        if (e.watch > id || (e.watch === id && !e.on && e.state !== 'error')) p.setWatched(null); // (another window's now, or stopped there)
+        else if (e.watch === id) setTapStatus(e);
+      },
+    });
+    p.hub.request('tap', { stream, kind: 'video', freq }).then((r: { watch?: number }) => {
+      id = r.watch ?? 0;
+      if (over) stop();
+    }, (e: Error) => {
+      if (over) return;
+      setNote(`picture: ${e.message}`);
+      p.setWatched(null);
+    });
+    return () => {
+      over = true;
+      off();
+      setTapStatus(null);
+      if (id >= 0) stop();
+    };
+  }, [p.hub, watch?.stream, watch?.hz]); // eslint-disable-line react-hooks/exhaustive-deps
+  const does = assign(able, p.jobs, p.want, watch);
   const steps = (s: Station) => {
     const d = does.get(s.stream);
     return d && 'centres' in d ? d.centres : null;
   };
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
-    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog').map((s) => s.stream));
+    scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || s === eye).map((s) => s.stream));
   });
   // The spectrum sweep's channels: shared, and by MAC an adapter's own
   const chans = p.plan.chans ?? chansOf('5');
@@ -564,7 +622,7 @@ export function BandView(p: {
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
   const state = (k: 'elrs' | 'analog') => jobState(able, p.jobs, p.want, does, k, p.period);
-  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(able, p.jobs) };
+  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(able, p.jobs), picture: able.some((s) => s.open && canWatch(s)) };
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
   // would count as having told)
   useEffect(() => {
@@ -574,7 +632,7 @@ export function BandView(p: {
       p.setListen(listen);
     }
     for (const s of stations) {
-      const job = jobOf(s), want: Look = job === 'analog' ? 'analog' : job === 'elrs' && !s.sweeping ? 'elrs' : 'off';
+      const job = jobOf(s), want: Look = job === 'analog' || job === 'watch' ? 'analog' : job === 'elrs' && !s.sweeping ? 'elrs' : 'off';
       if (!s.open || s.look === undefined || s.look === want) asked.current.delete(s.stream);
       else if (asked.current.get(s.stream) !== want) {
         asked.current.set(s.stream, want);
@@ -681,6 +739,7 @@ export function BandView(p: {
   const doing = (s: Station) => {
     if (!s.open) return s.detached ? 'Not connected' : 'Offline';
     const c = steps(s), a = shareOf(s), job = jobOf(s);
+    if (watch?.stream === s.stream) return `Analog · watching ${mhz(watch.hz, 0)} MHz`;
     if (c) return `${job === 'elrs' ? 'ELRS · ' : c.length > 1 ? 'Analog · scanning ' : 'Analog · '}${[...new Set([c[0], c[c.length - 1]])].map((f) => mhz(f, 0)).join('–')} MHz`;
     if (job === 'off') return 'Off';
     if (!a) return !who[s.mac] && band && !s.bands.includes(band) ? `Spectrum · it does not receive ${band} GHz` : 'Spectrum · no channels left for it';
@@ -750,7 +809,8 @@ export function BandView(p: {
         </>,
         p.sidebar,
       )}
-      <div className="smap-plots band-plots">
+      <div className={watch ? 'smap-plots band-plots watching' : 'smap-plots band-plots'}>
+        {watch && <TapPanel key={watch.hz} watch={{ kind: 'video', freq: watch.hz }} status={tapStatus} frames={tapFrames} onClose={closePicture} />}
         <canvas ref={spRef} className="spectrum" onMouseMove={(e) => onMove(e, false)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, false)} />
         <canvas ref={lnRef} className="lanes" onMouseMove={(e) => onMove(e, true)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, true)} />
         {detail && (() => {
@@ -835,7 +895,11 @@ export function BandView(p: {
                     <td>
                       {s.mac && s.open && (
                         <select aria-label={`${s.label}: job`} value={p.jobs[s.mac] ?? 'auto'}
-                          onChange={(e) => (e.target.value === 'off' && s.key ? void remove(s) : p.setJob(s.mac, e.target.value as Job | 'auto'))}>
+                          onChange={(e) => {
+                            if (s === eye) p.setWatched(null);
+                            if (e.target.value === 'off' && s.key) void remove(s);
+                            else p.setJob(s.mac, e.target.value as Job | 'auto');
+                          }}>
                           {JOBS.map(([j, l]) => (
                             <option key={j} value={j} disabled={(j === 'elrs' && !canElrs(s)) || (j === 'analog' && !canScan(s))}>{l}</option>
                           ))}

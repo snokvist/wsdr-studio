@@ -9,7 +9,7 @@ export type Job = 'elrs' | 'analog' | 'spectrum' | 'off'; // set by hand (none: 
 export type Want = { elrs: boolean; analog: boolean; low: boolean }; // Look for's switches; low: the low analog band too
 // node: '' on this PC; widest: its widest span without gaps (Hz); top: the highest centre it tunes (util.tuneTop)
 export type Adapter = { stream: number; mac: string; node: string; bands: Band[]; widest: number; top: number };
-export type Does = { job: 'elrs' | 'analog'; centres: number[] } | { job: 'spectrum' | 'off' };
+export type Does = { job: 'elrs' | 'analog' | 'watch'; centres: number[] } | { job: 'spectrum' | 'off' };
 
 const WIDE = 40e6;
 // ELRS's hop channel k (2400.4 + k MHz, 0.8 MHz wide) is inside a span
@@ -24,7 +24,8 @@ export const scanSteps = (low: boolean) => {
   return Array.from({ length: Math.round((SCAN_TO - from) / SCAN_STEP) + 1 }, (_, i) => from + i * SCAN_STEP);
 };
 
-export function assign(all: Adapter[], set: Record<string, Job>, want: Want): Map<number, Does> {
+// watch: the adapter that shows a transmitter's picture stays on it; the others keep their jobs and share its scan steps
+export function assign(all: Adapter[], set: Record<string, Job>, want: Want, watch?: { stream: number; hz: number }): Map<number, Does> {
   const out = new Map<number, Does>();
   const by = (j: Job) => all.filter((a) => set[a.mac] === j);
   const elrs = want.elrs ? by('elrs').filter(canElrs) : [], scan = want.analog ? by('analog').filter(canScan) : [];
@@ -45,15 +46,27 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want): Ma
     if (!elrs.length && a) take(a); // (one adapter for both: ELRS has it)
   }
   if (want.analog) scan.push(...free.filter(canScan));
-  elrs.forEach((a, i) => out.set(a.stream, { job: 'elrs', centres: [elrs.length === 1 ? 2442e6 : [2422e6, 2462e6, 2442e6][i % 3]] }));
+  const rest = (l: Adapter[]) => l.filter((a) => a.stream !== watch?.stream);
+  rest(elrs).forEach((a, i, l) => out.set(a.stream, { job: 'elrs', centres: [l.length === 1 ? 2442e6 : [2422e6, 2462e6, 2442e6][i % 3]] }));
   // The scan: neighbouring steps to each, the low ones to those that do not reach the top
   let left = scanSteps(want.low);
-  scan.sort((a, b) => a.top - b.top || a.stream - b.stream).forEach((a, i) => {
-    const mine = left.slice(0, Math.ceil(left.length / (scan.length - i))).filter((c) => c <= a.top);
+  rest(scan).sort((a, b) => a.top - b.top || a.stream - b.stream).forEach((a, i, l) => {
+    const mine = left.slice(0, Math.ceil(left.length / (l.length - i))).filter((c) => c <= a.top);
     left = left.slice(mine.length);
     if (mine.length) out.set(a.stream, { job: 'analog', centres: mine });
   });
+  const eye = all.find((a) => a.stream === watch?.stream);
+  if (eye) out.set(eye.stream, { job: 'watch', centres: [tuned(eye, watch!.hz)] });
   return out;
+}
+const tuned = (a: Adapter, hz: number) => Math.min(a.top, Math.round(hz / 5e6) * 5e6);
+// The picture is decoded on this PC, from 40 MHz without gaps
+export const canWatch = (a: Adapter) => !a.node && canScan(a);
+export const reaches = (a: Adapter, hz: number) => Math.abs(tuned(a, hz) - hz) <= 5e6;
+// The adapter to watch a transmitter with: one that scans, else one on the spectrum, else one on ELRS
+export function watcher(all: Adapter[], set: Record<string, Job>, want: Want, hz: number): Adapter | undefined {
+  const does = assign(all, set, want), rank = (a: Adapter) => ['analog', 'spectrum', 'elrs'].indexOf(does.get(a.stream)!.job);
+  return all.filter((a) => canWatch(a) && rank(a) >= 0 && reaches(a, hz)).sort((a, b) => rank(a) - rank(b) || a.stream - b.stream)[0];
 }
 
 // What a switch says: how many adapters it has, what they cover, why it has none, and whether it can be used

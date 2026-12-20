@@ -252,7 +252,8 @@ spans the panel says so, and when the transmitter is not inside the span it says
   quarter of a core), the same at 20 MS/s.
 - **In the app** it is the first *tap* (`src/tap.h`): a decoder that follows one signal in a view's
   samples on a thread of its own. Path A only. Each field goes to the page as YUV 4:2:0 (720 × 242 at
-  60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields).
+  60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields). In a view a click on an "analog
+  video" mark opens it, in Fleet **Watch** on a transmitter the scan found.
 - **Measured** (2026-11-18, with kepyur's decoder before v0.0.2): `fpv_sim.py` recordings, NTSC and PAL at 40 MS/s: 96.6 / 97.6 % of lines
   locked, colour, no lock losses; `test_core` checks NTSC at 40 MS/s and PAL at 20 MS/s synthesised in
   C++. Live on an 8812BU (no transmitter: the decoder searching): about 0.6 of a core at 40 MS/s and 0.3

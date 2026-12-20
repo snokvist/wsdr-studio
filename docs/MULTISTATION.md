@@ -289,6 +289,10 @@ unless noted.
        the adapter, if it is 18 dB weaker, on a MediaTek card 5 dB (measured with one strong transmitter near by,
        2026-12-20: 21 to 38 dB on two 8812BUs, 7 to 10 on an MT7921): it is named under its transmitter, not listed.
        Raceband channels are 37 MHz apart, so a MediaTek card may take a weaker neighbour for a copy.
+     - **Watch** shows a found transmitter's picture where the plots are (the video tap, docs/FPV.md). It takes an adapter
+       of this PC with 40 MHz without gaps: one that scans, else one on the spectrum, else one on ELRS. That one stays on
+       the transmitter until Stop, × or Esc; the others keep their jobs and share its scan steps, or the scan pauses. Nodes
+       send no picture.
      - The sidebar has the sweep's channels (**Change…**, `PlanDrawer.tsx`: one row of cells for the shared ones and one per adapter
        on its own; at most 16 stretches a row) and the step time, which is the analog scan's too.
      - Above the plot, each adapter's share is a bar in its colour: the shared ones on one line, own ones on lines above it.
