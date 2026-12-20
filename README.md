@@ -279,15 +279,17 @@ The window needs at least 1280 × 720.
 Experimental, MT7922 only, and only when its SDR mode was started with `SDR_TX=1` (mt-wifi-sdr's `sdr-up.sh`): the view
 then has a **Transmit…** button. Without that nothing in the app can transmit.
 
-- **What:** a test tone at 5805.1 MHz, or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
+- **What:** a test tone 0.1 MHz above the chosen frequency, or a SigMF recording at 1 to 5.85 MS/s from the recordings folder (an
   8812BU's 5 MHz span records one), scaled so that its strongest sample is as strong as the tone; one shorter than the
   time set repeats.
-- **Where and how strong:** 5805 MHz, fixed by the module. The power slider starts at the card's lowest, adds up to 9.5 dB, and
+- **Where and how strong:** 5745, 5765, 5785, 5805 (the default) or 5825 MHz; the module allows no other (before
+  2026-12-20: 5805 only). The power slider starts at the card's lowest, adds up to 9.5 dB, and
   goes back to the lowest after each start.
-- **Copies:** the card doesn't filter its output, so weaker copies of the signal go out on both sides of it, spaced by the
-  sample rate (at 5 MS/s: around 5800, 5810, 5795 MHz and so on). Measured on an 8812BU, the test tone's strongest copy is
+- **Copies:** the card filters its output only a little, so weaker copies of the signal go out on both sides of it, spaced by the
+  sample rate (at 5805 MHz and 5 MS/s: around 5800, 5810, 5795 MHz and so on). Measured on an 8812BU, the test tone's strongest copy is
   34 dB below it. A recording's are stronger: at 5 MS/s, 12 dB down for what lies 1 MHz off its centre, and by calculation
-  not weaker at all at its edges. Many fainter lines, from about 35 dB down, go out between them.
+  not weaker at all at its edges. Many fainter lines, from about 35 dB down, go out between them. (All measured before mt-wifi-sdr's filter of 2026-12-20, which
+  mainly weakens the copies 10 MHz and further away.)
 - **How long:** 2 to 60 s. It ends earlier with Stop, when the view is stopped, or when the app's window closes.
 - The card can't receive meanwhile: its view pauses and then goes on. A second adapter in view B shows what is sent.
 - Only a view on this PC transmits: no Fleet adapter, no node. Check that you are allowed to transmit there.

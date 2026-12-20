@@ -17,7 +17,7 @@ export type Device = {
 export type Caps = {
   open: boolean; adapter?: string; pid?: number; bus?: number; port?: string; chip?: string; superspeed?: boolean; ship_us?: number; paths?: number;
   rates?: Rate[]; gain_max?: number; gain_step?: number;
-  tx?: { freq: number; gain_max: number }; // it may transmit (an MT7922 with SDR_TX=1), there only
+  tx?: { freq: number; freqs: number[]; gain_max: number }; // it may transmit (an MT7922 with SDR_TX=1), there only
 };
 export type TxFile = { name: string; seconds: number }; // a recording it can send
 // allow_gapped: a gapped span may be used (only ever because the user picked one)
@@ -67,7 +67,7 @@ export type Status = {
   rx?: { state: string; banks: number; restarts: number; channel: number; width: number; centre: number; fs: number; gapped?: boolean; error: string;
         offset?: boolean; hw_centre?: number; hw_fs?: number }; // offset: radio tuned beside the view
   record: { active: boolean; file: string; samples: number; seconds: number; bytes: number; error: string };
-  tx?: { seconds: number; sent: number }; // while it transmits (rx.state "transmitting"): asked for, sent so far
+  tx?: { freq: number; seconds: number; sent: number }; // while it transmits (rx.state "transmitting"): asked for, sent so far
   client_drops?: number;
   disk_free?: number; // bytes free where recordings go
 };

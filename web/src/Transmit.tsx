@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// A view's transmit strip (an MT7922 whose module allows it): what to send, how strong, how long; on air: how far, Stop.
+// A view's transmit strip (an MT7922 whose module allows it): what to send, where, how strong, how long; on air: how far, Stop.
 import { useEffect, useState } from 'react';
 import type { Caps, Status, TxFile } from './protocol';
 import { mhz } from './util';
@@ -12,6 +12,7 @@ export function Transmit(p: {
 }) {
   const [files, setFiles] = useState<TxFile[]>([]);
   const [signal, setSignal] = useState(''); // a recording's name; '': the test tone
+  const [freq, setFreq] = useState(p.tx.freq);
   const [gain, setGain] = useState(0);
   const [seconds, setSeconds] = useState(5);
   const [asked, setAsked] = useState(false); // Start sent, not answered
@@ -25,14 +26,14 @@ export function Transmit(p: {
     return (
       <div className="strip onair" role="status">
         <b>● ON AIR</b>
-        <span>{mhz(p.tx.freq, 0)} MHz · {Math.floor(onAir.sent)} of {onAir.seconds} s · receiving is paused</span>
+        <span>{mhz(onAir.freq, 0)} MHz · {Math.floor(onAir.sent)} of {onAir.seconds} s · receiving is paused</span>
         <button onClick={() => void ask({ action: 'stop' }).catch(() => {})}>■ Stop transmitting</button>
       </div>
     );
   const start = async () => {
     setAsked(true);
     try {
-      await ask({ action: 'start', seconds, gain_db: gain, file: signal || undefined });
+      await ask({ action: 'start', freq, seconds, gain_db: gain, file: signal || undefined });
       setGain(0); // the slider goes back to the lowest power after each start
     } catch {
       /* (a banner says why) */
@@ -41,12 +42,17 @@ export function Transmit(p: {
   };
   return (
     <div className="strip">
-      <b>Transmit at {mhz(p.tx.freq, 0)} MHz</b>
+      <label>
+        <b>Transmit at</b>{' '}
+        <select value={freq} onChange={(e) => setFreq(Number(e.target.value))}>
+          {p.tx.freqs.map((f) => <option key={f} value={f}>{mhz(f, 0)} MHz</option>)}
+        </select>
+      </label>
       <label>
         Signal{' '}
         <select value={signal} onFocus={list} onChange={(e) => setSignal(e.target.value)}
           title="Recordings (SigMF) at 1 to 5.85 MS/s from the recordings folder can be sent; one that is shorter than the time repeats">
-          <option value="">Test tone at {mhz(p.tx.freq + 1e5)} MHz</option>
+          <option value="">Test tone at {mhz(freq + 1e5)} MHz</option>
           {files.map((f) => (
             <option key={f.name} value={f.name}>{f.name} · {f.seconds.toFixed(1)} s</option>
           ))}
