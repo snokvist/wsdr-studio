@@ -47,7 +47,7 @@ export function BandView(p: {
   scale: Scale | null; // the user's scale; null: Auto
   showAvg: boolean; showPeak: boolean; toggleTrace: (t: 'avg' | 'peak') => void; // the traces (shared with the other views)
   devices: Device[]; // this PC's adapters
-  off: Prefs['fleetOff']; setOff: (key: string, mac?: string) => void; // which of them are left alone (bus-port)
+  off: Prefs['fleetOff']; setOff: (key: string, mac?: string) => void; // which of them are left alone, by bus-port (mac: '' not known yet; left out: back on Auto)
   want: Want; jobs: Prefs['fleetJobs']; setJob: (mac: string, j: Job | 'auto') => void; // Look for's switches, the jobs set by hand
   setListen: (x: Listen | null) => void; analog: AnalogStore; // for the panel: what the adapters do, what the scan found
   sidebar: HTMLElement | null; // where the sidebar's groups go
@@ -78,7 +78,7 @@ export function BandView(p: {
   const firstPass = useRef(0); // when the plan has been once over its channels (ms): before, some are not heard yet
   const drawRef = useRef<() => void>(() => {});
   const opening = useRef(new Map<number, string>()); // stream -> the adapter being opened there
-  const tried = useRef(new Map<string, { n: number; at: number; why: string }>()); // this PC's that were opened; why: it did not
+  const tried = useRef(new Map<string, { n: number; at: number; why: string }>()); // this PC's that this view opened: failures, when, and why it is not open ('': it opened)
   const here = useRef(new Map<number, number>()); // when a stream was last open (ms)
   const scanning = useRef(new Set<number>()); // the streams that scan for analog video
   const mine = useRef(new Set<number>()); // the streams this view opened: leaving closes these (not another window's or a script's)
@@ -151,8 +151,9 @@ export function BandView(p: {
       p.hub.request('fleet', { watch: true }).catch(() => {});
     },
   }), [p.hub]);
-  // Leaving closes the fleet down: the plan stops (the hub's one plan: with two windows on one hub,
-  // leaving Fleet in either stops it), the streams this view opened close, and the hub's nodes stop sending rows if no other window shows the fleet.
+  // Leaving closes the fleet down: the plan stops (the hub's one plan: another window in the Fleet then
+  // sends its own again), the streams this view opened close, and the hub's nodes stop sending rows if no other window
+  // shows the fleet.
   useEffect(() => {
     gone.current = false;
     return () => {
@@ -505,7 +506,7 @@ export function BandView(p: {
         if (now - t.at > SOON_MS) tried.current.delete(k);
         else tried.current.set(k, { n: t.n + 1, at: now, why: 'it stopped again' });
       }
-    const off = [...st.current.stations.values()].find((x) => x.open && x.key && p.jobs[x.mac] === 'off'); // (switched off on another bus)
+    const off = [...st.current.stations.values()].find((x) => x.open && x.key && mine.current.has(x.stream) && (p.jobs[x.mac] === 'off' || p.off[x.key] === '')); // (on another bus now, or as it opened)
     if (off) return void remove(off);
     const next = p.devices.find((d) => {
       const k = devKey(d), t = tried.current.get(k);
@@ -675,7 +676,7 @@ export function BandView(p: {
   const closed = p.devices.filter((d) => !inFleet.has(devKey(d)));
   const closedWhy = (d: Device) => {
     const k = devKey(d), t = tried.current.get(k);
-    return k in p.off ? 'Off' : !d.can_open ? 'Not available: another program has it, or this user may not open it' : t?.why ? `Did not open: ${t.why}` : 'Opening…';
+    return k in p.off ? 'Off' : !d.can_open ? 'Not available: another program has it, or this user may not open it' : t?.why ? `Not open: ${t.why}` : 'Opening…';
   };
   const doing = (s: Station) => {
     if (!s.open) return s.detached ? 'Not connected' : 'Offline';

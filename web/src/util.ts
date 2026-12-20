@@ -152,8 +152,7 @@ export function loadPrefs(): Prefs {
     if (p.recFormat !== 'pk48') delete p.recFormat;
     if (p.look === undefined && p.wifiMarks) p.look = 'all'; // before Look for: the "Mark signals" switch
     delete p.wifiMarks;
-    p.fleetRange ??= p.bandRange; // (the old one stays as it was: an older version cannot read the FPV ranges)
-    if (!p.fleetRange) delete p.fleetRange;
+    p.fleetRange ??= p.bandRange ?? d.fleetRange; // (the old one stays as it was: an older version cannot read the FPV ranges)
     delete p.fleetLocal; // before: this PC's adapters were added to the Fleet one by one,
     delete p.fleetEars; // and the ones to search picked there
     if (p.fleetPlan?.who) p.fleetPlan.who = Object.fromEntries(Object.entries(p.fleetPlan.who).filter(([, w]) => Array.isArray(w)));

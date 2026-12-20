@@ -158,7 +158,7 @@ export default function App() {
   // one of this PC's off (with its MAC: it may be listed on another bus next time) or, without, back on Auto
   const setOff = (key: string, mac?: string) => updatePrefs((old) => {
     const was = mac ?? old.fleetOff[key], { [was]: _, ...jobs } = old.fleetJobs;
-    const fleetOff = Object.fromEntries(Object.entries(old.fleetOff).filter(([k, m]) => k !== key && (!was || m !== was)));
+    const fleetOff = Object.fromEntries(Object.entries(old.fleetOff).filter(([k, m]) => k !== key && (mac !== undefined || !was || m !== was))); // (Auto: wherever it was listed)
     return mac === undefined ? { fleetOff, fleetJobs: jobs } : { fleetOff: { ...fleetOff, [key]: mac }, fleetJobs: mac ? { ...jobs, [mac]: 'off' } : jobs };
   });
   const setJob = (mac: string, j: Job | 'auto') => updatePrefs((old) => {
