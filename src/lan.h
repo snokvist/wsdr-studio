@@ -13,6 +13,8 @@
 // such a stream go to the node and stream that hold it now. One that leaves its stream is announced as
 // {"type":"caps","open":false,"detached":true}. While no UI client shows the fleet ({"cmd":"fleet",
 // "watch":true}, main.cpp) the hub tells its nodes to pause their rows ({"cmd":"rows","on":false}).
+// Every 2 s it asks each for its time ({"cmd":"clock"}) and puts the UTC times of its ELRS packets on its own clock
+// (protocol.h NodeClock).
 //
 // Discovery: the hub broadcasts a UDP beacon every 2 s ({"wsdr_hub":1,"hub":ID,"name":host,"port":P,
 // "pairing":bool} to port kLanPort, its id kept in config_dir()/hub-id); a node without --node-url dials its own

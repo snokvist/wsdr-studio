@@ -894,6 +894,12 @@ int main(int argc, char **argv) {
           r["id"] = cmd["id"];
         return reply(r);
       }
+      if (name == "clock") { // this host's time, for its hub (protocol.h NodeClock)
+        json r = {{"type", "ack"}, {"cmd", "clock"}, {"utc", wsdr::utc_now()}};
+        if (cmd.contains("id"))
+          r["id"] = cmd["id"];
+        return reply(r);
+      }
       // pairing nodes (lan.h): {"cmd":"pair","open":bool} (the hub starts for the first), {"cmd":"pair",
       // "node":ID,"accept":bool}, {"cmd":"forget","node":ID}; the hub's {"type":"pairing",...} says the rest
       if (name == "pair" || name == "forget") {
