@@ -237,7 +237,7 @@ private:
 
   std::thread _tx;
   std::atomic<bool> _tx_on{false}, _tx_quit{false}, _tx_failed{false}; // failed: the card may still transmit
-  std::atomic<double> _tx_seconds{0}, _tx_sent{0};                     // s: asked for, handed to the card
+  std::atomic<double> _tx_hz{0}, _tx_seconds{0}, _tx_sent{0};          // s: asked for, handed to the card
   uint64_t _tx_id = 0; // (command thread) counts transmissions: a stale _tx_end is ignored
 
   mutable std::mutex _sm; // status strings

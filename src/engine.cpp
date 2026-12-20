@@ -590,6 +590,10 @@ void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
     throw CmdError("busy", "stop the sweep first");
   const double seconds = num(c, "seconds", 1, 60);
   const double gain = c.contains("gain_db") ? num(c, "gain_db", 0, caps.tx_gain_max) : 0;
+  const double freq = c.contains("freq") ? num(c, "freq", 0, 1e10) : wsdr::Receiver::kTxHz;
+  const std::vector<double> freqs = r->tx_frequencies();
+  if (std::find(freqs.begin(), freqs.end(), freq) == freqs.end())
+    throw CmdError("bad_request", "transmitting is not allowed at this frequency");
   TxSignal signal = c.contains("file") ? TxSignal(_rec_dir, c["file"].get<std::string>(), seconds) : TxSignal();
   // Once in ~6200 starts a short receive stream right before a transmission took the card off its bus until a cold boot
   // (unexplained): so only after a run of a second, and not right after it.
@@ -610,10 +614,11 @@ void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
     throw CmdError("busy", "stopped before it started");
   }
   _tx_quit = false;
+  _tx_hz = freq;
   _tx_seconds = seconds;
   _tx_sent = 0;
   try {
-    r->tx_start(signal.rate(), gain);
+    r->tx_start(signal.rate(), gain, 262144, freq);
     _tx = std::thread(&Engine::tx_loop, this, r, std::move(signal), seconds, from, ++_tx_id);
   } catch (const std::exception &e) { // (tx_start doesn't say whether the transmitter is off again)
     _tx_failed = true;
@@ -1038,7 +1043,8 @@ json Engine::settings() const {
 }
 
 json Engine::caps() const {
-  const bool open = rx() != nullptr;
+  const auto dev = rx();
+  const bool open = dev != nullptr;
   std::lock_guard<std::mutex> l(_sm);
   json j = {{"type", "caps"}, {"open", open}};
   if (open) {
@@ -1066,7 +1072,7 @@ json Engine::caps() const {
     j["gain_max"] = _caps.gain_max;
     j["gain_step"] = _caps.gain_step;
     if (_caps.tx)
-      j["tx"] = {{"freq", wsdr::Receiver::kTxHz}, {"gain_max", _caps.tx_gain_max}};
+      j["tx"] = {{"freq", wsdr::Receiver::kTxHz}, {"freqs", dev->tx_frequencies()}, {"gain_max", _caps.tx_gain_max}};
     j["sweep"] = {{"max_centres", kSweepMaxCentres}, {"dwell_ms", {kSweepDwellMs[0], kSweepDwellMs[1]}}};
   }
   return j;
@@ -1113,7 +1119,7 @@ json Engine::status() const {
   }
   if (_tx_on) {
     j["rx"]["state"] = "transmitting";
-    j["tx"] = {{"seconds", _tx_seconds.load()}, {"sent", _tx_sent.load()}};
+    j["tx"] = {{"freq", _tx_hz.load()}, {"seconds", _tx_seconds.load()}, {"sent", _tx_sent.load()}};
   }
   j["ring_dropped"] = _ring.dropped();
   j["rows"] = _rows.load();
