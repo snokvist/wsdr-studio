@@ -74,8 +74,9 @@ Restart the service after a change: `sudo systemctl restart wsdr-node`.
 ## What a node computes
 
 A node sends spectrum rows, not samples. To leave room for several adapters on a small board it makes them from an even
-share of the samples of a continuous span: 1 in 8 at 80 MS/s, 1 in 4 at 40, 1 in 2 at 20, all from 10 down. Levels are
-the same; a burst shorter than about 1 ms can fall between. Looking for signals (Wi-Fi frames and the rest) is off unless asked for.
+share of the samples of a continuous span: 1 in 8 at 80 MS/s, 1 in 4 at 40, 1 in 2 at 20, all from 10 down. Average
+levels are the same; the peak trace of noise reads about 0.5 to 1.5 dB lower, and a burst shorter than about 1 ms (2 ms
+with an FFT of 16384) can fall between. Looking for signals (Wi-Fi frames and the rest) is off unless asked for.
 
 ## When it does not join
 

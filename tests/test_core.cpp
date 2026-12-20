@@ -283,6 +283,58 @@ static void test_light() {
     }
 }
 
+// Wi-Fi beacons come every 102.4 ms, a whole number of banks: the light rows' share must not stay in step with them.
+// One bank of tone per beacon, at each place in the share's round, shows in some row.
+static void test_light_beacon() {
+  for (const auto &[fs, every, fft] : {std::tuple{80e6, 8, 8192}, std::tuple{40e6, 4, 8192}, std::tuple{40e6, 4, 16384}, std::tuple{20e6, 2, 8192}}) {
+    const auto tone = tone_bank(fs / 8, fs, 512, 0, true);
+    const std::vector<uint8_t> quiet(tone.size());
+    const int beacon = static_cast<int>(std::lround(0.1024 * fs / 8192));
+    for (int at = 0; at < every; at++) {
+      Spectrum sp;
+      DspConfig c;
+      c.fft = fft;
+      c.light = true;
+      sp.configure(c);
+      wsdr::BankMeta m;
+      m.gen = 1;
+      m.fs = fs;
+      m.centre_hz = 5190e6;
+      int seen = 0;
+      for (int k = 0; k < 8 * beacon; k++) {
+        const auto &b = k % beacon == at ? tone : quiet;
+        sp.process(b.data(), b.size(), m, [&](const Row &r) { seen += *std::max_element(r.max.begin(), r.max.end()) > -40; });
+      }
+      CHECK(seen > 0);
+    }
+  }
+}
+
+// The share is for continuous spans only, and a new run starts with an FFT of its first samples.
+static void test_light_runs() {
+  const auto b = tone_bank(5e6, 40e6, 512, 0, true);
+  const auto ffts = [&](bool gapped, int banks, int new_run_at) {
+    Spectrum sp;
+    DspConfig c;
+    c.light = true;
+    sp.configure(c);
+    wsdr::BankMeta m;
+    m.gen = 1;
+    m.fs = 40e6;
+    m.centre_hz = 5190e6;
+    m.gapped = gapped;
+    for (int k = 0; k < banks; k++) {
+      if (k == new_run_at)
+        m.gen++;
+      sp.process(b.data(), b.size(), m, [](const Row &) {});
+    }
+    return sp.ffts();
+  };
+  CHECK(ffts(true, 16, -1) == 16);
+  CHECK(ffts(false, 3, -1) == 1);
+  CHECK(ffts(false, 3, 2) == 2); // (in the middle of what is left out)
+}
+
 static void test_reduce_and_frame() {
   Spectrum sp;
   DspConfig c;
@@ -3129,6 +3181,8 @@ int main(int argc, char **argv) {
   test_recorder();
   test_gapped();
   test_light();
+  test_light_beacon();
+  test_light_runs();
   test_one_path_run();
   test_crop();
   test_wifi_frames();

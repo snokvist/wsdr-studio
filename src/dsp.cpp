@@ -42,7 +42,7 @@ struct Spectrum::Path {
   fftwf_complex *in = nullptr, *out = nullptr;
   fftwf_plan plan = nullptr;
   int fill = 0;                   // samples in `in`
-  int skip = 0;                   // banks to leave out before the next FFT (DspConfig::light)
+  int skip = 0, turn = 0;         // DspConfig::light: samples to leave out before the next FFT; its place in the round
   std::vector<float> sum, max;    // linear power per DISPLAY bin (fftshifted, <= kMaxBins)
   std::vector<float> one;         // this FFT's power per display bin
   int count = 0;                  // FFTs in the current row
@@ -254,7 +254,7 @@ void Spectrum::reset(const wsdr::BankMeta &m) {
   // (the DC block keeps its state across a gapped run's gaps: the DC offset drifts far more slowly)
   for (auto &p : _paths) {
     p->dc = wsdr::DcBlock();
-    p->fill = p->skip = 0;
+    p->fill = p->skip = p->turn = 0;
     p->count = 0;
     p->row_samples = 0;
     p->row_t0 = now;
@@ -290,7 +290,7 @@ void Spectrum::process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &
     if (from != p.index && _paths.size() > 1)
       continue;
     if (p.skip > 0) { // (they count for the row's time)
-      p.skip--;
+      p.skip -= static_cast<int>(ns);
       p.row_samples += static_cast<double>(ns);
       continue;
     }
@@ -372,8 +372,12 @@ void Spectrum::process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &
       if (_gapped)
         p.row_t0 = clock();
     }
-    if (p.fill == 0) // (an FFT of two banks: both, then as many times the share left out)
-      p.skip = (every - 1) * std::max(1, static_cast<int>(static_cast<size_t>(n) / std::max<size_t>(ns, 1)));
+    // One bank (or FFT, if longer) of every `every`, a place later each round: a fixed place stays in step with
+    // Wi-Fi beacons (102.4 ms is a whole number of rounds), which would then be missed for seconds on end.
+    if (p.fill == 0) {
+      p.turn = (p.turn + 1) % every;
+      p.skip = p.turn ? every * std::max(n, static_cast<int>(ns)) : 0;
+    }
   }
 }
 
