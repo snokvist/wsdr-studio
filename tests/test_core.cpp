@@ -2692,6 +2692,23 @@ static void test_lan_auth() {
   fs::remove_all(dir);
 }
 
+// A node's rows and marks, stamped on its own monotonic clock, come out on this host's, still as far apart.
+static void test_retag() {
+  Row r;
+  r.avg = r.max = std::vector<float>(8, -50.f);
+  const double here = now_s(), there = here + 12345; // (the node has been up for longer)
+  auto f = encode_row(r, {there, wsdr::utc_now(), 0});
+  const double ahead = retag_row(f, 17);
+  const double t = get_le<double>(f.data(), 16);
+  CHECK(get_le<uint16_t>(f.data(), 56) == 17 && std::abs(t - here) < 0.1 && std::abs(ahead - (there - t)) < 1e-6);
+  nlohmann::json e = {{"type", "wifi"}, {"frames", {{{"t", there + 0.5}}}}, {"other", {{there + 0.25, 5806.0, 6, "A"}}}};
+  retag_marks(e, ahead);
+  CHECK(std::abs(e["frames"][0]["t"].get<double>() - t - 0.5) < 1e-6 && std::abs(e["other"][0][0].get<double>() - t - 0.25) < 1e-6);
+  CHECK(e["other"][0][1] == 5806.0);
+  auto g = encode_row(r, {there, 0, 0}); // (no capture time: left as it is)
+  CHECK(retag_row(g, 17) == 0 && get_le<double>(g.data(), 16) == there);
+}
+
 // A node's clock against the hub's (protocol.h): it is `ahead`, and its answers take `there` and `back` (s).
 static void test_node_clock() {
   NodeClock c;
@@ -3330,6 +3347,7 @@ static const struct {
     {"row_golden", test_row_golden},
     {"step_hold", test_step_hold},
     {"lan_auth", test_lan_auth},
+    {"retag", test_retag},
     {"node_clock", test_node_clock},
     {"planner", test_planner},
     {"recorder", test_recorder},

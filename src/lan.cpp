@@ -324,7 +324,7 @@ struct Hub::Impl {
   void node_down(const NodeSession *s);
   void fail_pending(const NodeSession *s);
   void from_node(const NodeSession &s, json e);
-  void row_from_node(const NodeSession &s, std::vector<uint8_t> &&frame);
+  void row_from_node(NodeSession &s, std::vector<uint8_t> &&frame);
 };
 
 class NodeSession : public std::enable_shared_from_this<NodeSession> {
@@ -332,6 +332,7 @@ public:
   NodeSession(tcp::socket &&s, Hub::Impl &hub) : _ws(std::move(s)), _hub(hub), _timer(hub.io) {}
   std::string node, name, host; // host: the node's address (a reconnect comes from the same one)
   NodeClock clock;
+  double ahead = 0; // its monotonic clock less this host's, as its latest row says (retag_row)
 
   // (counted in hub.unauthed until it authenticates or closes)
   void accept(http::request<http::string_body> req) {
@@ -655,6 +656,8 @@ void Hub::Impl::from_node(const NodeSession &s, json e) {
   e["stream"] = e["slot"] = hs;
   e["node"] = s.node;
   e["node_name"] = s.name;
+  if (*type == "wifi")
+    retag_marks(e, s.ahead);
   if (*type == "elrs") { // its UTC times, on this host's clock
     e.at("t_utc") = e.at("t_utc").get<double>() - s.clock.ahead;
     for (json &p : e.at("packets"))
@@ -671,11 +674,11 @@ void Hub::Impl::from_node(const NodeSession &s, json e) {
   cb.event(std::move(text));
 }
 
-void Hub::Impl::row_from_node(const NodeSession &s, std::vector<uint8_t> &&frame) {
+void Hub::Impl::row_from_node(NodeSession &s, std::vector<uint8_t> &&frame) {
   const int hs = stream_for(s.node, get_le<uint16_t>(frame.data(), 56));
   if (hs < 0)
     return;
-  retag_row(frame, hs);
+  s.ahead = retag_row(frame, hs);
   cb.row(std::move(frame));
 }
 

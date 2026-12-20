@@ -24,10 +24,19 @@ uint8_t q(float db) {
 
 double utc_to_now_s(double t_utc) { return now_s() - (wsdr::utc_now() - t_utc); }
 
-void retag_row(std::vector<uint8_t> &f, int stream) {
+double retag_row(std::vector<uint8_t> &f, int stream) {
+  const double t = get_le<double>(f.data(), 16);
   put_le<uint16_t>(f, 56, static_cast<uint16_t>(stream));
   if (const double t_utc = get_le<double>(f.data(), 48); t_utc > 0)
     put_le<double>(f, 16, utc_to_now_s(t_utc)); // (the sender's own monotonic t means nothing here)
+  return t - get_le<double>(f.data(), 16);
+}
+
+void retag_marks(nlohmann::json &wifi, double ahead) {
+  for (nlohmann::json &f : wifi.at("frames"))
+    f.at("t") = f.at("t").get<double>() - ahead;
+  for (nlohmann::json &o : wifi.at("other"))
+    o.at(0) = o.at(0).get<double>() - ahead;
 }
 
 std::string dump_safe(const nlohmann::json &j) { return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
