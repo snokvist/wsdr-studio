@@ -147,10 +147,7 @@ export default function App() {
   const { fleetLook } = prefs, scans = inBand && fleetLook.analog;
   useEffect(() => {
     if (!scans) analog.clear();
-  }, [scans, analog]);
-  useEffect(() => {
-    if (!inBand) setWatched(null);
-  }, [inBand]);
+  }, [scans, inBand, analog]);
   const fleetRange: Range = !fleetLook.analog && RANGES[prefs.fleetRange].whole ? '5' : prefs.fleetRange === 'fpvl' && !fleetLook.low ? 'fpv' : prefs.fleetRange;
   const setWant = (k: keyof Want, on: boolean) => updatePrefs((old) => {
     const want = { ...old.fleetLook, [k]: on };

@@ -285,8 +285,8 @@ unless noted.
        - The others are on Spectrum: they share the sweep's channels, or sweep their own.
      - **The table of analog FPV channels** in the panel: a press on one shows its picture where the plots are (the video
        tap, docs/FPV.md); with Analog video on, those the scan hears video on are lit (`web/src/look/analog.ts`, from the
-       finder's marks and the rows; a mark within 3 MHz of a channel, for 15 s). What is more than 5 dB below the strongest
-       is lit weakly: an adapter hears a strong transmitter at wrong places too, about 40 MHz off and mirrored about its
+       finder's marks and the rows; a mark within 3 MHz of a channel, for 15 s or two passes). What is more than 5 dB below the
+       strongest that adapters of its kind hear is only outlined: an adapter hears a strong transmitter at wrong places too, about 40 MHz off and mirrored about its
        tuned centre (measured 2026-12-20: 21 to 42 dB weaker on 8812BUs, the former 7 to 10 dB on an MT7921).
      - The picture takes an adapter of this PC with 40 MHz without gaps: one that scans, else one on the spectrum, else one
        on ELRS. That one stays on the channel until it is pressed again, × or Esc; the others keep their jobs and share its

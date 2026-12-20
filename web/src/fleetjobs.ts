@@ -62,7 +62,8 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want, wat
 const tuned = (a: Adapter, hz: number) => Math.min(a.top, Math.round(hz / 5e6) * 5e6);
 // The picture is decoded on this PC, from 40 MHz without gaps
 export const canWatch = (a: Adapter) => !a.node && canScan(a);
-export const reaches = (a: Adapter, hz: number) => Math.abs(tuned(a, hz) - hz) <= 5e6;
+export const REACH = 5e6; // how far past the highest centre it tunes its picture may be
+export const reaches = (a: Adapter, hz: number) => hz <= a.top + REACH;
 // The adapter to watch a channel with: one that scans, else one on the spectrum, else one on ELRS
 export function watcher(all: Adapter[], set: Record<string, Job>, want: Want, hz: number): Adapter | undefined {
   const does = assign(all, set, want), rank = (a: Adapter) => ['analog', 'spectrum', 'elrs'].indexOf(does.get(a.stream)!.job);

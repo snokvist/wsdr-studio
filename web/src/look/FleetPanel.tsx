@@ -4,7 +4,6 @@
 import { useEffect, useState } from 'react';
 import { FPV_BANDS } from '../fpv';
 import type { JobState, Want } from '../fleetjobs';
-import { mhz } from '../util';
 import type { AnalogStore } from './analog';
 import { ElrsPanel } from './ElrsPanel';
 import type { ElrsStore } from './elrs';
@@ -37,11 +36,11 @@ function Channels({ analog, top, watched, setWatched }: { analog: AnalogStore; t
           <tr key={band}>
             <th scope="row">{band}</th>
             {chans.map((f, i) => {
-              const l = lit.get(f), on = watched === f * 1e6, off = !on && f * 1e6 > top;
-              const heard = !l ? '' : ` · video heard${l.db === null ? '' : `, ${l.db.toFixed(0)} dB over the noise`}${l.weak ? ', far weaker than the strongest: perhaps only an echo of it' : ''}`;
+              const weak = lit.get(f), on = watched === f * 1e6, off = !on && f * 1e6 > top;
+              const heard = weak === undefined ? '' : ` · video heard${weak ? ', far weaker than the strongest: perhaps only an echo of it' : ''}`;
               return (
                 <td key={f}>
-                  <button className={[on && 'on', l && (l.weak ? 'weak' : 'lit')].filter(Boolean).join(' ')} aria-pressed={on} disabled={off}
+                  <button className={[on && 'on', weak !== undefined && (weak ? 'weak' : 'lit')].filter(Boolean).join(' ')} aria-pressed={on} disabled={off}
                     aria-label={`${band}${i + 1}${heard}`} title={`${band}${i + 1}, ${f} MHz${heard} · ${off ? why : on ? 'close its picture' : 'show its picture'}`}
                     onClick={() => setWatched(on ? null : f * 1e6)}>
                     {f}
@@ -87,14 +86,14 @@ export function FleetPanel(p: {
       <span className="note">{want.analog ? 'Lit: video heard there. Press a channel for its picture.' : 'Press a channel for its picture. Switched on, the scan lights those with video on them.'}</span>
       {want.analog && (
         <button className={want.low ? 'toggle mini on' : 'toggle mini'} role="switch" aria-checked={want.low} onClick={() => p.setWant('low', !want.low)}
-          title={`Scan the low band's channels too (L1 to L8, from ${mhz(5362e6, 0)} MHz): each pass takes longer`}>
+          title={`Scan the low band's channels too (L1 to L8, from 5362 MHz): each pass takes longer`}>
           <span>Low band too, 5362–5621 MHz</span>
           <span className="switch" aria-hidden="true">
             <i />
           </span>
         </button>
       )}
-      {!want.elrs && !want.analog && <span className="note">Switch on what you want to find: the adapters are set up for it. With neither on, they show the spectrum.</span>}
+      {!want.elrs && !want.analog && <span className="note">With neither switched on, the adapters show the spectrum.</span>}
     </section>
   );
   return (

@@ -163,8 +163,9 @@ The window needs at least 1280 × 720.
   **Sweep** (one dongle sweeps a range of channels; each sweep is a row of a heatmap); **Fleet** (all of
   this PC's dongles and the nodes' at once, opened and put to work by themselves: switch on **ELRS** or
   **Analog video** in the panel at the right, or both, and they set themselves up for it; the rest share the
-  channels of a spectrum sweep. The analog FPV channels with video on them light up there; a press on one shows its
-  picture. Each line under the plots says what a dongle does, and **Job** gives it another, or Off; docs/MULTISTATION.md; other Linux hosts and boards join as nodes with the wsdr-node package: docs/NODE.md). Switching
+  channels of a spectrum sweep. The analog FPV channels with video on them light up there; a press on one shows
+  its picture. Each line under the plots says what a dongle does, and **Job** gives it another, or Off;
+  docs/MULTISTATION.md; other Linux hosts and boards join as nodes with the wsdr-node package: docs/NODE.md). Switching
   mode closes the old one (what the new mode does not show stops; only a recording that would end is
   asked about). Two views need two dongles. Beside the modes: what the colours show (the waterfall,
   the heatmap or Fleet's lanes): max or mean.

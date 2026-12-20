@@ -14,7 +14,7 @@ import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device, Look } from './protocol';
-import { assign, canElrs, canScan, canWatch, eitherOr, jobState, reaches, watcher, type Job, type Want } from './fleetjobs';
+import { assign, canElrs, canScan, canWatch, eitherOr, jobState, REACH, reaches, watcher, type Job, type Want } from './fleetjobs';
 import type { AnalogStore } from './look/analog';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
@@ -116,7 +116,10 @@ export function BandView(p: {
         slot: null,
         any: (r) => {
           if (r.slot < VIEWS) return; // (views A and B are never the fleet's)
-          if (scanning.current.has(r.slot)) p.analog.row(r, station(r.slot).gain);
+          if (scanning.current.has(r.slot)) {
+            const s = station(r.slot); // (levels compare between cards of a kind, and on AGC with no other's)
+            p.analog.row(r, s.gain, s.gainSet === 'AGC' ? `AGC ${r.slot}` : `${s.mt}`);
+          }
           if (ingestRow(station(r.slot), r, (f) => (f >= lo && f < lo + n * 1e6 ? Math.floor((f - lo) / 1e6) : -1), opts.current.smooth)) requestDraw();
         },
         event: (e) => {
@@ -179,6 +182,7 @@ export function BandView(p: {
           void p.hub.request('dsp', { stream: s.stream, look: 'off' }).catch(() => {});
       asked.current.clear();
       p.setListen(null);
+      p.setWatched(null);
       told.current = '';
       for (const stream of mine.current) void p.hub.request('close', { stream }).catch(() => {});
       mine.current.clear();
@@ -575,6 +579,8 @@ export function BandView(p: {
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
     scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || s === eye).map((s) => s.stream));
+    const most = Math.max(0, ...[...does.values()].map((d) => (d.job === 'analog' ? d.centres.length : 0)));
+    p.analog.keep = Math.max(15, (2 * most * p.period) / 1e3);
   });
   // The spectrum sweep's channels: shared, and by MAC an adapter's own
   const chans = p.plan.chans ?? chansOf('5');
@@ -607,7 +613,7 @@ export function BandView(p: {
     sweeping: s.sweeping, skipped: Math.round(s.skipped),
   }));
   const state = (k: 'elrs' | 'analog') => jobState(able, p.jobs, p.want, does, k, p.period);
-  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(able, p.jobs), top: Math.max(0, ...able.filter((s) => s.open && canWatch(s)).map((s) => s.top + 5e6)) }; // (reaches)
+  const listen: Listen = { views, elrs: state('elrs'), analog: state('analog'), either: eitherOr(able, p.jobs), top: Math.max(0, ...able.filter((s) => s.open && canWatch(s)).map((s) => s.top + REACH)) };
   // (compared here, not as the effect's dependency: the stations are no state of React's, and a render it throws away
   // would count as having told)
   useEffect(() => {
