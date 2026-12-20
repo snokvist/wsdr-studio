@@ -109,7 +109,7 @@ export function BandView(p: {
         slot: null,
         any: (r) => {
           if (r.slot < VIEWS) return; // (views A and B are never the fleet's)
-          if (ingestRow(station(r.slot), r, lo, n, opts.current.smooth)) requestDraw();
+          if (ingestRow(station(r.slot), r, (f) => (f >= lo && f < lo + n * 1e6 ? Math.floor((f - lo) / 1e6) : -1), opts.current.smooth)) requestDraw();
         },
         // (each time the socket comes up: a reconnected client is a new one at the server)
         connection: (up) => void (up && p.hub.request('fleet', { watch: true }).catch(() => {})),
