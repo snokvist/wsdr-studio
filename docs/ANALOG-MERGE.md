@@ -89,6 +89,12 @@ noise under that unreadable, and the two adapters' small differences in gain rip
 and a fade or burst, which reads far above it, still weighs its lines down (the simulated fades gave the same with and
 without it).
 
+What it costs: live, the backend took 109–111 % of a core with one adapter on the picture (145 at 40) and 115–118 %
+with two merged (180 at 40), but each decoder loses the colour for half a second now and then, 2–4 times in 90 s on
+a quiet run and up to 47 on a bad one; at 40 it did not once. A merged frame is grey only when both have lost it at
+once (5 % of the frames on that bad run), and a decoder without the colour weighs a hundredth while another has it.
+The picture's decoders are opened once their adapters are on the channel at the new rate, so a picture starts once.
+
 ## What was measured and left out
 
 - Instead of the 20 MS/s floor: the decoder's discriminator noise (its channel filter narrows in noise, so fades

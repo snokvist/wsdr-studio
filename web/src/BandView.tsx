@@ -533,17 +533,26 @@ export function BandView(p: {
   const kept = able.find((x) => x.open && x.mac === eyeMac.current);
   const eye = p.watched === null || (eyeMac.current && !kept) ? undefined : kept && reaches(kept, p.watched) ? kept : watcher(able, p.jobs, p.want, p.watched);
   const watch: Watch | undefined = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched, with: mates(able, p.jobs, p.want, p.watched, eye).map((s) => s.stream) } : undefined;
-  // An adapter's decoder is opened once the hub has put it on the picture (staring at the rate asked, or its own
-  // narrowest), so the picture starts once and not again at the new rate
-  const settled = (stream: number) => {
-    const s = st.current.stations.get(stream), a = planEv.on ? planEv.assignments?.find((x) => x.stream === stream) : undefined;
-    const asked = s && planEv.adapters?.[s.mac];
-    return !!a && !!s && typeof asked === 'object' && asked.fs === WATCH_FS && a.centres.length === 1 && s.fs === a.fs && !s.sweeping;
+  const does = assign(able, p.jobs, p.want, watch);
+  const steps = (s: Station) => {
+    const d = does.get(s.stream);
+    return d && 'centres' in d ? d.centres : null;
   };
-  const ready = !!watch && settled(watch.stream);
-  const withKey = watch?.with.filter(settled).join(',') ?? '';
+  const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
+  // An adapter's decoder is opened once the hub has it on the picture's centre at the rate the plan gave it, so the
+  // picture starts once and not again at the new rate; once open it stays, whatever the plan says after
+  const settled = (stream: number) => {
+    const s = st.current.stations.get(stream), asked = s && planEv.adapters?.[s.mac];
+    return !!s && !s.sweeping && typeof asked === 'object' && asked.fs === WATCH_FS && s.fs === shareOf(s)?.fs && s.centre === steps(s)?.[0];
+  };
+  const leadKey = watch ? `${watch.stream} ${watch.hz}` : '', leadOpen = useRef('');
+  const ready = !!watch && (leadOpen.current === leadKey || settled(watch.stream));
+  const mateTaps = useRef(new Map<number, { stop: () => void }>());
+  const ripe = watch?.with.filter((s) => mateTaps.current.has(s) || settled(s)) ?? [];
+  const mateKey = `${watch?.with.join(',')} ${ripe.join(',')}`;
   useEffect(() => {
     eyeMac.current = eye?.mac ?? '';
+    if (!watch) leadOpen.current = '';
     if (p.watched === null || eye) return;
     setNote('The picture closed: no adapter of this PC can show it now');
     p.setWatched(null);
@@ -567,6 +576,7 @@ export function BandView(p: {
   useEffect(() => {
     if (!watch || !ready) return;
     const { stream, hz: freq } = watch;
+    leadOpen.current = leadKey;
     const tap = openTap(stream, freq, { merge: mergeKey, lead: true, comb: p.comb }, (e) => {
       setNote(`picture: ${e.message}`);
       p.setWatched(null);
@@ -587,17 +597,20 @@ export function BandView(p: {
       tap.stop();
     };
   }, [p.hub, watch?.stream, watch?.hz, p.comb, ready]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The others, opened and closed as they join and leave without touching the watcher's (one that cannot is left out)
+  // The others, each opened once settled and closed as it leaves, without touching the watcher's or each other's
   useEffect(() => {
-    if (!watch || !withKey) return;
-    const taps = withKey.split(',').map((s) => openTap(+s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}));
-    return () => taps.forEach((t) => t.stop());
-  }, [p.hub, mergeKey, withKey, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
-  const does = assign(able, p.jobs, p.want, watch);
-  const steps = (s: Station) => {
-    const d = does.get(s.stream);
-    return d && 'centres' in d ? d.centres : null;
-  };
+    const m = mateTaps.current;
+    return () => (m.forEach((t) => t.stop()), m.clear());
+  }, [p.hub, mergeKey, p.comb]);
+  useEffect(() => {
+    const m = mateTaps.current;
+    for (const [s, t] of m)
+      if (!watch?.with.includes(s)) {
+        t.stop();
+        m.delete(s);
+      }
+    for (const s of ripe) if (watch && !m.has(s)) m.set(s, openTap(s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}));
+  }, [p.hub, mergeKey, mateKey, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
     scanning.current = new Set(fleet.filter((s) => jobOf(s) === 'analog' || (jobOf(s) === 'watch' && s.stream === watch?.stream)).map((s) => s.stream)); // (as the finder: not the others merged into the picture)
@@ -657,7 +670,6 @@ export function BandView(p: {
       }
     }
   });
-  const shareOf = (s: Station) => (planEv.on ? planEv.assignments?.find((a) => a.stream === s.stream) : undefined);
   // a gapped share: how much of each step it samples (its link as it measured when it opened)
   const gappedText = (s: Station, a: PlanShare) => `gapped, ~${gappedPct(a.fs, s.usb3, s.shipUs)} % sampled`;
   const deafOf = (cs: number[], shares: PlanShare[]) => cs.filter((c) => !shares.some((a) => centre(c) >= a.lo && centre(c) <= a.hi)); // (past what they tune)
