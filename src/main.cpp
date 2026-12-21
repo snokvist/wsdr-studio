@@ -517,12 +517,12 @@ int main(int argc, char **argv) {
     engs[i]->set_light(a.node); // (small boards: both of a node's adapters must fit)
   };
   // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,
-  // "adapters":{mac:"out"|{"stretches":[...]}|{"centres":[...]}}} shares a range between the fleet's adapters
+  // "adapters":{mac:"out"|{"stretches":[...]}|{"centres":[...],"fs":Hz}}} shares a range between the fleet's adapters
   // (this host's streams kSlots.. and the hub's nodes'; never views A and B), sweeping on one grid, and
   // plans again (a new version) whenever that set of adapters changes. By MAC in "adapters", an adapter is
   // left out, or sweeps stretches of its own instead (on the same grid; they may overlap the shared range
-  // or another's), or takes just these steps on its widest span without gaps (one: it stays there; the Fleet's ELRS and
-  // analog jobs); the rest share the range. {"cmd":"plan","stop":true} ends it.
+  // or another's), or takes just these steps on its widest span without gaps, or at most "fs" (one: it stays there;
+  // the Fleet's ELRS and analog jobs); the rest share the range. {"cmd":"plan","stop":true} ends it.
   using Stretches = std::vector<std::pair<double, double>>;
   struct ActivePlan {
     bool on = false;
@@ -549,7 +549,7 @@ int main(int argc, char **argv) {
   struct FleetAdapter {
     PlanAdapter a;
     std::string mac, part;
-    double cont = 0; // its widest span without gaps
+    double cont = 0, least = 0; // its widest span without gaps, and its narrowest
   };
   const auto plan_adapters = [&](const std::set<std::string> &out) {
     std::vector<FleetAdapter> v;
@@ -559,11 +559,13 @@ int main(int argc, char **argv) {
         if (!mac.empty() && out.count(mac))
           return;
         // its widest continuous and gapped spans (the planner picks: adapter_span)
-        double cont = 0, gapped = 0;
+        double cont = 0, gapped = 0, least = 0;
         for (const auto &r : c.value("rates", json::array()))
           if (r.is_object()) {
             double &m = r.value("gapped", false) ? gapped : cont;
             m = std::max(m, r.value("fs", 0.0));
+            if (!r.value("gapped", false) && r.value("fs", 0.0) > 0)
+              least = least > 0 ? std::min(least, r.value("fs", 0.0)) : r.value("fs", 0.0);
           }
         // its bands (caps "bands"; a node of before that: the 8812EU, pid a81a, receives 5 GHz only)
         const json bands = c.value("bands", c.value("pid", 0) == 0xa81a ? json::array({"5"}) : json::array({"2.4", "5"}));
@@ -574,7 +576,7 @@ int main(int argc, char **argv) {
         adapter_span(pa, cont, gapped);
         if (pa.fs < 1e6)
           return;
-        v.push_back({pa, mac, std::to_string(s) + ":" + std::to_string(pa.fs) + (pa.gapped ? "g:" : ":") + mac, cont});
+        v.push_back({pa, mac, std::to_string(s) + ":" + std::to_string(pa.fs) + (pa.gapped ? "g:" : ":") + mac, cont, least});
       } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
       }
     };
@@ -636,12 +638,13 @@ int main(int argc, char **argv) {
       b.list.push_back(std::move(a));
     };
     std::vector<PlanAdapter> ad;
-    for (const auto &[a, mac, part, cont] : plan_adapters(pl.out)) {
+    for (const auto &[a, mac, part, cont, least] : plan_adapters(pl.out)) {
       b.sig += part + ";";
       b.parts[a.stream] = part;
       if (const auto c = pl.steps.find(mac); !mac.empty() && c != pl.steps.end()) {
         b.shares[a.stream] = "";
-        if (const double fs = std::min(cont, 40e6); fs > 0)
+        // (the span asked for, if it has one so narrow: the MediaTek cards have none below 40 MS/s)
+        if (const double fs = std::min({cont, 40e6, std::max(least, pl.adapters.value(mac, json::object()).value("fs", 40e6))}); fs > 0)
           add({a.stream, static_cast<int>(std::lround(std::log2(80e6 / fs))), fs, c->second.front() - fs / 2, c->second.back() + fs / 2, c->second, false}, true);
       } else if (const auto o = pl.own.find(mac); !mac.empty() && o != pl.own.end()) {
         b.shares[a.stream] = "";
@@ -977,14 +980,19 @@ int main(int argc, char **argv) {
                    std::all_of(v["centres"].begin(), v["centres"].end(), [](const json &x) { return x.is_number() && x >= 2.3e9 && x <= 6.46e9; })) {
             auto &c = steps[mac] = v["centres"].get<std::vector<double>>();
             std::sort(c.begin(), c.end());
+            const json fs = v.value("fs", json());
+            if (!fs.is_null() && !(fs.is_number() && std::set<double>{40e6, 20e6, 10e6, 5e6, 2.5e6}.count(fs.get<double>())))
+              good = false;
             v = {{"centres", c}};
+            if (!fs.is_null())
+              v["fs"] = fs;
           } else if (v.is_object() && v.contains("stretches") && parse(v["stretches"], os) && !os.empty())
             v = {{"stretches", os}}, own[mac] = std::move(os);
           else
             good = false;
         }
         if (!good)
-          return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs} or {centres: Hz}");
+          return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs} or {centres: Hz, fs: 40e6 / 2^k}");
         Stretches st;
         if (!cmd.contains("stretches") || !parse(cmd["stretches"], st) || (st.empty() && own.empty() && steps.empty()))
           return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6, 5.0-6.2 or 5.925-6.46 GHz");
@@ -1169,8 +1177,8 @@ int main(int argc, char **argv) {
         if (pl.on) { // an adapter came or went (plugged, unplugged, a node joined or left): plan again
           std::string sig;
           std::set<int> here;
-          for (const auto &[a, mac, part, cont] : plan_adapters(pl.out))
-            sig += part + ";", here.insert(a.stream);
+          for (const auto &f : plan_adapters(pl.out))
+            sig += f.part + ";", here.insert(f.a.stream);
           bool left = false;
           for (const auto &[s, share] : pl.shares)
             if (!here.count(s)) {

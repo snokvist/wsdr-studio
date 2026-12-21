@@ -84,7 +84,7 @@ float LineQuality::at(double t0, double t1) const {
   m4 /= k;
   const double s = m2m4_signal(m2, m4);
   if (s <= m2 / kNone) return kNone;
-  return static_cast<float>(std::min((m2 - s) / s, static_cast<double>(kNone)));
+  return static_cast<float>(std::clamp((m2 - s) / s, _fs < 30e6 ? static_cast<double>(kCut) : 0.0, static_cast<double>(kNone)));
 }
 
 void LineQuality::rows(const Frame &f, std::span<float> q) const {

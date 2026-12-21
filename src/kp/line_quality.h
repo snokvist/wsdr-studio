@@ -48,6 +48,9 @@ public:
   static constexpr double kLine = 64e-6;
   // A capture time this far before the last block's is a step of the clock, not the stamps' jitter (s).
   static constexpr double kStepBack = 1e-3;
+  // Below 30 MS/s the span cuts the carrier's outer sidebands and its envelope ripples (about -14 dB N/S on a
+  // clean carrier at 20 MS/s), so a line reads at least this there: clean adapters weigh alike (docs/ANALOG-MERGE.md).
+  static constexpr float kCut = 0.05f;
 
 private:
   struct Block {
