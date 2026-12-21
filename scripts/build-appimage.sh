@@ -59,7 +59,7 @@ $DOCKER run --rm -v "$R":/src:ro -v "$OUT":/out -e HOST_UID="$(id -u)" -e HOST_G
   cmake -S /src -B /tmp/b3 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_TOOLCHAIN_FILE=/src/packaging/x86_64-linux-gnu.cmake \
       -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" >/dev/null
   cmake --build /tmp/b3 -j"$(nproc)" --target wsdr-studiod test_core
-  if /lib64/ld-linux-x86-64.so.2 --help | grep -q "x86-64-v3 (supported"; then /tmp/b3/test_core; else echo "(this CPU does not run x86-64-v3: its tests skipped)"; fi
+  if /lib64/ld-linux-x86-64.so.2 --help | grep -q "^  x86-64-v3 (supported"; then /tmp/b3/test_core; else echo "(this CPU does not run x86-64-v3: its tests skipped)"; fi
   rm -rf /tmp/AppDir && DESTDIR=/tmp/AppDir cmake --install /tmp/b >/dev/null
   install -m 755 /tmp/b3/wsdr-studiod /tmp/AppDir/usr/bin/wsdr-studiod-v3
   test -f /tmp/AppDir/usr/share/wsdr-studio/web/index.html

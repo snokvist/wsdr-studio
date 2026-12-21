@@ -350,6 +350,9 @@ and `web/dist` (if Electron's binary is missing, run `node node_modules/electron
 **AppImage:** `scripts/build-appimage.sh` builds the web UI on the host and the backend inside an
 Ubuntu 22.04 container (Docker), then packages it with pinned, checksummed linuxdeploy, appimagetool,
 AppImage runtime and Electron (about 115 MB). Output: `build-appimage/wsdr-studio-x86_64.AppImage`.
+It carries the backend twice, for any x86-64 and for x86-64-v3 (AVX2, FMA: analog video decodes about a fifth
+faster); its launcher takes the second where the CPU runs it. `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2` in front of
+the AppImage makes it take the first.
 
 **Headless check:** `build/wsdr-studiod --headless-seconds 20 --pid 0xb812 --freq 5190e6 --rate 40`
 runs the engine and DSP without a UI and prints status JSON. `build/wsdr-studiod --pid 0xb812` alone
