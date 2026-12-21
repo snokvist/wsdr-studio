@@ -227,7 +227,7 @@ public:
     _d.clear();
     _fe.demod(x, n, _d);
     _fe.decode(_d, t_end);
-    if (_group && !_lead && t_end > 0 && _fe.stats().acquiring) // (searching gives no fields: the others are not to wait for it)
+    if (_group && t_end > 0 && _fe.stats().acquiring) // (searching gives no fields: the others are not to wait for it, the lead's either)
       _group->none(_place, t_end);
   }
 

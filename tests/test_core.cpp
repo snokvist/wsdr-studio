@@ -2285,6 +2285,40 @@ static void test_video_merge() {
   }
 }
 
+// The lead of a merge loses the signal (its antenna gone) while the other keeps it: the merged picture goes on at the
+// field rate, from the other alone, without waiting for the lead (a stall of 0.1 s before: kAlive in field_merge.cpp)
+static void test_video_merge_lead_lost() {
+  FmVideo gen(false, 40e6, 4e6, 8e6, 1, 80); // (PAL)
+  std::vector<int> at; // the block each merged picture came out at
+  int k = 0;
+  auto dl = video_tap().make(40e6, 4e6, {{"merge", "lead lost"}, {"lead", true}}, [&](std::vector<uint8_t> &&) { at.push_back(k); });
+  auto d2 = video_tap().make(40e6, 4e6, {{"merge", "lead lost"}}, [](std::vector<uint8_t> &&) {});
+  std::mt19937 rng(7);
+  std::normal_distribution<float> g(0, 1);
+  std::vector<std::complex<float>> x(8192), a(8192);
+  double t = 1.8e9;
+  const int blocks = static_cast<int>(1.4 * 40e6 / 8192), gone = static_cast<int>(0.4 * 40e6 / 8192);
+  for (; k < blocks; k++) {
+    gen.fill(x.data(), x.size());
+    for (size_t i = 0; i < x.size(); i++) {
+      x[i] *= 1000.f;
+      a[i] = (k < gone ? x[i] : 0.f) + 30.f * std::complex<float>(g(rng), g(rng));
+    }
+    dl->feed(a.data(), a.size(), nullptr, t);
+    d2->feed(x.data(), x.size(), nullptr, t);
+    t += 8192 / 40e6;
+  }
+  // the longest wait between merged pictures from the signal's loss on, in fields (PAL: 20 ms, 98 blocks)
+  int most = 0, after = 0;
+  for (size_t i = 1; i < at.size(); i++)
+    if (at[i] > gone)
+      most = std::max(most, at[i] - std::max(at[i - 1], gone)), after++;
+  const double fields = most * 8192 / 40e6 / 0.02;
+  CHECK(after > 40 && fields < 2);
+  if (std::getenv("TEST_VERBOSE") || !(after > 40 && fields < 2))
+    std::printf("  (lead lost: %d merged pictures after, longest wait %.1f fields)\n", after, fields);
+}
+
 // The video tap: analog video (FmVideo) to pictures. NTSC at 40 MS/s and PAL at 20 MS/s: locked, its
 // standard told, fields at their rate in order, each a field (720 x 242 / 288) with the picture's bright
 // sky above its darker ground, not held; a weak signal held; encode_video's chroma: a red picture has U
@@ -3602,6 +3636,7 @@ static const struct {
     {"field_merge", test_field_merge},
     {"line_quality", test_line_quality},
     {"video_merge", test_video_merge},
+    {"video_merge_lead_lost", test_video_merge_lead_lost},
     {"ble", test_ble},
     {"tx_signal", test_tx_signal},
 };
