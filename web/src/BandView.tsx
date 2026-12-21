@@ -545,14 +545,13 @@ export function BandView(p: {
     const s = st.current.stations.get(stream), asked = s && planEv.adapters?.[s.mac];
     return !!s && !s.sweeping && typeof asked === 'object' && asked.fs === WATCH_FS && s.fs === shareOf(s)?.fs && s.centre === steps(s)?.[0];
   };
-  const leadKey = watch ? `${watch.stream} ${watch.hz}` : '', leadOpen = useRef('');
-  const ready = !!watch && (leadOpen.current === leadKey || settled(watch.stream));
-  const mateTaps = useRef(new Map<number, { stop: () => void }>());
-  const ripe = watch?.with.filter((s) => mateTaps.current.has(s) || settled(s)) ?? [];
+  const mergeKey = watch ? `${watch.stream}:${watch.hz}` : '', leadOpen = useRef('');
+  const ready = !!watch && (leadOpen.current === mergeKey || settled(watch.stream));
+  const mateTaps = useRef(new Map<number, { stop: () => void; key: string }>());
+  const ripe = watch?.with.filter((s) => mateTaps.current.get(s)?.key === mergeKey || settled(s)) ?? [];
   const mateKey = `${watch?.with.join(',')} ${ripe.join(',')}`;
   useEffect(() => {
     eyeMac.current = eye?.mac ?? '';
-    if (!watch) leadOpen.current = '';
     if (p.watched === null || eye) return;
     setNote('The picture closed: no adapter of this PC can show it now');
     p.setWatched(null);
@@ -572,11 +571,10 @@ export function BandView(p: {
     return { id: () => id, stop: () => void ((over = true), id >= 0 && end()) };
   };
   // The picture: the watcher's, merged with the others' (src/video.h: the same key; it alone sends the picture)
-  const mergeKey = watch ? `${watch.stream}:${watch.hz}` : '';
   useEffect(() => {
     if (!watch || !ready) return;
     const { stream, hz: freq } = watch;
-    leadOpen.current = leadKey;
+    leadOpen.current = mergeKey;
     const tap = openTap(stream, freq, { merge: mergeKey, lead: true, comb: p.comb }, (e) => {
       setNote(`picture: ${e.message}`);
       p.setWatched(null);
@@ -595,6 +593,7 @@ export function BandView(p: {
       off();
       setTapStatus(null);
       tap.stop();
+      leadOpen.current = ''; // (set again at once on a change of comb: ready was worked out with it)
     };
   }, [p.hub, watch?.stream, watch?.hz, p.comb, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   // The others, each opened once settled and closed as it leaves, without touching the watcher's or each other's
@@ -609,7 +608,7 @@ export function BandView(p: {
         t.stop();
         m.delete(s);
       }
-    for (const s of ripe) if (watch && !m.has(s)) m.set(s, openTap(s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}));
+    for (const s of ripe) if (watch && !m.has(s)) m.set(s, { ...openTap(s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}), key: mergeKey });
   }, [p.hub, mergeKey, mateKey, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
   const jobOf = (s: Station) => does.get(s.stream)?.job ?? 'spectrum';
   useEffect(() => {
