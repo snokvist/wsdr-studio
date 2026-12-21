@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr size_t kMaxQueuedBinary = 32;
-constexpr size_t kMaxQueuedTap = 4; // a tap's frames (video fields, ~260 KB each) wait in a queue of their own:
+constexpr size_t kMaxQueuedTap = 4; // a tap's frames (video fields, 520-620 KB each) wait in a queue of their own:
                                     // a slow page skips fields, never spectrum rows, for them
 constexpr size_t kMaxQueuedText = 1024; // a client this far behind is dropped
 
@@ -125,6 +125,9 @@ public:
     // second, and the queue above then skips rows instead of the loopback buffering seconds of them
     beast::error_code ignored;
     beast::get_lowest_layer(_ws).socket().set_option(net::socket_base::send_buffer_size(256 * 1024), ignored);
+    // each message out at once: with Nagle a video field's tail (a field is 620 KB for PAL) waited for the page's ACK or
+    // the next write, so every second field came 20 ms late, together with the next, and the page drew only one of the two
+    beast::get_lowest_layer(_ws).socket().set_option(net::ip::tcp::no_delay(true), ignored);
     _ws.read_message_max(64 * 1024);
     _ws.async_accept(req, [self = shared_from_this()](beast::error_code ec) {
       if (ec)
