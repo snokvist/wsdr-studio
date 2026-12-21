@@ -3,6 +3,11 @@
 # wsdr-studio AppImage entry point: the Electron shell, which starts the bundled backend.
 HERE="$(dirname "$(readlink -f "$0")")"
 export WSDR_STUDIOD="$HERE/usr/bin/wsdr-studiod"
+# The same backend built for x86-64-v3 (AVX2, FMA): it decodes analog video about a fifth faster. Used where the
+# host's loader says the CPU and kernel run it (glibc 2.33 and later list the levels; the backend needs 2.35).
+if [ -x "$WSDR_STUDIOD-v3" ] && /lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q "x86-64-v3 (supported"; then
+  WSDR_STUDIOD="$WSDR_STUDIOD-v3"
+fi
 # Chromium's sandbox needs unprivileged user namespaces, and an AppImage cannot ship its setuid
 # fallback helper. Where they are blocked (e.g. Ubuntu 24.04+ AppArmor default) run without it: the
 # window only ever shows the app's own 127.0.0.1 page (navigation is locked to that origin).
