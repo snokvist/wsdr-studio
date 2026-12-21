@@ -530,7 +530,6 @@ int main(int argc, char **argv) {
     std::set<std::string> out;            // MACs left out
     std::map<std::string, Stretches> own; // MAC -> the stretches that adapter sweeps on its own
     std::map<std::string, std::vector<double>> steps; // MAC -> the steps that adapter was given
-    std::map<std::string, double> step_fs;            // ... and its span, if one was given
     double period_ms = 300;
     double t0 = 0; // the grid's start (UTC s): kept while the period is, so a re-plan moves only what changed
     json adapters = json::object();       // "adapters" as accepted (in the event)
@@ -550,7 +549,7 @@ int main(int argc, char **argv) {
   struct FleetAdapter {
     PlanAdapter a;
     std::string mac, part;
-    double cont = 0; // its widest span without gaps
+    double cont = 0, least = 0; // its widest span without gaps, and its narrowest
   };
   const auto plan_adapters = [&](const std::set<std::string> &out) {
     std::vector<FleetAdapter> v;
@@ -560,11 +559,13 @@ int main(int argc, char **argv) {
         if (!mac.empty() && out.count(mac))
           return;
         // its widest continuous and gapped spans (the planner picks: adapter_span)
-        double cont = 0, gapped = 0;
+        double cont = 0, gapped = 0, least = 0;
         for (const auto &r : c.value("rates", json::array()))
           if (r.is_object()) {
             double &m = r.value("gapped", false) ? gapped : cont;
             m = std::max(m, r.value("fs", 0.0));
+            if (!r.value("gapped", false) && r.value("fs", 0.0) > 0)
+              least = least > 0 ? std::min(least, r.value("fs", 0.0)) : r.value("fs", 0.0);
           }
         // its bands (caps "bands"; a node of before that: the 8812EU, pid a81a, receives 5 GHz only)
         const json bands = c.value("bands", c.value("pid", 0) == 0xa81a ? json::array({"5"}) : json::array({"2.4", "5"}));
@@ -575,7 +576,7 @@ int main(int argc, char **argv) {
         adapter_span(pa, cont, gapped);
         if (pa.fs < 1e6)
           return;
-        v.push_back({pa, mac, std::to_string(s) + ":" + std::to_string(pa.fs) + (pa.gapped ? "g:" : ":") + mac, cont});
+        v.push_back({pa, mac, std::to_string(s) + ":" + std::to_string(pa.fs) + (pa.gapped ? "g:" : ":") + mac, cont, least});
       } catch (const json::exception &) { // (a node's caps of the wrong shape: not an adapter to plan with)
       }
     };
@@ -637,13 +638,13 @@ int main(int argc, char **argv) {
       b.list.push_back(std::move(a));
     };
     std::vector<PlanAdapter> ad;
-    for (const auto &[a, mac, part, cont] : plan_adapters(pl.out)) {
+    for (const auto &[a, mac, part, cont, least] : plan_adapters(pl.out)) {
       b.sig += part + ";";
       b.parts[a.stream] = part;
       if (const auto c = pl.steps.find(mac); !mac.empty() && c != pl.steps.end()) {
         b.shares[a.stream] = "";
-        const auto want = pl.step_fs.find(mac);
-        if (const double fs = std::min({cont, 40e6, want == pl.step_fs.end() ? 40e6 : want->second}); fs > 0)
+        // (the span asked for, if it has one so narrow: the MediaTek cards have none below 40 MS/s)
+        if (const double fs = std::min({cont, 40e6, std::max(least, pl.adapters.value(mac, json::object()).value("fs", 40e6))}); fs > 0)
           add({a.stream, static_cast<int>(std::lround(std::log2(80e6 / fs))), fs, c->second.front() - fs / 2, c->second.back() + fs / 2, c->second, false}, true);
       } else if (const auto o = pl.own.find(mac); !mac.empty() && o != pl.own.end()) {
         b.shares[a.stream] = "";
@@ -965,7 +966,6 @@ int main(int argc, char **argv) {
         std::set<std::string> out;
         std::map<std::string, Stretches> own;
         std::map<std::string, std::vector<double>> steps;
-        std::map<std::string, double> step_fs;
         json adapters = cmd.value("adapters", json::object());
         bool good = adapters.is_object() && adapters.size() <= 64;
         if (!good)
@@ -981,11 +981,11 @@ int main(int argc, char **argv) {
             auto &c = steps[mac] = v["centres"].get<std::vector<double>>();
             std::sort(c.begin(), c.end());
             const json fs = v.value("fs", json());
-            if (!fs.is_null() && !(fs.is_number() && 80e6 / (1 << rate_sel_for(fs.get<double>() / 1e6)) == fs.get<double>()))
-              good = false; // (one of the rates: 40, 20, 10, 5 or 2.5 MS/s)
-            v = fs.is_null() ? json{{"centres", c}} : json{{"centres", c}, {"fs", fs}};
+            if (!fs.is_null() && !(fs.is_number() && std::set<double>{40e6, 20e6, 10e6, 5e6, 2.5e6}.count(fs.get<double>())))
+              good = false;
+            v = {{"centres", c}};
             if (!fs.is_null())
-              step_fs[mac] = fs.get<double>();
+              v["fs"] = fs;
           } else if (v.is_object() && v.contains("stretches") && parse(v["stretches"], os) && !os.empty())
             v = {{"stretches", os}}, own[mac] = std::move(os);
           else
@@ -1005,7 +1005,6 @@ int main(int argc, char **argv) {
         pl.out = std::move(out);
         pl.own = std::move(own);
         pl.steps = std::move(steps);
-        pl.step_fs = std::move(step_fs);
         pl.adapters = std::move(adapters);
         pl.period_ms = period;
         pl.on = true;
@@ -1178,8 +1177,8 @@ int main(int argc, char **argv) {
         if (pl.on) { // an adapter came or went (plugged, unplugged, a node joined or left): plan again
           std::string sig;
           std::set<int> here;
-          for (const auto &[a, mac, part, cont] : plan_adapters(pl.out))
-            sig += part + ";", here.insert(a.stream);
+          for (const auto &f : plan_adapters(pl.out))
+            sig += f.part + ";", here.insert(f.a.stream);
           bool left = false;
           for (const auto &[s, share] : pl.shares)
             if (!here.count(s)) {

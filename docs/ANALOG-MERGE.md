@@ -76,8 +76,8 @@ merge gave the first adapter 86 % of the weight.
 
 ## At 20 MS/s
 
-Fleet watches at 20 MS/s (`WATCH_FS`, the plan's `fs` for the watching adapters): about a fifth of a core less an
-adapter. Two RTL8812BUs recorded at the same moment at 40 and then at 20 MS/s (comb off, grey levels of noise on still
+Fleet watches at 20 MS/s (`WATCH_FS`, the plan's `fs` for the watching adapters; the MediaTek cards, which have no
+narrower span, stay at 40): about a fifth of a core less an adapter. Two RTL8812BUs recorded at the same moment at 40 and then at 20 MS/s (comb off, grey levels of noise on still
 parts): alone 3.92 / 7.02 at 40, 4.54 / 6.36 at 20; merged 3.55 at 40, 3.97 at 20 (the best fixed split 3.76). In the
 simulator (white noise, fades) 20 MS/s gives the same as 40 against a reference decoded at its own rate; against one
 decoded at 40 it tops out at 33.7 dB PSNR, a steady difference between the two decodes (sharpness), for the eye.
@@ -87,13 +87,14 @@ sidebands (about -13 dB of its power), so the carrier's envelope ripples: a clea
 noise under that unreadable, and the two adapters' small differences in gain ripple ranked them the wrong way round
 (shares 0.42 / 0.58, merged 4.22). Below 30 MS/s a line now reads at least `kCut` (0.05): clean adapters weigh alike,
 and a fade or burst, which reads far above it, still weighs its lines down (the simulated fades gave the same with and
-without it). Measures tried instead and left out: the decoder's discriminator noise (its channel filter narrows in
-noise, so fades read cleaner: 3 to 4 dB worse in fades), the phase noise of the raw samples (bounded, so a deep fade
-no longer counts against its adapter: up to 8 dB worse), M2M4 over each line's cleanest blocks (worse at 20 MS/s) and
-leaving out samples near the band edges (no better).
+without it).
 
 ## What was measured and left out
 
+- Instead of the 20 MS/s floor: the decoder's discriminator noise (its channel filter narrows in noise, so fades
+  read cleaner: 3 to 4 dB worse in fades), the phase noise of the raw samples (bounded, so a deep fade no longer
+  counts against its adapter: up to 8 dB worse), M2M4 over each line's cleanest blocks (worse at 20 MS/s), leaving
+  out samples near the band edges (no better).
 - **Level matching.** The two adapters' pictures differ by 0.3 to 0.6 % in gain and under one grey level in offset.
   Each decoder sets its levels by the signal's own sync, so no correction is needed.
 - **Sub-pixel alignment.** The two adapters' pictures are 0.02 to 0.04 px apart: each decoder places a line by its

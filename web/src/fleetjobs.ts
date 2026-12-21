@@ -62,8 +62,7 @@ export function assign(all: Adapter[], set: Record<string, Job>, want: Want, wat
   return out;
 }
 const tuned = (a: Adapter, hz: number) => Math.min(a.top, Math.round(hz / 5e6) * 5e6);
-// The picture is decoded on this PC, from 20 MHz without gaps (WATCH_FS: a fifth of a core less an adapter than at 40,
-// the picture's noise about as low; docs/ANALOG-MERGE.md)
+// The picture is decoded on this PC, from 20 MHz without gaps where the adapter has it (docs/ANALOG-MERGE.md)
 export const WATCH_FS = 20e6;
 export const canWatch = (a: Adapter) => !a.node && canScan(a);
 export const REACH = 5e6; // how far past the highest centre it tunes its picture may be
