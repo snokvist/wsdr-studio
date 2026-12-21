@@ -2273,6 +2273,30 @@ static void test_video_merge() {
 // sky above its darker ground, not held; a weak signal held; encode_video's chroma: a red picture has U
 // below and V above 128.
 static void test_video_tap() {
+  { // the comb param: true / false only; off and on both lock, with different pictures (the notch against the comb)
+    bool threw = false;
+    try {
+      video_tap().check({{"comb", "yes"}});
+    } catch (const std::invalid_argument &) {
+      threw = true;
+    }
+    CHECK(threw);
+    video_tap().check({{"comb", false}});
+    std::vector<uint8_t> pic[2];
+    for (int on = 0; on < 2; on++) {
+      FmVideo gen(false, 20e6, -3e6, 8e6, 1, 25);
+      auto dec = video_tap().make(20e6, -3e6, {{"comb", on == 1}}, [&](std::vector<uint8_t> &&f) { pic[on] = std::move(f); });
+      std::vector<std::complex<float>> x(8192);
+      for (uint64_t done = 0; done < static_cast<uint64_t>(0.25 * 20e6); done += x.size()) {
+        gen.fill(x.data(), x.size());
+        for (auto &v : x)
+          v *= 1000.f;
+        dec->feed(x.data(), x.size());
+      }
+      CHECK(dec->stats()["state"] == "locked");
+    }
+    CHECK(!pic[0].empty() && pic[0].size() == pic[1].size() && pic[0] != pic[1]);
+  }
   struct Case {
     bool ntsc;
     double fs, off;

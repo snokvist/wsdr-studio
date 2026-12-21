@@ -122,6 +122,7 @@ export type Prefs = {
   fleetOff: Record<string, string>;               // ... this PC's that it leaves alone: the MAC by bus-port (as one is listed before it opens)
   fleetPlan: { chans: number[] | null; who: Record<string, number[]> }; // Fleet's spectrum sweep: the shared channels (null: all of 5 GHz); by MAC, an adapter's own
   look: Look;                                     // what the samples are searched for (the top bar's Look for)
+  videoComb: boolean;                             // analog video: the decoder's comb filter (the video panel's Comb)
   recFormat: RecFormat;                           // what ● Rec writes
 };
 // sigmf: the path shown as int16 I,Q, for other SDR tools; pk48: the adapter's words packed losslessly,
@@ -138,7 +139,7 @@ export function loadPrefs(): Prefs {
   const d: Prefs = {
     smooth: 0.7, wfMode: 'max', scale: null, retuned: false, fft: 8192, tuning: null, tuningB: null,
     mode: 'single', twoLast: 'panorama', locks: { freq: true, span: true, gain: false }, ghost: true, offsetTuning: false,
-    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, fleetRange: '5', bandPeriod: 300, fleetSidebar: false, fleetLook: { elrs: false, analog: false, low: false }, fleetJobs: {}, fleetOff: {}, fleetPlan: { chans: null, who: {} }, look: 'off',
+    sidebar: true, showAvg: true, showPeak: true, mapRange: 'u12', mapDwell: 250, mapGapped: false, fleetRange: '5', bandPeriod: 300, fleetSidebar: false, fleetLook: { elrs: false, analog: false, low: false }, fleetJobs: {}, fleetOff: {}, fleetPlan: { chans: null, who: {} }, look: 'off', videoComb: true,
     recFormat: 'sigmf',
   };
   try {

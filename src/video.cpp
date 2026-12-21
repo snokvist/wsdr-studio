@@ -176,14 +176,16 @@ class VideoDecoder : public TapDecoder {
 public:
   // comb: the tap's, kept from one decoder to the next: the adapter's time offset between its antennas, once measured,
   // holds for the next picture, which may have too little in it to measure one
-  // params: "merge" (a key: the taps with the same one merge their pictures, MergeGroup) and "lead" (this one sends
-  // the merged picture)
+  // params: "merge" (a key: the taps with the same one merge their pictures, MergeGroup), "lead" (this one sends
+  // the merged picture) and "comb" (the comb filter, on unless false)
   VideoDecoder(double fs, double shift_hz, const json &params, const BinarySink &out, std::shared_ptr<kp::Combiner> comb)
-      : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)), _lq(fs, kp::LineQuality::kLag + 2 * kp::LineQuality::kLine),
-        // The comb filter: the colour taken off the fine detail (on a real PAL recording half the colour on it, and red
-        // to yellow pixels 16.9 -> 12.5 %) for 1.1 % of a core more. Held torn lines: a line torn by interference
-        // keeps the picture before (fpvDROID's default too).
-        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{}, kp::PictureOpts{.comb = true, .hold_torn = true}) {
+      : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)),
+        // (with the comb filter a PAL line is drawn two lines later)
+        _lq(fs, kp::LineQuality::kLag + (params.value("comb", true) ? 2 * kp::LineQuality::kLine : 0)),
+        // The comb filter: docs/FPV.md (6). Held torn lines: a line torn by interference keeps the picture before
+        // (fpvDROID's default too).
+        _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
+            kp::PictureOpts{.comb = params.value("comb", true), .hold_torn = true}) {
     _comb->reset(fs);
     if (params.contains("merge")) {
       _lead = params.value("lead", false);
@@ -298,6 +300,8 @@ TapKind video_tap() {
       throw std::invalid_argument("merge: a string");
     if (p.contains("lead") && !p["lead"].is_boolean())
       throw std::invalid_argument("lead: true or false");
+    if (p.contains("comb") && !p["comb"].is_boolean())
+      throw std::invalid_argument("comb: true or false");
   };
   return k;
 }

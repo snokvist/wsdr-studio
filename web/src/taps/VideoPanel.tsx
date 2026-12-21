@@ -70,6 +70,10 @@ export function VideoPanel(p: TapPanelProps) {
       <header>
         <b>Analog video · {(p.watch.freq / 1e6).toFixed(0)} MHz</b>
         <span className="spacer" />
+        <button className={p.comb ? 'x on' : 'x'} onClick={() => p.setComb(!p.comb)} aria-pressed={p.comb}
+          title={p.comb ? 'Comb filter on: less false colour on fine detail, a little more grain. Click for the notch' : 'Comb filter off (notch): less grain, false colour on fine detail. Click for the comb'}>
+          Comb
+        </button>
         <button className="x" onClick={() => setBig(!big)} title={big ? 'Smaller' : 'Larger (over the plots)'} aria-label={big ? 'Smaller' : 'Larger'}>
           {big ? '⤡' : '⤢'}
         </button>

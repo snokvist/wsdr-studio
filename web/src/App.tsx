@@ -993,7 +993,7 @@ export default function App() {
                 devices={devices} off={prefs.fleetOff}
                 setOff={setOff}
                 want={fleetLook} jobs={prefs.fleetJobs} setJob={setJob} setListen={setListen} analog={analog} sidebar={sbEl}
-                watched={watched} setWatched={setWatched} />
+                watched={watched} setWatched={setWatched} comb={prefs.videoComb} setComb={(on) => updatePrefs({ videoComb: on })} />
             )}
             {inMap && (
               <SpectralMap

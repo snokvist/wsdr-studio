@@ -53,6 +53,7 @@ export function BandView(p: {
   want: Want; jobs: Prefs['fleetJobs']; setJob: (mac: string, j: Job | 'auto') => void; // Look for's switches, the jobs set by hand
   setListen: (x: Listen | null) => void; analog: AnalogStore; // for the panel: what the adapters do, what the scan found
   watched: number | null; setWatched: (hz: number | null) => void; // the analog channel whose picture is shown (Hz)
+  comb: boolean; setComb: (on: boolean) => void; // the video decoders' comb filter (the panel's Comb)
   sidebar: HTMLElement | null; // where the sidebar's groups go
 }) {
   const [lo, hi] = RANGES[p.range].edge;
@@ -71,7 +72,7 @@ export function BandView(p: {
   const [detail, setDetail] = useState<{ stream: number; freq: number } | null>(null); // the clicked frequency's adapter, at full resolution
   const [planEv, setPlanEv] = useState<PlanEvent>({ on: false });
   const told = useRef(''); // what the panel was last told,
-  const asked = useRef(new Map<number, Look>()); // ... and by stream what an adapter was asked to look for, until it says so
+  const asked = useRef(new Map<number, string>()); // ... and by stream what an adapter was asked to look for (and its light), until it says so
   const [drawer, setDrawer] = useState(false); // the plan's settings shown
   const [link, setLink] = useState(0); // goes up when the hub needs the plan again
   const [more, setMore] = useState(''); // the adapter whose other settings are open
@@ -177,9 +178,9 @@ export function BandView(p: {
       gone.current = true;
       void p.hub.request('fleet', { watch: false }).catch(() => {});
       if (planRef.current.on) void p.hub.request('plan', { stop: true }).catch(() => {});
-      for (const s of st.current.stations.values())
-        if (s.open && [s.look, asked.current.get(s.stream)].some((l) => l && l !== 'off')) // (or it has not answered yet)
-          void p.hub.request('dsp', { stream: s.stream, look: 'off' }).catch(() => {});
+      for (const s of st.current.stations.values()) // (also one that has not answered yet)
+        if (s.open && (asked.current.has(s.stream) || (s.look && s.look !== 'off') || (!s.node && s.light)))
+          void p.hub.request('dsp', { stream: s.stream, look: 'off', ...(s.node ? {} : { light: false }) }).catch(() => {});
       asked.current.clear();
       p.setListen(null);
       p.setWatched(null);
@@ -558,7 +559,7 @@ export function BandView(p: {
   useEffect(() => {
     if (!watch) return;
     const { stream, hz: freq } = watch;
-    const tap = openTap(stream, freq, { merge: mergeKey, lead: true }, (e) => {
+    const tap = openTap(stream, freq, { merge: mergeKey, lead: true, comb: p.comb }, (e) => {
       setNote(`picture: ${e.message}`);
       p.setWatched(null);
     });
@@ -577,13 +578,13 @@ export function BandView(p: {
       setTapStatus(null);
       tap.stop();
     };
-  }, [p.hub, watch?.stream, watch?.hz]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.hub, watch?.stream, watch?.hz, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
   // The others, opened and closed as they join and leave without touching the watcher's (one that cannot is left out)
   useEffect(() => {
     if (!watch?.with.length) return;
-    const taps = watch.with.map((s) => openTap(s, watch.hz, { merge: mergeKey }, () => {}));
+    const taps = watch.with.map((s) => openTap(s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}));
     return () => taps.forEach((t) => t.stop());
-  }, [p.hub, mergeKey, withKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.hub, mergeKey, withKey, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
   const does = assign(able, p.jobs, p.want, watch);
   const steps = (s: Station) => {
     const d = does.get(s.stream);
@@ -638,11 +639,13 @@ export function BandView(p: {
     for (const s of stations) {
       // (the analog finder on the picture's adapter, which keeps its channel lit, and not on the others merged into it:
       // 10 % of a core each)
+      // ... and this PC's adapters on the picture make their rows from a share of the samples, as nodes do
       const job = jobOf(s), want: Look = job === 'analog' || (job === 'watch' && s.stream === watch?.stream) ? 'analog' : job === 'elrs' && !s.sweeping ? 'elrs' : 'off';
-      if (!s.open || s.look === undefined || s.look === want) asked.current.delete(s.stream);
-      else if (asked.current.get(s.stream) !== want) {
-        asked.current.set(s.stream, want);
-        ask('dsp', { stream: s.stream, look: want }).catch((e: Error) => setNote(`${s.label}: ${e.message}`));
+      const light = job === 'watch', key = `${want} ${light}`;
+      if (!s.open || s.look === undefined || (s.look === want && (s.node || s.light === light))) asked.current.delete(s.stream);
+      else if (asked.current.get(s.stream) !== key) {
+        asked.current.set(s.stream, key);
+        ask('dsp', { stream: s.stream, look: want, ...(s.node ? {} : { light }) }).catch((e: Error) => setNote(`${s.label}: ${e.message}`));
       }
     }
   });
@@ -816,7 +819,7 @@ export function BandView(p: {
         p.sidebar,
       )}
       <div className={watch ? 'smap-plots band-plots watching' : 'smap-plots band-plots'}>
-        {watch && <TapPanel key={watch.hz} watch={{ kind: 'video', freq: watch.hz }} status={tapStatus} frames={tapFrames} onClose={closePicture} />}
+        {watch && <TapPanel key={watch.hz} watch={{ kind: 'video', freq: watch.hz }} status={tapStatus} frames={tapFrames} onClose={closePicture} comb={p.comb} setComb={p.setComb} />}
         <canvas ref={spRef} className="spectrum" onMouseMove={(e) => onMove(e, false)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, false)} />
         <canvas ref={lnRef} className="lanes" onMouseMove={(e) => onMove(e, true)} onMouseLeave={() => setHover(null)} onClick={(e) => onClick(e, true)} />
         {detail && (() => {

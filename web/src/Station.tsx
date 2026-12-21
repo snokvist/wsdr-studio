@@ -209,6 +209,13 @@ export function Station(p: {
     [hub, slot, stopTap, tapEvent, hideTap],
   );
   const closeTap = useCallback(() => watchTap(null), [watchTap]);
+  // The comb filter: a new choice opens the picture again with it (the decoder is made with it)
+  const combRef = useRef(prefs.videoComb);
+  combRef.current = prefs.videoComb;
+  const setComb = (on: boolean) => {
+    updatePrefs({ videoComb: on });
+    if (tap?.kind === 'video') watchTap({ ...tap, params: { ...tap.params, comb: on } });
+  };
   // a view that goes (leaving a two-view mode) stops what it followed; a reloaded page finds it again (below)
   useEffect(() => () => watchTap(null), [watchTap]);
   const wantLookRef = useRef<Look>('off'); // (for the event handler: what this window wants found)
@@ -269,7 +276,7 @@ export function Station(p: {
       }
     };
     d.onHint = (t) => addBanner(t);
-    d.onAnalog = { hint: 'its picture', pick: (hz) => watchTap({ kind: 'video', freq: hz }) };
+    d.onAnalog = { hint: 'its picture', pick: (hz) => watchTap({ kind: 'video', freq: hz, params: { comb: combRef.current } }) };
     d.onFrame = (id) => {
       watchTap(null); // one panel at a time
       setInspect({ id, data: null, error: null });
@@ -1222,7 +1229,7 @@ export function Station(p: {
         <canvas ref={spRef} className="spectrum" />
         <canvas ref={wfRef} className="waterfall" />
         {inspect && <Constellation data={inspect.data} error={inspect.error} onClose={closeInspect} />}
-        {tap && <TapPanel key={`${tap.kind}:${tap.freq}`} watch={tap} status={tapStatus} frames={tapFrames} onClose={closeTap} />}
+        {tap && <TapPanel key={`${tap.kind}:${tap.freq}`} watch={tap} status={tapStatus} frames={tapFrames} onClose={closeTap} comb={prefs.videoComb} setComb={setComb} />}
       </main>
 
       {(warn.length > 0 || (!prefs.retuned && open && !recording) || (recording && secsLeft < 60)) && (

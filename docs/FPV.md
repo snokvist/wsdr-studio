@@ -279,9 +279,11 @@ spans the panel says so, and when the transmitter is not inside the span it says
 5. **The new decoder's cost in the app.** Measure the video tap's CPU on an 8812BU at 20 and 40 MS/s with
    the current decoder (the figures above are the decoder before kepyur v0.0.2), on a clean signal and on a weak one
    (its channel filter is in while the sync is noisy: about 82 ms per second of signal more on a phone).
-6. **The comb filter** (`PictureOpts::comb`) is on: it keeps the fine detail and takes the rainbow fringes off it
-   and off OSD text. On a real PAL recording it halved the colour on fine detail and cut red to yellow pixels from
-   16.9 to 12.5 %, for 1.1 % of a core more on this PC (16.5 -> 17.6 %). Off by default in fpvDROID.
+6. **The comb filter** (`PictureOpts::comb`, the video panel's Comb button, the tap param `comb`; on by default) keeps
+   the fine detail and takes the rainbow fringes off it and off OSD text. On a real PAL recording it halved the
+   colour on fine detail and cut red to yellow pixels from 16.9 to 12.5 %, for 1.1 % of a core more on this PC
+   (16.5 -> 17.6 %). It keeps the detail's noise too: still parts 20-25 % noisier, as the notch it replaces also
+   took the noise near the colour carrier. Off by default in fpvDROID.
 7. **Low latency.** The decoder can send each field in strips of 32 lines as they are drawn
    (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
    the parts); strips would need a binary frame that carries a band of lines and a page that draws them into
