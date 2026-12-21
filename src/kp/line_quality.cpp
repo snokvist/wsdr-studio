@@ -97,7 +97,7 @@ void LineQuality::rows(const Frame &f, std::span<float> q) const {
   }
   // The lines are drawn at an even pace from the first new row to the last; a line takes its samples over the
   // line period before it is drawn, less the decoder's delay
-  // (a line-doubled row pair is one line's: both find the same line period, near enough)
+  // (the two frame lines of a field row, its own and the one interpolated next to it, find the same period, near enough)
   const double span = f.times.t_last - f.times.t_first, step = y1 - y0 > 1 ? span / (y1 - y0 - 1) : 0;
   for (int r = y0; r < y1; r++) {
     const double t = f.times.t_first + (r - y0) * step - _lag;
