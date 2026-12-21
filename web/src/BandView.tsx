@@ -33,7 +33,7 @@ const LANE_H = 16;
 const GAPPED_TITLE = 'Takes its span in short slices: covers its share as fast, but samples only part of each step. Short bursts can be missed.';
 const AGES: [number, string][] = [[10, '10 s'], [60, '1 min'], [300, '5 min']];
 
-type PlanEvent = { on: boolean; revisit_s?: number; stretches?: [number, number][]; assignments?: PlanShare[]; adapters?: Record<string, 'out' | { stretches?: [number, number][] }> };
+type PlanEvent = { on: boolean; revisit_s?: number; stretches?: [number, number][]; assignments?: PlanShare[]; adapters?: Record<string, 'out' | { stretches?: [number, number][]; fs?: number }> };
 const JOBS: [Job | 'auto', string][] = [['auto', 'Auto'], ['elrs', 'ELRS'], ['analog', 'Analog'], ['spectrum', 'Spectrum'], ['off', 'Off']];
 // An adapter that does not open (it may still be closing in a view), or stops again soon: tried a few times, then seldom
 const TRIES = 3, AGAIN_MS = 4000, SELDOM_MS = 60000, SOON_MS = 30000;
@@ -533,7 +533,15 @@ export function BandView(p: {
   const kept = able.find((x) => x.open && x.mac === eyeMac.current);
   const eye = p.watched === null || (eyeMac.current && !kept) ? undefined : kept && reaches(kept, p.watched) ? kept : watcher(able, p.jobs, p.want, p.watched);
   const watch: Watch | undefined = eye && p.watched !== null ? { stream: eye.stream, hz: p.watched, with: mates(able, p.jobs, p.want, p.watched, eye).map((s) => s.stream) } : undefined;
-  const withKey = watch?.with.join(',') ?? '';
+  // An adapter's decoder is opened once the hub has put it on the picture (staring at the rate asked, or its own
+  // narrowest), so the picture starts once and not again at the new rate
+  const settled = (stream: number) => {
+    const s = st.current.stations.get(stream), a = planEv.on ? planEv.assignments?.find((x) => x.stream === stream) : undefined;
+    const asked = s && planEv.adapters?.[s.mac];
+    return !!a && !!s && typeof asked === 'object' && asked.fs === WATCH_FS && a.centres.length === 1 && s.fs === a.fs && !s.sweeping;
+  };
+  const ready = !!watch && settled(watch.stream);
+  const withKey = watch?.with.filter(settled).join(',') ?? '';
   useEffect(() => {
     eyeMac.current = eye?.mac ?? '';
     if (p.watched === null || eye) return;
@@ -557,7 +565,7 @@ export function BandView(p: {
   // The picture: the watcher's, merged with the others' (src/video.h: the same key; it alone sends the picture)
   const mergeKey = watch ? `${watch.stream}:${watch.hz}` : '';
   useEffect(() => {
-    if (!watch) return;
+    if (!watch || !ready) return;
     const { stream, hz: freq } = watch;
     const tap = openTap(stream, freq, { merge: mergeKey, lead: true, comb: p.comb }, (e) => {
       setNote(`picture: ${e.message}`);
@@ -578,11 +586,11 @@ export function BandView(p: {
       setTapStatus(null);
       tap.stop();
     };
-  }, [p.hub, watch?.stream, watch?.hz, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.hub, watch?.stream, watch?.hz, p.comb, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   // The others, opened and closed as they join and leave without touching the watcher's (one that cannot is left out)
   useEffect(() => {
-    if (!watch?.with.length) return;
-    const taps = watch.with.map((s) => openTap(s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}));
+    if (!watch || !withKey) return;
+    const taps = withKey.split(',').map((s) => openTap(+s, watch.hz, { merge: mergeKey, comb: p.comb }, () => {}));
     return () => taps.forEach((t) => t.stop());
   }, [p.hub, mergeKey, withKey, p.comb]); // eslint-disable-line react-hooks/exhaustive-deps
   const does = assign(able, p.jobs, p.want, watch);

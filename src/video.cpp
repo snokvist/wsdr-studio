@@ -135,7 +135,17 @@ public:
     if (lock)
       _lock = *lock;
     _colour[i] = colour;
-    _merge.field(i, f, q);
+    // A decoder that has lost the colour (for half a second, say, after a gap) while another has it gives no weight
+    // to the picture: its rows are grey, and half of them would pale the colour
+    bool other = false;
+    for (int j = 0; j < kMost; j++)
+      other |= j != i && _used[j] && _colour[j];
+    if (!colour && other) {
+      _grey.assign(q.size(), kp::LineQuality::kNone);
+      _merge.field(i, f, _grey);
+    } else {
+      _merge.field(i, f, q);
+    }
   }
   // Place i has no field of the moment t (its decoder lost the signal)
   void none(int i, double t) {
@@ -168,6 +178,7 @@ private:
   uint32_t _seq = 0;
   float _lock = 0;
   bool _colour[kMost] = {}; // each place's last field's
+  std::vector<float> _grey; // (the rows' noise given for such a field)
 };
 
 // fpvDROID's Combiner over the two antennas, then its FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
