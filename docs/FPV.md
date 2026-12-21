@@ -284,6 +284,13 @@ spans the panel says so, and when the transmitter is not inside the span it says
    colour on fine detail and cut red to yellow pixels from 16.9 to 12.5 %, for 1.1 % of a core more on this PC
    (16.5 -> 17.6 %). It keeps the detail's noise too: still parts 20-25 % noisier, as the notch it replaces also
    took the noise near the colour carrier. Off by default in fpvDROID.
+   6a. **Smooth lines** (`PictureOpts::smooth_lines`, always on). A field is every other line of the picture, and the
+   two fields sit half a line apart; drawn with each line twice, the picture bobbed up and down by that from field to
+   field, plainest on an edge against black. With it each field goes in its own lines and the lines between are
+   interpolated along edges, so the lines the tap sends (the frame's even ones) hold still: on two RTL8812BUs'
+   same-moment recording at 20 MS/s the next field sat ±0.33 lines from the one before, and ±0.01 with it. The
+   interpolated lines also average out noise (still parts 5.97 -> 5.15 grey levels alone, 4.99 -> 4.32 merged), for
+   about 9 % more of the decoder's time. Off by default in fpvDROID.
 7. **Low latency.** The decoder can send each field in strips of 32 lines as they are drawn
    (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
    the parts); strips would need a binary frame that carries a band of lines and a page that draws them into
