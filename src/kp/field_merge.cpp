@@ -1,5 +1,6 @@
 // See field_merge.h.
 #include "field_merge.h"
+#include "line_quality.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +26,7 @@ bool FieldMerge::ready(const Pending &p) const {
   return true;
 }
 
-void FieldMerge::field(int source, const Frame &f, std::span<const float> q) {
+void FieldMerge::field(int source, const Frame &f, std::span<const float> q, float weight) {
   if (source < 0 || source >= _n || !f.finished() || f.times.t_first <= 0) return;
   const double t = f.times.t_first;
   _last[source] = std::max(_last[source], t);
@@ -50,6 +51,7 @@ void FieldMerge::field(int source, const Frame &f, std::span<const float> q) {
     Part &part = it->parts[source];
     if (!part.have && f.width == it->width && f.height == it->height) {
       part.have = true;
+      part.weight = weight;
       part.px.resize(static_cast<size_t>(f.width) * f.height * 4);
       f.copy_rows(part.px.data(), 0, f.height);
       part.q.assign(f.height, 1e4f);
@@ -97,15 +99,19 @@ void FieldMerge::emit(const Pending &p) {
       _w[s] = 0;
       if (!pt.have) continue;
       const float nq = std::max(pt.q[r], kFloor);
-      _w[s] = 1.f / (nq * nq);
+      _w[s] = pt.weight / (nq * nq);
       sum += _w[s];
-      if (best < 0 || pt.q[r] < p.parts[best].q[r]) best = s;
+      if (best < 0 || _w[s] > _w[best]) best = s;
     }
     if (best < 0) return;  // (not reached: an entry has a part)
     float q = 0;
+    bool known = false;
     for (int s = 0; s < _n; s++)
-      if (_w[s] > 0) q += _w[s] / sum * (_w[s] / sum) * p.parts[s].q[r];
-    _rowq[r] = q;
+      if (_w[s] > 0) {
+        q += _w[s] / sum * (_w[s] / sum) * p.parts[s].q[r];
+        known |= p.parts[s].q[r] < LineQuality::kNone;
+      }
+    _rowq[r] = known ? q : LineQuality::kNone;
     uint8_t *o = _out.data() + r * stride;
     if (_w[best] >= sum * 0.999f) {
       std::copy_n(p.parts[best].px.data() + r * stride, stride, o);

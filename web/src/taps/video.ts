@@ -52,9 +52,8 @@ export function toRgba(f: VideoField, out: Uint8ClampedArray) {
 export const STRIP = 8; // columns: 2 dark, then the strip
 const STRIP_RGB = Array.from({ length: 256 }, (_, b) => {
   if (b === 0) return [70, 70, 70];
-  const t = Math.min(1, Math.max(0, (b / 4 - 5) / (13 - 5))), h = 120 * t, x = 1 - Math.abs(((h / 60) % 2) - 1); // HSL, s 1, l 0.45
-  const c = 0.9 * 255, m = 0;
-  return h < 60 ? [c, c * x + m, m] : [c * x + m, c, m];
+  const t = Math.min(1, Math.max(0, (b / 4 - 5) / (13 - 5))); // red, through yellow, to green
+  return [230 * Math.min(1, 2 - 2 * t), 230 * Math.min(1, 2 * t), 0];
 });
 export function toStrip(f: VideoField, out: Uint8ClampedArray) {
   for (let r = 0, o = 0; r < f.height; r++)

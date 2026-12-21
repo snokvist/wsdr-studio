@@ -2141,6 +2141,18 @@ static void test_field_merge() {
   m.field(0, frame(a, w, 0), even); // no capture times: not merged
   CHECK(got.size() == n + 1);
   CHECK(m.shares().size() == 2);
+  // Each merged row's noise (rows()): two alike, half each one's; a decoder weighed down (weight: a grey one) keeps its
+  // own q where the other's row is not known, and a row known by neither is not known
+  kp::FieldMerge r(2, [](const kp::Frame &) {});
+  r.field(0, frame(a, w, 1.98), even); // (the first goes out alone: then both are known)
+  r.field(1, frame(b, w, 1.9801), even);
+  const float none[2] = {kp::LineQuality::kNone, kp::LineQuality::kNone}, one[2] = {0.04f, kp::LineQuality::kNone};
+  r.field(0, frame(a, w, 2.0), cleaner);
+  r.field(1, frame(b, w, 2.0001), cleaner);
+  CHECK(std::abs(r.rows()[0] - 0.5f) < 1e-4f && std::abs(r.rows()[1] - 0.25f) < 1e-4f);
+  r.field(0, frame(a, w, 2.02), one, 0.01f);
+  r.field(1, frame(b, w, 2.0201), none);
+  CHECK(std::abs(r.rows()[0] - 0.04f) < 1e-3f && r.rows()[1] == kp::LineQuality::kNone);
 }
 
 // The line quality (src/kp/line_quality.h): a constant-envelope carrier with noise at N/S 0.1 reads 0.1, and a
