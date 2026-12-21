@@ -193,8 +193,7 @@ public:
       : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)),
         // (with the comb filter a PAL line is drawn two lines later)
         _lq(fs, kp::LineQuality::kLag + (params.value("comb", true) ? 2 * kp::LineQuality::kLine : 0)),
-        // The comb filter: docs/FPV.md (6). Smooth lines: each field at its own lines, so the picture does not bob
-        // up and down by half a line from field to field (6a). Held torn lines: a line torn by interference keeps
+        // The comb filter and smooth lines: docs/FPV.md (6, 7). Held torn lines: a line torn by interference keeps
         // the picture before (fpvDROID's default too).
         _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
             kp::PictureOpts{.comb = params.value("comb", true), .smooth_lines = true, .hold_torn = true}) {
