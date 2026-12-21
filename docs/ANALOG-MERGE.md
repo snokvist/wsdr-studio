@@ -32,8 +32,8 @@ ELRS and spectrum adapters keep their jobs.
   2–3 % more. The analog finder runs only on the picture's adapter, which keeps the channel lit, not on the others
   merged into it (10 % of a core each). Live, two RTL8812BUs: 159 % of a core for the backend with one on the picture
   and the other on spectrum, 207 % with both merged. This PC's adapters on the picture also make their spectrum rows
-  from a share of the samples, as nodes do (about 13 % of a core each at 40 MS/s; their waterfall is thinner while
-  the picture is shown).
+  from a share of the samples, as nodes do (their waterfall is thinner while the picture is shown): live 145 % with
+  one on the picture, 180 % with both merged.
 
 `src/kp/` is written to be offered to fpvDROID as it is (`src/kp/README.md`).
 
