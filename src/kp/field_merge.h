@@ -49,6 +49,9 @@ public:
   void leave(int source);
   // How much of the last merged picture each adapter gave: its share of the weight over all rows, [0, 1].
   std::span<const float> shares() const { return _shares; }
+  // The last merged picture's rows' noise over carrier, as for one adapter's (LineQuality::rows): of the weighted
+  // mean, the sum of each adapter's by the square of its weight (their noise taken as their own), q[0, height).
+  std::span<const float> rows() const { return _rowq; }
 
 private:
   struct Part {
@@ -72,7 +75,7 @@ private:
   std::vector<double> _last;      // the capture time of each adapter's last field (0: none yet)
   double _sent = 0;               // ... and of the last moment that went out
   std::vector<uint8_t> _out;
-  std::vector<float> _shares, _w;
+  std::vector<float> _shares, _w, _rowq;
   std::vector<uint16_t> _wq, _acc;
 };
 

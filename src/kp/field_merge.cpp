@@ -86,6 +86,7 @@ void FieldMerge::emit(const Pending &p) {
   const size_t stride = static_cast<size_t>(w) * 4;
   _out.resize(stride * h);
   _acc.resize(stride);
+  _rowq.resize(h);
   std::fill(_shares.begin(), _shares.end(), 0.f);
   for (int r = 0; r < h; r++) {
     // The row's weights, 0 for an adapter without this field
@@ -101,6 +102,10 @@ void FieldMerge::emit(const Pending &p) {
       if (best < 0 || pt.q[r] < p.parts[best].q[r]) best = s;
     }
     if (best < 0) return;  // (not reached: an entry has a part)
+    float q = 0;
+    for (int s = 0; s < _n; s++)
+      if (_w[s] > 0) q += _w[s] / sum * (_w[s] / sum) * p.parts[s].q[r];
+    _rowq[r] = q;
     uint8_t *o = _out.data() + r * stride;
     if (_w[best] >= sum * 0.999f) {
       std::copy_n(p.parts[best].px.data() + r * stride, stride, o);
