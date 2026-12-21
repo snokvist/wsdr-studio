@@ -49,14 +49,18 @@ export class AnalogStore {
     }
   }
 
-  // The channels with video on them lately, by their MHz; true: far weaker than the strongest
+  // The channels with video on them lately, by their MHz; true: far weaker than the strongest. Of channels a few MHz
+  // apart (A4 5805, R5 5806, B5 5809) only the one nearest what was heard is lit
   lit(now: number): Map<number, boolean> {
     this.marks = this.marks.filter((m) => now - m.at < this.keep * 1e3);
     const best = new Map<string, number>();
     for (const m of this.marks) best.set(m.scale, Math.max(m.power, best.get(m.scale) ?? -Infinity));
     return new Map(CHANNELS.flatMap((ch): [number, boolean][] => {
       const here = this.marks.filter((m) => Math.abs(m.mhz - ch) <= NEAR), known = here.filter((m) => m.power > -Infinity);
-      return here.length ? [[ch, known.length > 0 && known.every((m) => m.power < best.get(m.scale)! - WEAK_DB)]] : [];
+      if (!here.length) return [];
+      const mean = here.reduce((s, m) => s + m.mhz, 0) / here.length;
+      if (CHANNELS.some((c) => Math.abs(c - mean) < Math.abs(ch - mean))) return [];
+      return [[ch, known.length > 0 && known.every((m) => m.power < best.get(m.scale)! - WEAK_DB)]];
     }));
   }
 }

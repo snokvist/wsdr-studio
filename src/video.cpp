@@ -37,8 +37,10 @@ std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, fl
   put_le<uint32_t>(b, 28, seq);
   uint8_t *Y = b.data() + kVideoHeader, *U = Y + ny, *V = U + nc;
   const size_t stride = static_cast<size_t>(f.width) * 4;
+  // Field line 0 is line 1 again: one of the two fields begins a line early, its first one still blanking (black), so
+  // the picture's top edge shook by a line from field to field (docs/FPV.md (7))
   for (int r = 0; r < h; r++) {
-    const uint8_t *p = f.data + 2 * r * stride; // field line r
+    const uint8_t *p = f.data + 2 * std::max(r, 1) * stride; // field line r (0: 1)
     uint8_t *y = Y + static_cast<size_t>(r) * w;
     for (int x = 0; x < w; x++, p += 4)
       y[x] = static_cast<uint8_t>((77 * p[0] + 150 * p[1] + 29 * p[2] + 128) >> 8);
@@ -49,7 +51,7 @@ std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, fl
   }
   const auto c8 = [](int v) { return static_cast<uint8_t>(std::clamp(128 + ((v + 512) >> 10), 0, 255)); };
   for (int r = 0; r < h; r += 2) {
-    const uint8_t *l0 = f.data + 2 * r * stride, *l1 = l0 + 2 * stride; // field lines r, r + 1
+    const uint8_t *l0 = f.data + 2 * std::max(r, 1) * stride, *l1 = f.data + 2 * (r + 1) * stride; // field lines r (0: 1), r + 1
     for (int x = 0; x < w; x += 2) {
       int su = 0, sv = 0; // 256 x the sum of four pixels' Cb, Cr
       for (const uint8_t *p : {l0 + x * 4, l0 + x * 4 + 4, l1 + x * 4, l1 + x * 4 + 4}) {
@@ -193,10 +195,10 @@ public:
       : _out(out), _fs(fs), _t0(now_s()), _comb(std::move(comb)),
         // (with the comb filter a PAL line is drawn two lines later)
         _lq(fs, kp::LineQuality::kLag + (params.value("comb", true) ? 2 * kp::LineQuality::kLine : 0)),
-        // The comb filter: docs/FPV.md (6). Held torn lines: a line torn by interference keeps the picture before
-        // (fpvDROID's default too).
+        // The comb filter and smooth lines: docs/FPV.md (6, 7). Held torn lines: a line torn by interference keeps
+        // the picture before (fpvDROID's default too).
         _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
-            kp::PictureOpts{.comb = params.value("comb", true), .hold_torn = true}) {
+            kp::PictureOpts{.comb = params.value("comb", true), .smooth_lines = true, .hold_torn = true}) {
     _comb->reset(fs);
     if (params.contains("merge")) {
       _lead = params.value("lead", false);
