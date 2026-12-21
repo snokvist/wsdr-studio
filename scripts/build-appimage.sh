@@ -57,16 +57,22 @@ $DOCKER run --rm -v "$R":/src:ro -v "$OUT":/out -e HOST_UID="$(id -u)" -e HOST_G
   /tmp/b/test_core
   # the same for x86-64-v3, beside it (AppRun picks it where the CPU runs it; its tests only where this one does)
   cmake -S /src -B /tmp/b3 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_TOOLCHAIN_FILE=/src/packaging/x86_64-linux-gnu.cmake \
-      -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" >/dev/null
+      -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
+      -DCMAKE_INSTALL_RPATH="\$ORIGIN/../.." >/dev/null
   cmake --build /tmp/b3 -j"$(nproc)" --target wsdr-studiod test_core
-  if /lib64/ld-linux-x86-64.so.2 --help | grep -q "^  x86-64-v3 (supported"; then /tmp/b3/test_core; else echo "(this CPU does not run x86-64-v3: its tests skipped)"; fi
+  if /lib64/ld-linux-x86-64.so.2 --help | grep "^  x86-64-v3 (supported" >/dev/null; then /tmp/b3/test_core; else echo "(this CPU does not run x86-64-v3: its tests skipped)"; fi
   rm -rf /tmp/AppDir && DESTDIR=/tmp/AppDir cmake --install /tmp/b >/dev/null
-  install -m 755 /tmp/b3/wsdr-studiod /tmp/AppDir/usr/bin/wsdr-studiod-v3
+  # (under its own name, in its own folder; ../share from there is usr/share, where it finds the web UI; its libraries
+  # are those linuxdeploy bundles for the other, in usr/lib: its RUNPATH says so, linuxdeploy would make it its folder)
+  rm -rf /tmp/AppDir3 && DESTDIR=/tmp/AppDir3 cmake --install /tmp/b3 >/dev/null
+  install -D -m 755 /tmp/AppDir3/usr/bin/wsdr-studiod /tmp/AppDir/usr/lib/wsdr-studio/v3/wsdr-studiod
+  ln -s ../../share /tmp/AppDir/usr/lib/wsdr-studio/share
+  readelf -d /tmp/AppDir/usr/lib/wsdr-studio/v3/wsdr-studiod | grep -F "runpath: [\$ORIGIN/../..]" >/dev/null
   test -f /tmp/AppDir/usr/share/wsdr-studio/web/index.html
   cd /tmp
   export APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64
   /out/tools/linuxdeploy-x86_64.AppImage --appdir /tmp/AppDir \
-      --executable /tmp/AppDir/usr/bin/wsdr-studiod --executable /tmp/AppDir/usr/bin/wsdr-studiod-v3 \
+      --executable /tmp/AppDir/usr/bin/wsdr-studiod \
       --library /usr/lib/x86_64-linux-gnu/libusb-1.0.so.0 \
       --desktop-file /src/packaging/wsdr-studio.desktop --icon-file /src/packaging/wsdr-studio.svg \
       --custom-apprun /src/packaging/AppRun >/dev/null
