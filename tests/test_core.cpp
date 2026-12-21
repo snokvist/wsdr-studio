@@ -2141,6 +2141,18 @@ static void test_field_merge() {
   m.field(0, frame(a, w, 0), even); // no capture times: not merged
   CHECK(got.size() == n + 1);
   CHECK(m.shares().size() == 2);
+  // Each merged row's noise (rows()): two alike, half each one's; a decoder weighed down (weight: a grey one) keeps its
+  // own q where the other's row is not known, and a row known by neither is not known
+  kp::FieldMerge r(2, [](const kp::Frame &) {});
+  r.field(0, frame(a, w, 1.98), even); // (the first goes out alone: then both are known)
+  r.field(1, frame(b, w, 1.9801), even);
+  const float none[2] = {kp::LineQuality::kNone, kp::LineQuality::kNone}, one[2] = {0.04f, kp::LineQuality::kNone};
+  r.field(0, frame(a, w, 2.0), cleaner);
+  r.field(1, frame(b, w, 2.0001), cleaner);
+  CHECK(std::abs(r.rows()[0] - 0.5f) < 1e-4f && std::abs(r.rows()[1] - 0.25f) < 1e-4f);
+  r.field(0, frame(a, w, 2.02), one, 0.01f);
+  r.field(1, frame(b, w, 2.0201), none);
+  CHECK(std::abs(r.rows()[0] - 0.04f) < 1e-3f && r.rows()[1] == kp::LineQuality::kNone);
 }
 
 // The line quality (src/kp/line_quality.h): a constant-envelope carrier with noise at N/S 0.1 reads 0.1, and a
@@ -2279,6 +2291,23 @@ static void test_video_merge() {
       CHECK(f > 0 && pm < 1.05 * p1);
       CHECK(share_2 >= 0 && share_2 < 0.2);
     }
+    // each row's quality: the merged picture's, of two alike, about 3 dB over one adapter's (q: quarter dB)
+    const auto qmed = [](const std::vector<std::vector<uint8_t>> &fr) {
+      std::vector<int> v;
+      DecodedVideo d;
+      for (size_t i = 6; i < fr.size(); i++)
+        if (decode_video(fr[i].data(), fr[i].size(), d))
+          for (int r = 20; r < d.height - 20; r++)
+            v.push_back(d.q[r]);
+      if (v.empty())
+        return -1.0;
+      std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+      return v[v.size() / 2] / 4.0;
+    };
+    const double q1 = qmed(one), qm = qmed(lead);
+    CHECK(q1 > 5 && (weak_db == 0 ? qm > q1 + 2 && qm < q1 + 4 : qm > q1 - 0.5 && qm < q1 + 1));
+    if (std::getenv("TEST_VERBOSE") || !(q1 > 5))
+      std::printf("  (video merge, second adapter %+.0f dB noise: rows' quality one %.1f dB, merged %.1f dB)\n", weak_db, q1, qm);
     if (std::getenv("TEST_VERBOSE") || !(pm < (weak_db == 0 ? 0.65 : 1.05) * p1))
       std::printf("  (video merge, second adapter %+.0f dB noise: %zu / %zu fields, noise clean %.2f one %.2f merged %.2f: power"
                   " above clean %.0f %%, shares %.2f %.2f)\n", weak_db, lead.size(), one.size(), f, n1, nm, 100 * pm / p1, share_l, share_2);
@@ -2477,6 +2506,13 @@ static void test_video_tap() {
   const auto g = encode_video(kp::Frame{red.data(), 720, 576, 0, 576}, 6, 1.5, 0.9f, false);
   CHECK(decode_video(g.data(), g.size(), v) && v.pal && !v.colour && v.u[100] == 128 && v.v[100] == 128);
   CHECK(!decode_video(g.data(), g.size() - 1, v));
+  // each field row's quality from its frame row's noise over carrier (field row 0 is frame row 2 again): 1 / 100 is
+  // 20 dB, 80 quarter dB; not known 0
+  std::vector<float> q(576, 0.01f);
+  q[10] = kp::LineQuality::kNone, q[2] = 1e-9f;
+  const auto h = encode_video(kp::Frame{red.data(), 720, 576, 0, 576}, 7, 1.5, 0.9f, true, q);
+  CHECK(decode_video(h.data(), h.size(), v) && v.q[3] == 80 && v.q[5] == 0 && v.q[0] == 255 && v.q[1] == 255 && v.q[287] == 80);
+  CHECK(decode_video(b.data(), b.size(), v) && v.q[0] == 0); // (none given)
 }
 
 // A BLE advertisement (ADV_IND from a random address c0:ff:ee:12:34:56 with the name "test-ble"),

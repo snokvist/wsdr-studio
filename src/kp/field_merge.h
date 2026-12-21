@@ -42,19 +42,26 @@ public:
   // A finished field of adapter `source`, with its rows' noise over carrier (LineQuality::rows), q[0, f.height).
   // Merged pictures go to the sink, on this thread: each row the mean of the adapters' rows, weighted by
   // 1 / (N / S)^2.
-  void field(int source, const Frame &f, std::span<const float> q);
+  // weight: its rows' weights are taken times this (Studio gives a decoder that lost the colour while another has it
+  // a hundredth: its grey rows would pale the colour); its q stays as measured, for rows().
+  void field(int source, const Frame &f, std::span<const float> q, float weight = 1);
   // Adapter `source` has no field of the moment t (its decoder lost the signal): not waited for.
   void none(int source, double t);
   // Adapter `source` gives no more fields (its decoder is gone): not waited for from now on.
   void leave(int source);
   // How much of the last merged picture each adapter gave: its share of the weight over all rows, [0, 1].
   std::span<const float> shares() const { return _shares; }
+  // The last merged picture's rows' noise over carrier, as for one adapter's (LineQuality::rows): of the weighted
+  // mean, the sum of each adapter's by the square of its weight (their noise taken as their own), q[0, height);
+  // LineQuality::kNone where no adapter's is known.
+  std::span<const float> rows() const { return _rowq; }
 
 private:
   struct Part {
     bool have = false;
     std::vector<uint8_t> px;  // RGBX
     std::vector<float> q;
+    float weight = 1;
   };
   struct Pending {
     double t = 0, t_last = 0;  // the capture times of the first adapter's field
@@ -72,7 +79,7 @@ private:
   std::vector<double> _last;      // the capture time of each adapter's last field (0: none yet)
   double _sent = 0;               // ... and of the last moment that went out
   std::vector<uint8_t> _out;
-  std::vector<float> _shares, _w;
+  std::vector<float> _shares, _w, _rowq;
   std::vector<uint16_t> _wq, _acc;
 };
 

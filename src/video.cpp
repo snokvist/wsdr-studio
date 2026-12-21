@@ -21,13 +21,13 @@ using json = nlohmann::json;
 
 // One field of the line-doubled RGBX picture (its even lines) as Y and 4:2:0 U, V: BT.601 full range, in
 // 8-bit fixed point (Y's weights sum to 256: no clamp needed).
-std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, float lock, bool colour) {
+std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, float lock, bool colour, std::span<const float> q) {
   const bool pal = f.height == kp::kPal.window.frame_lines(); // (576 lines; NTSC 484)
   const int w = f.width & ~1, h = (f.height / 2) & ~1;
   const size_t ny = static_cast<size_t>(w) * h, nc = ny / 4;
-  std::vector<uint8_t> b(kVideoHeader + ny + 2 * nc);
+  std::vector<uint8_t> b(kVideoHeader + ny + 2 * nc + h);
   put_le<uint32_t>(b, 0, kVideoMagic);
-  put_le<uint16_t>(b, 4, 1);
+  put_le<uint16_t>(b, 4, 2);
   // (6: the view slot and 8: the watch, the Tap writes them)
   put_le<uint8_t>(b, 7, static_cast<uint8_t>((colour ? 1 : 0) | (pal ? 2 : 0)));
   put_le<uint16_t>(b, 12, static_cast<uint16_t>(w));
@@ -35,7 +35,12 @@ std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, fl
   put_le<double>(b, 16, t);
   put_le<float>(b, 24, lock);
   put_le<uint32_t>(b, 28, seq);
-  uint8_t *Y = b.data() + kVideoHeader, *U = Y + ny, *V = U + nc;
+  uint8_t *Y = b.data() + kVideoHeader, *U = Y + ny, *V = U + nc, *Q = V + nc;
+  for (int r = 0; r < h; r++) { // (the frame row the field row is drawn from, as below)
+    const size_t k = 2 * static_cast<size_t>(std::max(r, 1));
+    const float x = k < q.size() ? q[k] : kp::LineQuality::kNone;
+    Q[r] = x < kp::LineQuality::kNone && x == x ? static_cast<uint8_t>(std::clamp(std::lround(-40 * std::log10(std::max(x, 1e-7f))), 1L, 255L)) : 0;
+  }
   const size_t stride = static_cast<size_t>(f.width) * 4;
   // Field line 0 is line 1 again: one of the two fields begins a line early, its first one still blanking (black), so
   // the picture's top edge shook by a line from field to field (docs/FPV.md (7))
@@ -67,7 +72,7 @@ std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, fl
 }
 
 bool decode_video(const uint8_t *p, size_t n, DecodedVideo &o) {
-  if (n < kVideoHeader || get_le<uint32_t>(p, 0) != kVideoMagic || get_le<uint16_t>(p, 4) != 1)
+  if (n < kVideoHeader || get_le<uint32_t>(p, 0) != kVideoMagic || get_le<uint16_t>(p, 4) != 2)
     return false;
   o.slot = get_le<uint8_t>(p, 6);
   const uint8_t fl = get_le<uint8_t>(p, 7);
@@ -80,11 +85,12 @@ bool decode_video(const uint8_t *p, size_t n, DecodedVideo &o) {
   o.t = get_le<double>(p, 16);
   o.lock = get_le<float>(p, 24);
   const size_t ny = static_cast<size_t>(o.width) * o.height;
-  if (n != kVideoHeader + ny + ny / 2)
+  if (n != kVideoHeader + ny + ny / 2 + o.height)
     return false;
   o.y = p + kVideoHeader;
   o.u = o.y + ny;
   o.v = o.u + ny / 4;
+  o.q = o.v + ny / 4;
   return true;
 }
 
@@ -142,12 +148,7 @@ public:
     bool other = false;
     for (int j = 0; j < kMost; j++)
       other |= j != i && _used[j] && _colour[j];
-    if (!colour && other) {
-      _grey.resize(q.size());
-      std::transform(q.begin(), q.end(), _grey.begin(), [](float x) { return 10 * x; });
-      q = _grey;
-    }
-    _merge.field(i, f, q);
+    _merge.field(i, f, q, !colour && other ? 0.01f : 1.f);
   }
   // Place i has no field of the moment t (its decoder lost the signal)
   void none(int i, double t) {
@@ -170,7 +171,7 @@ private:
     bool colour = false;
     for (int i = 0; i < kMost; i++)
       colour |= _colour[i] && sh[i] > 0;
-    (*_lead)(encode_video(f, _seq++, now_s(), _lock, colour));
+    (*_lead)(encode_video(f, _seq++, now_s(), _lock, colour, _merge.rows()));
   }
 
   std::mutex _m;
@@ -180,7 +181,6 @@ private:
   uint32_t _seq = 0;
   float _lock = 0;
   bool _colour[kMost] = {}; // each place's last field's
-  std::vector<float> _grey; // (such a field's rows' noise)
 };
 
 // fpvDROID's Combiner over the two antennas, then its FrontEnd: DC block, mixer to the carrier, halfband to 20 MS/s (from 40), FM discriminator,
@@ -222,8 +222,7 @@ public:
     }
     // The capture time of the block's last sample, for the fields' LineTimes (by which pictures are merged)
     const double t_end = t > 0 ? t + static_cast<double>(n) / _fs : 0;
-    if (_group)
-      _lq.feed(x, n, t_end);
+    _lq.feed(x, n, t_end); // (for the merge's weights, and each row's quality in the picture)
     _d.clear();
     _fe.demod(x, n, _d);
     _fe.decode(_d, t_end);
@@ -249,6 +248,8 @@ public:
               {"held", !s.acquiring && s.holding},
               {"coasted", s.fields_coasted},
               {"fields", now > _t0 ? (_fields - _fields_at) / (now - _t0) : 0.0}};
+    if (!s.acquiring && s.sync_snr > 0) // the sync's depth over the noise on its tip and porch (fpvDROID's sync_noise.h), dB
+      j["sync_snr"] = 20 * std::log10(s.sync_snr);
     if (_both) {
       const kp::Combiner::Stats c = _comb->take_stats();
       j["antennas"] = {{"a", c.snr_a_db}, {"b", c.snr_b_db}};
@@ -273,12 +274,12 @@ private:
     _fields++;
     // Merged: a locked decoder's fields with their capture times go to the group (the lead's always: alone it
     // passes them through); without times (a stream that has none) or a group, its own picture as it is
+    _q.assign(f.height, kp::LineQuality::kNone); // (without capture times: not known)
+    _lq.rows(f, _q);
     if (_group && f.times.t_first > 0 && (_lead || !s.acquiring)) {
-      _q.resize(f.height);
-      _lq.rows(f, _q);
       _group->field(_place, f, _q, s.colour, _lead ? &s.lock_recent : nullptr);
     } else if (!_group || _lead) {
-      _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour));
+      _out(encode_video(f, _seq++, now_s(), s.lock_recent, s.colour, _q));
     }
   }
 

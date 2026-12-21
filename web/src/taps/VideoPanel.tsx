@@ -3,7 +3,7 @@
 // pressed in the Fleet), with what the decoder found (its standard, colour, how many lines hold their sync).
 import { useEffect, useRef, useState } from 'react';
 import type { TapPanelProps } from './index';
-import { decodeVideo, toRgba, type VideoField } from './video';
+import { STRIP, decodeVideo, toRgba, toStrip, type VideoField } from './video';
 
 const STATE: Record<string, string> = {
   span: 'The picture needs a continuous 20 or 40 MS/s span (an 8812BU on USB 3). Pick one of those spans.',
@@ -27,7 +27,7 @@ export function VideoPanel(p: TapPanelProps) {
 
   // the newest field, drawn once per screen refresh (fields that arrive in between are skipped)
   useEffect(() => {
-    let next: VideoField | null = null, img: ImageData | null = null, raf = 0;
+    let next: VideoField | null = null, img: ImageData | null = null, strip: ImageData | null = null, raf = 0;
     p.frames((f) => {
       const v = decodeVideo(f.buf);
       if (v) next = v;
@@ -37,8 +37,8 @@ export function VideoPanel(p: TapPanelProps) {
       const cv = ref.current, f = next;
       if (!cv || !f) return;
       next = null;
-      if (cv.width !== f.width || cv.height !== f.height) {
-        cv.width = f.width;
+      if (cv.width !== f.width + STRIP || cv.height !== f.height) {
+        cv.width = f.width + STRIP;
         cv.height = f.height;
       }
       const c = cv.getContext('2d');
@@ -46,6 +46,9 @@ export function VideoPanel(p: TapPanelProps) {
       if (!img || img.width !== f.width || img.height !== f.height) img = c.createImageData(f.width, f.height);
       toRgba(f, img.data);
       c.putImageData(img, 0, 0);
+      if (!strip || strip.height !== f.height) strip = c.createImageData(STRIP, f.height);
+      toStrip(f, strip.data);
+      c.putImageData(strip, f.width, 0);
     };
     raf = requestAnimationFrame(draw);
     return () => {
@@ -81,10 +84,12 @@ export function VideoPanel(p: TapPanelProps) {
           ×
         </button>
       </header>
-      <canvas ref={ref} className={locked ? 'pic' : 'pic idle'} style={{ aspectRatio: '4 / 3' }} />
+      <canvas ref={ref} className={locked ? 'pic' : 'pic idle'} style={{ aspectRatio: `${(4 / 3) * ((720 + STRIP) / 720)}` }}
+        title="The strip at the right: how clean each line came out (green clean, yellow noisy, red very noisy, grey not received)" />
       {locked ? (
         <p className="note">
           {String(s?.std || '')} · {s?.colour ? 'colour' : 'black and white'} · {held ? 'weak signal, held' : `${lock} % of lines locked`} · {fields.toFixed(0)} fields/s
+          {typeof s?.sync_snr === 'number' ? ` · sync S/N ${s.sync_snr.toFixed(0)} dB` : ''}
           {ant ? ` · antennas A ${db(ant.a)}, B ${db(ant.b)}` : ''}
           {merge && merge.of > 1 ? ` · ${merge.of} adapters merged, ${Math.round(merge.share * 100)} % from this one` : ''}
           {s?.dropped ? ` · ${s.dropped} banks skipped (the decoder fell behind)` : ''}

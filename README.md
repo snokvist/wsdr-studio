@@ -248,7 +248,10 @@ The window needs at least 1280 × 720.
   1000); with one adapter 59 % and 56 % (the wrong-channel packets included); 94 to 97 % of the bursts
   found decoded. Weak links and several links at once were tried with made signals only.
 - **Analog video picture** (click an analog video mark): the transmitter's picture, NTSC or PAL, in
-  colour when it can, with how many of its lines hold their sync; ⤢ makes it cover the plots. Continuous
+  colour when it can, with how many of its lines hold their sync (a clean signal reads about 97 %: the vertical
+  sync's lines have none), the sync's signal over noise, and a strip at its right edge, a row for each of its lines:
+  green where the line came out clean, yellow to red where noise or interference hit it, grey where samples were
+  lost; ⤢ makes it cover the plots. Continuous
   20 and 40 MS/s spans (an 8812BU on USB 3). The decoder is [fpvDROID](https://github.com/Auburn/fpvDROID)'s
   (`third_party/fpvdroid/`); see [docs/FPV.md](docs/FPV.md). Not yet tried on a drone's transmitter in this app.
 - **Frame inspector** (click a Wi-Fi mark): that frame's equalised subcarriers as a constellation:
