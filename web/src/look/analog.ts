@@ -57,8 +57,9 @@ export class AnalogStore {
     for (const m of this.marks) best.set(m.scale, Math.max(m.power, best.get(m.scale) ?? -Infinity));
     return new Map(CHANNELS.flatMap((ch): [number, boolean][] => {
       const here = this.marks.filter((m) => Math.abs(m.mhz - ch) <= NEAR), known = here.filter((m) => m.power > -Infinity);
+      if (!here.length) return [];
       const mean = here.reduce((s, m) => s + m.mhz, 0) / here.length;
-      if (!here.length || CHANNELS.some((c) => Math.abs(c - mean) < Math.abs(ch - mean))) return [];
+      if (CHANNELS.some((c) => Math.abs(c - mean) < Math.abs(ch - mean))) return [];
       return [[ch, known.length > 0 && known.every((m) => m.power < best.get(m.scale)! - WEAK_DB)]];
     }));
   }

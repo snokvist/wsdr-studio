@@ -24,6 +24,12 @@ test('video lights the channel nearest it (not its neighbours a few MHz off in o
   s.keep = 48;
   assert.equal(lit(s, 47000), '5806'); // (a slow scan)
 });
+test('two transmitters a few MHz apart light one channel between them (their signals overlap)', () => {
+  const s = new AnalogStore();
+  stay(s, 1, 5805, 5807);
+  s.add(2, [mark(1.2, 5806.4), mark(1.25, 5809)], 0); // R5 and B5
+  assert.equal(lit(s), '5809');
+});
 test('a signal cut by the span is left out: its frequency is wrong', () => {
   const s = new AnalogStore();
   stay(s, 1, 5830, 5814);
