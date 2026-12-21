@@ -134,11 +134,11 @@ export function sweepPlan(range: Range, dev: Device | undefined, gappedOk: boole
   const step = Math.max(5e6, Math.floor((fs * 0.875) / 5e6) * 5e6);
   const stretches = stretchesOf(range);
   // 2.4 GHz: any span centres on any channel; 5 GHz: a 40 MHz span within 5090-6155 MHz, an 80 MHz
-  // one within 5110-6135 MHz; a MediaTek card: any within 5150-5850 or (MT7922) 5925-6440 MHz
+  // one within 5110-6135 MHz; a MediaTek card: any within 5150-5945 or (MT7922) 5925-6440 MHz
   const top = tuneTop(dev.pid), mt = mtCard(dev.pid);
   const clamp = (c: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, c));
   const tunable = (c: number) =>
-    c < 3.7e9 ? c : mt ? (c < 5925e6 ? clamp(c, 5150e6, 5850e6) : clamp(c, 5925e6, 6440e6))
+    c < 3.7e9 ? c : mt ? (c < 5925e6 ? clamp(c, 5150e6, 5945e6) : clamp(c, 5925e6, 6440e6))
     : fs < 40e6 ? c : fs >= 80e6 ? clamp(c, 5110e6, 6135e6) : clamp(c, 5090e6, 6155e6);
   const centres: number[] = [];
   for (const [lo, hi] of stretches) {

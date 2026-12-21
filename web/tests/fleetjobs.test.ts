@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { assign, eitherOr, jobState, mates, watcher, scanSteps, type Adapter, type Job, type Want } from '../src/fleetjobs';
 
 const bu = (stream: number, node = ''): Adapter => ({ stream, mac: `m${stream}`, node, bands: ['2.4', '5'], widest: 40e6, top: 6165e6 });
+// a card that stops short of the top of the scan (a MediaTek card on mt-wifi-sdr before 0228e70: 5850 MHz)
 const mt = (stream: number, node = 'n1'): Adapter => ({ ...bu(stream, node), top: 5850e6 });
 const small = (stream: number, node = 'n2'): Adapter => ({ ...bu(stream, node), widest: 5e6 });
 const want = (s: string): Want => ({ elrs: s.includes('e'), analog: s.includes('a'), low: s.includes('l') });

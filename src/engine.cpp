@@ -74,7 +74,7 @@ int paths_from(const json &c) {
   if (s == "ab") return 3;
   throw CmdError("bad_request", "paths must be \"a\", \"b\" or \"ab\"");
 }
-// The highest frequency a command may ask for: on a MediaTek card its highest centre (MT7922 6440 MHz, MT7921 5850)
+// The highest frequency a command may ask for: on a MediaTek card its highest centre (MT7922 6440 MHz, MT7921 5945)
 double max_freq(uint16_t pid) { return wsdr::mt_pid(pid) ? wsdr::mt_chip(pid).bands.back().hi * 1e6 : 6.2e9; }
 // What an adapter's front end receives (caps, devices)
 json bands_json(bool five_only, uint16_t pid) {

@@ -10,12 +10,12 @@ namespace {
 double snap(double f) { return std::round(f / 5e6) * 5e6; } // the 5 MHz grid (web util.snap)
 double step_of(double fs) { return std::max(5e6, std::floor(fs * 0.875 / 5e6) * 5e6); }
 // what the radio tunes: at 5 GHz a 40 MHz span centres within 5090-6155 MHz, a narrower one up to 6165; a MediaTek card (mt) centres any span
-// within 5150-5850 or (MT7922) 5925-6440 MHz (web bands.ts)
+// within 5150-5945 or (MT7922) 5925-6440 MHz (web bands.ts; mt-wifi-sdr 0228e70 and later)
 double tunable(double c, double fs, bool mt) {
   if (c < 3.7e9)
     return c;
   if (mt)
-    return band_of(c) == Band::g5 ? std::clamp(c, 5150e6, 5850e6) : std::clamp(c, 5925e6, 6440e6);
+    return band_of(c) == Band::g5 ? std::clamp(c, 5150e6, 5945e6) : std::clamp(c, 5925e6, 6440e6);
   return fs < 40e6 ? std::min(c, 6165e6) : std::clamp(c, 5090e6, 6155e6);
 }
 } // namespace
@@ -153,7 +153,7 @@ std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanA
   if (able.empty())
     return {};
   // widest first: the faster adapters take the low end, the order is stable for a given set (of the same
-  // span a MediaTek card first: it does not reach the top of 5 GHz)
+  // span a MediaTek card first: it reaches less far up)
   std::stable_sort(able.begin(), able.end(), [](const PlanAdapter &x, const PlanAdapter &y) {
     return x.fs != y.fs ? x.fs > y.fs : x.mt != y.mt ? x.mt : x.stream < y.stream;
   });
