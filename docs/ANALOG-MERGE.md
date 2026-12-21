@@ -76,8 +76,9 @@ merge gave the first adapter 86 % of the weight.
 
 ## At 20 MS/s
 
-Fleet watches at 20 MS/s (`WATCH_FS`, the plan's `fs` for the watching adapters; the MediaTek cards, which have no
-narrower span, stay at 40): about a fifth of a core less an adapter. Two RTL8812BUs recorded at the same moment at 40 and then at 20 MS/s (comb off, grey levels of noise on still
+Fleet watches at 40 MS/s (`WATCH_FS`). A plan entry can ask for 20 (its `fs`; the MediaTek cards, which have no
+narrower span, stay at 40), which costs about a fifth of a core less an adapter but loses the colour now and then
+(below), so the watching adapters do not. Two RTL8812BUs recorded at the same moment at 40 and then at 20 MS/s (comb off, grey levels of noise on still
 parts): alone 3.92 / 7.02 at 40, 4.54 / 6.36 at 20; merged 3.55 at 40, 3.97 at 20 (the best fixed split 3.76). In the
 simulator (white noise, fades) 20 MS/s gives the same as 40 against a reference decoded at its own rate; against one
 decoded at 40 it tops out at 33.7 dB PSNR, a steady difference between the two decodes (sharpness), for the eye.
@@ -93,7 +94,7 @@ What it costs: live, the backend took 109–111 % of a core with one adapter on 
 with two merged (180 at 40), but each decoder loses the colour for half a second now and then, 2–4 times in 90 s on
 a quiet run and up to 47 on a bad one; at 40 it did not once. A merged frame is grey only when both have lost it at
 once (5 % of the frames on that bad run), and a decoder without the colour weighs a hundredth while another has it.
-The picture's decoders are opened once their adapters are on the channel at the new rate, so a picture starts once.
+The picture's decoders are opened once their adapters are on the channel at the rate asked, so a picture starts once.
 
 ## What was measured and left out
 

@@ -40,7 +40,7 @@ std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, fl
   // Field line 0 is line 1 again: one of the two fields begins a line early, its first one still blanking (black), so
   // the picture's top edge shook by a line from field to field (docs/FPV.md (7))
   for (int r = 0; r < h; r++) {
-    const uint8_t *p = f.data + 2 * std::max(r, 1) * stride; // field line r
+    const uint8_t *p = f.data + 2 * std::max(r, 1) * stride; // field line r (0: 1)
     uint8_t *y = Y + static_cast<size_t>(r) * w;
     for (int x = 0; x < w; x++, p += 4)
       y[x] = static_cast<uint8_t>((77 * p[0] + 150 * p[1] + 29 * p[2] + 128) >> 8);
@@ -51,7 +51,7 @@ std::vector<uint8_t> encode_video(const kp::Frame &f, uint32_t seq, double t, fl
   }
   const auto c8 = [](int v) { return static_cast<uint8_t>(std::clamp(128 + ((v + 512) >> 10), 0, 255)); };
   for (int r = 0; r < h; r += 2) {
-    const uint8_t *l1 = f.data + 2 * (r + 1) * stride, *l0 = r ? l1 - 2 * stride : l1; // field lines r, r + 1
+    const uint8_t *l0 = f.data + 2 * std::max(r, 1) * stride, *l1 = f.data + 2 * (r + 1) * stride; // field lines r (0: 1), r + 1
     for (int x = 0; x < w; x += 2) {
       int su = 0, sv = 0; // 256 x the sum of four pixels' Cb, Cr
       for (const uint8_t *p : {l0 + x * 4, l0 + x * 4 + 4, l1 + x * 4, l1 + x * 4 + 4}) {
