@@ -2167,6 +2167,23 @@ static void test_line_quality() {
   }
   const float r = q.at(t - 0.005, t);
   CHECK(r > 0.08f && r < 0.12f && q.at(burst + 0.5e-3, burst + 1.5e-3) > 0.5f);
+  { // below 30 MS/s a clean carrier reads kCut (its envelope ripples there), a noisy one what it is; at 40 what it is
+    std::mt19937 rc(5);
+    std::vector<std::complex<float>> xc(8192);
+    for (const double f : {20e6, 40e6})
+      for (const float nl : {0.01f, 0.1f}) {
+        kp::LineQuality c(f);
+        std::normal_distribution<float> gn(0, std::sqrt(nl / 2));
+        double tc = t0, pc = 0;
+        for (int k = 0; k < 20; k++) {
+          for (auto &v : xc)
+            v = std::polar(1.f, static_cast<float>(pc += 0.7)) + std::complex<float>(gn(rc), gn(rc));
+          c.feed(xc.data(), xc.size(), tc += 8192 / f);
+        }
+        const float v = c.at(tc - 0.002, tc), want = f < 30e6 && nl < kp::LineQuality::kCut ? kp::LineQuality::kCut : nl;
+        CHECK(v > 0.8f * want && v < 1.2f * want);
+      }
+  }
   CHECK(q.at(t + 1, t + 2) == kp::LineQuality::kNone);
   // A field drawn from t0 + 2 ms to t0 + 20 ms, 576 rows: the burst's rows are those drawn 8 ms in, plus the delay
   std::vector<uint8_t> px(720 * 576 * 4);

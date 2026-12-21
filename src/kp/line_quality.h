@@ -48,6 +48,11 @@ public:
   static constexpr double kLine = 64e-6;
   // A capture time this far before the last block's is a step of the clock, not the stamps' jitter (s).
   static constexpr double kStepBack = 1e-3;
+  // Below 30 MS/s the span cuts the carrier's outer sidebands (the FM video's spectrum spreads over 40 MHz) and
+  // its envelope ripples: about -14 dB N/S read on a clean carrier at 20 MS/s, the noise under it unreadable
+  // (and the adapters' small differences in gain ripple ranked them the wrong way round). A line reads at least
+  // this there, so clean adapters weigh alike; a fade or burst reads far above it.
+  static constexpr float kCut = 0.05f;
 
 private:
   struct Block {
@@ -58,6 +63,7 @@ private:
   size_t find(double t) const;
   const Block &block(size_t k) const { return _ring[(_next + _ring.size() - _count + k) % _ring.size()]; }
   double _fs, _lag;
+  float _least;               // the least a line reads: kCut below 30 MS/s, else 0
   size_t _len;                // samples a block
   std::vector<Block> _ring;   // the last blocks, oldest overwritten
   size_t _next = 0, _count = 0;

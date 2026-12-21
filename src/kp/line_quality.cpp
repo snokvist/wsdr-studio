@@ -9,7 +9,7 @@
 namespace kp {
 
 LineQuality::LineQuality(double fs, double lag)
-    : _fs(fs), _lag(lag), _len(std::max<size_t>(16, static_cast<size_t>(std::lround(fs * 6.4e-6)))) {
+    : _fs(fs), _lag(lag), _least(fs < 30e6 ? kCut : 0), _len(std::max<size_t>(16, static_cast<size_t>(std::lround(fs * 6.4e-6)))) {
   // 80 ms of blocks: four fields and some, so a field still waiting to be merged finds its lines
   _ring.resize(static_cast<size_t>(std::ceil(0.08 * fs / static_cast<double>(_len))));
 }
@@ -84,7 +84,7 @@ float LineQuality::at(double t0, double t1) const {
   m4 /= k;
   const double s = m2m4_signal(m2, m4);
   if (s <= m2 / kNone) return kNone;
-  return static_cast<float>(std::min((m2 - s) / s, static_cast<double>(kNone)));
+  return static_cast<float>(std::clamp((m2 - s) / s, static_cast<double>(_least), static_cast<double>(kNone)));
 }
 
 void LineQuality::rows(const Frame &f, std::span<float> q) const {

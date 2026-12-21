@@ -517,12 +517,12 @@ int main(int argc, char **argv) {
     engs[i]->set_light(a.node); // (small boards: both of a node's adapters must fit)
   };
   // The planner (planner.h, MULTISTATION.md step 5): {"cmd":"plan","stretches":[[lo,hi],...],"period_ms":P,
-  // "adapters":{mac:"out"|{"stretches":[...]}|{"centres":[...]}}} shares a range between the fleet's adapters
+  // "adapters":{mac:"out"|{"stretches":[...]}|{"centres":[...],"fs":Hz}}} shares a range between the fleet's adapters
   // (this host's streams kSlots.. and the hub's nodes'; never views A and B), sweeping on one grid, and
   // plans again (a new version) whenever that set of adapters changes. By MAC in "adapters", an adapter is
   // left out, or sweeps stretches of its own instead (on the same grid; they may overlap the shared range
-  // or another's), or takes just these steps on its widest span without gaps (one: it stays there; the Fleet's ELRS and
-  // analog jobs); the rest share the range. {"cmd":"plan","stop":true} ends it.
+  // or another's), or takes just these steps on its widest span without gaps, or at most "fs" (one: it stays there;
+  // the Fleet's ELRS and analog jobs); the rest share the range. {"cmd":"plan","stop":true} ends it.
   using Stretches = std::vector<std::pair<double, double>>;
   struct ActivePlan {
     bool on = false;
@@ -530,6 +530,7 @@ int main(int argc, char **argv) {
     std::set<std::string> out;            // MACs left out
     std::map<std::string, Stretches> own; // MAC -> the stretches that adapter sweeps on its own
     std::map<std::string, std::vector<double>> steps; // MAC -> the steps that adapter was given
+    std::map<std::string, double> step_fs;            // ... and its span, if one was given
     double period_ms = 300;
     double t0 = 0; // the grid's start (UTC s): kept while the period is, so a re-plan moves only what changed
     json adapters = json::object();       // "adapters" as accepted (in the event)
@@ -641,7 +642,8 @@ int main(int argc, char **argv) {
       b.parts[a.stream] = part;
       if (const auto c = pl.steps.find(mac); !mac.empty() && c != pl.steps.end()) {
         b.shares[a.stream] = "";
-        if (const double fs = std::min(cont, 40e6); fs > 0)
+        const auto want = pl.step_fs.find(mac);
+        if (const double fs = std::min({cont, 40e6, want == pl.step_fs.end() ? 40e6 : want->second}); fs > 0)
           add({a.stream, static_cast<int>(std::lround(std::log2(80e6 / fs))), fs, c->second.front() - fs / 2, c->second.back() + fs / 2, c->second, false}, true);
       } else if (const auto o = pl.own.find(mac); !mac.empty() && o != pl.own.end()) {
         b.shares[a.stream] = "";
@@ -963,6 +965,7 @@ int main(int argc, char **argv) {
         std::set<std::string> out;
         std::map<std::string, Stretches> own;
         std::map<std::string, std::vector<double>> steps;
+        std::map<std::string, double> step_fs;
         json adapters = cmd.value("adapters", json::object());
         bool good = adapters.is_object() && adapters.size() <= 64;
         if (!good)
@@ -977,14 +980,19 @@ int main(int argc, char **argv) {
                    std::all_of(v["centres"].begin(), v["centres"].end(), [](const json &x) { return x.is_number() && x >= 2.3e9 && x <= 6.46e9; })) {
             auto &c = steps[mac] = v["centres"].get<std::vector<double>>();
             std::sort(c.begin(), c.end());
-            v = {{"centres", c}};
+            const json fs = v.value("fs", json());
+            if (!fs.is_null() && !(fs.is_number() && 80e6 / (1 << rate_sel_for(fs.get<double>() / 1e6)) == fs.get<double>()))
+              good = false; // (one of the rates: 40, 20, 10, 5 or 2.5 MS/s)
+            v = fs.is_null() ? json{{"centres", c}} : json{{"centres", c}, {"fs", fs}};
+            if (!fs.is_null())
+              step_fs[mac] = fs.get<double>();
           } else if (v.is_object() && v.contains("stretches") && parse(v["stretches"], os) && !os.empty())
             v = {{"stretches", os}}, own[mac] = std::move(os);
           else
             good = false;
         }
         if (!good)
-          return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs} or {centres: Hz}");
+          return refuse("bad_request", "adapters must map at most 64 MACs to \"out\" or {stretches: 1..16 [lo, hi] pairs} or {centres: Hz, fs: 40e6 / 2^k}");
         Stretches st;
         if (!cmd.contains("stretches") || !parse(cmd["stretches"], st) || (st.empty() && own.empty() && steps.empty()))
           return refuse("bad_request", "stretches must be 1..16 [lo, hi] pairs in Hz, at least 1 MHz, all within 2.3-2.6, 5.0-6.2 or 5.925-6.46 GHz");
@@ -997,6 +1005,7 @@ int main(int argc, char **argv) {
         pl.out = std::move(out);
         pl.own = std::move(own);
         pl.steps = std::move(steps);
+        pl.step_fs = std::move(step_fs);
         pl.adapters = std::move(adapters);
         pl.period_ms = period;
         pl.on = true;

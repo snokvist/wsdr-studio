@@ -14,7 +14,7 @@ import { RANGES, chanRuns, chansOf, fitRange, freqAt, heardRange, pos, rangesFor
 import { diffPx, fadePx, heatPx } from './colormap';
 import { VIEWS, type Hub } from './hub';
 import type { Device, Look } from './protocol';
-import { assign, canElrs, canScan, canWatch, eitherOr, jobState, mates, REACH, reaches, watcher, type Job, type Want, type Watch } from './fleetjobs';
+import { assign, canElrs, canScan, canWatch, eitherOr, jobState, mates, REACH, reaches, watcher, WATCH_FS, type Job, type Want, type Watch } from './fleetjobs';
 import type { AnalogStore } from './look/analog';
 import type { Listen, LookView } from './look/index';
 import { centre } from './channels';
@@ -608,7 +608,7 @@ export function BandView(p: {
   // set that one). Adapters that come and go the hub sees itself.
   const adapters = Object.fromEntries(able.flatMap((s): [string, unknown][] => {
     const c = steps(s), own = who[s.mac];
-    if (c) return [[s.mac, { centres: c }]];
+    if (c) return [[s.mac, jobOf(s) === 'watch' ? { centres: c, fs: WATCH_FS } : { centres: c }]];
     if (jobOf(s) === 'off') return [[s.mac, 'out']];
     return own?.length && !tooMany(own) ? [[s.mac, { stretches: stretchesOfChans(own) }]] : [];
   }));
