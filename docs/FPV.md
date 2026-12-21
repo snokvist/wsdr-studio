@@ -289,7 +289,9 @@ spans the panel says so, and when the transmitter is not inside the span it says
    its own lines and the lines between are interpolated along edges: on two RTL8812BUs' same-moment recording at
    20 MS/s the next field sat ±0.33 lines from the one before, and ±0.01 with it, and still parts were less noisy
    (5.97 -> 5.15 grey levels alone, 4.99 -> 4.32 merged), for about 9 % more of the decoder's time. Off by default
-   in fpvDROID.
+   in fpvDROID. The top edge still shook by a line: one of the two fields begins a line early, its first line still
+   blanking (black; the first field at 40 MS/s, the second at 20 on that recording), so the tap sends line 1 in its
+   place in every field.
 8. **Low latency.** The decoder can send each field in strips of 32 lines as they are drawn
    (`PictureOpts::strips`), the top of the picture a field earlier. The tap takes whole fields only (it skips
    the parts); strips would need a binary frame that carries a band of lines and a page that draws them into
