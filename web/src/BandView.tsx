@@ -767,7 +767,7 @@ export function BandView(p: {
   const doing = (s: Station) => {
     if (!s.open) return s.detached ? 'Not connected' : 'Offline';
     const c = steps(s), a = shareOf(s), job = jobOf(s);
-    if (watch?.stream === s.stream) return `Analog · watching ${mhz(watch.hz, 0)} MHz`;
+    if (watch && (watch.stream === s.stream || watch.with.includes(s.stream))) return `Analog · watching ${mhz(watch.hz, 0)} MHz`; // (merged: the same picture)
     if (c) return `${job === 'elrs' ? 'ELRS · ' : c.length > 1 ? 'Analog · scanning ' : 'Analog · '}${[...new Set([c[0], c[c.length - 1]])].map((f) => mhz(f, 0)).join('–')} MHz`;
     if (job === 'off') return 'Off';
     if (!a) return !who[s.mac] && band && !s.bands.includes(band) ? `Spectrum · it does not receive ${band} GHz` : 'Spectrum · no channels left for it';

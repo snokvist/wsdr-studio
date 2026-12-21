@@ -277,8 +277,8 @@ unless noted.
        - ELRS: one adapter stays at 2442 MHz, two at 2422 and 2462, a third at 2442 between them (with Analog on, two
          at most). Adapters that show 40 MHz first; of those, ones the scan has less use for.
        - Analog: the rest scan 5645-5945 MHz in 25 MHz steps (the low band, from 5370, as an option), shared out between
-         them; the low steps go to a card that does not reach the top, if one does not (MediaTek cards reach 5945 MHz
-         since mt-wifi-sdr 0228e70; before, 5850). It takes 40 MHz without gaps.
+         them (MediaTek cards on mt-wifi-sdr before 0228e70 stop at 5850 MHz and get the low steps). It takes 40 MHz
+         without gaps.
        - A node searches with one adapter. Where there are adapters for one of the two only, one switch turns the other off.
        - A node's adapter that drops out keeps its job for 3 s, so the others are not retuned. Adapters go by their MAC; one
          without shows the spectrum.

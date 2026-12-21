@@ -153,7 +153,7 @@ std::vector<Assignment> plan(const Stretches &stretches, const std::vector<PlanA
   if (able.empty())
     return {};
   // widest first: the faster adapters take the low end, the order is stable for a given set (of the same
-  // span a MediaTek card first: it reaches less far up)
+  // span a MediaTek card first: at 5 GHz it reaches less far up)
   std::stable_sort(able.begin(), able.end(), [](const PlanAdapter &x, const PlanAdapter &y) {
     return x.fs != y.fs ? x.fs > y.fs : x.mt != y.mt ? x.mt : x.stream < y.stream;
   });

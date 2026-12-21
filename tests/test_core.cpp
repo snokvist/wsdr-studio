@@ -3073,8 +3073,7 @@ static void test_planner() {
         CHECK(x.centres.back() <= (fs < 40e6 ? 6165e6 : 6155e6));
   // and the two share what both hear
   CHECK(plan({{5945e6, 6174e6}}, {{0, 40e6, true, true}, mt}).size() == 2);
-  // beside an 8812BU, what the MT7922 cannot hear goes to that one: below 5130 MHz (across 5925 MHz it hears, since
-  // mt-wifi-sdr 0228e70: it takes that whole)
+  // beside an 8812BU, what the MT7922 cannot hear goes to that one: below 5130 MHz; across 5925 MHz it takes the whole
   const auto low5 = plan({{5000e6, 5100e6}}, {{0, 40e6, true, true}, mt});
   CHECK(low5.size() == 1 && low5[0].stream == 0 && low5[0].hi == 5100e6);
   const auto from5 = plan({{5000e6, 5200e6}}, {{0, 40e6, true, true}, mt}); // (the 8812BU hears from 5070 MHz)
