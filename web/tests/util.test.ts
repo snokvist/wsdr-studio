@@ -29,7 +29,8 @@ test('the tuning grid ends at 6165 MHz, on the MT7922 at 6440 MHz', () => {
   assert.equal(snap(6500e6, tuneTop(0x0616)), 6440e6);
   assert.equal(snap(5181e6, tuneTop(0x0616)), 5180e6); // below: the same grid
   assert.equal(snap(2480e6, tuneTop(0x0616)), 2484e6);
-  assert.equal(snap(5900e6, tuneTop(0x7961)), 5850e6); // the MT7921
+  assert.equal(snap(5900e6, tuneTop(0x7961)), 5900e6); // the MT7921: to 5945 MHz
+  assert.equal(snap(5960e6, tuneTop(0x7961)), 5945e6);
 });
 
 test('spans searched: 20 and 40 MHz, for ELRS any, never a gapped one', () => {

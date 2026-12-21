@@ -89,7 +89,7 @@ test('sweep plans on the MT7922: 6 GHz heard whole; every centre within what it 
     assert.equal(p.fs, 40e6);
     assert.equal(new Set(p.centres).size, p.centres.length);
     for (const c of p.centres)
-      assert.ok((c >= 2390e6 && c <= 2500e6) || (c >= 5150e6 && c <= 5850e6) || (c >= 5925e6 && c <= 6440e6), `${r}: ${c / 1e6}`);
+      assert.ok((c >= 2390e6 && c <= 2500e6) || (c >= 5150e6 && c <= 5945e6) || (c >= 5925e6 && c <= 6440e6), `${r}: ${c / 1e6}`);
   }
   const p = sweepPlan('6', mt, false)!;
   for (let f = 5945.5e6; f < 6425e6; f += 1e6)

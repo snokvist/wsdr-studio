@@ -186,7 +186,7 @@ export function stationEvent(s: Station, e: any) {
     if (e.open) { // (closed caps say nothing of the adapter: it keeps these, what it heard is still shown)
       s.bands = e.bands ?? (e.pid === 0xa81a ? ['5'] : ['2.4', '5']); // (a node of before caps had bands: the 8812EU)
       s.mt = mtCard(e.pid) ? e.pid : 0;
-      s.top = s.mt ? 5850e6 : tuneTop(e.pid); // (the MT7922 goes on at 5925)
+      s.top = s.mt ? 5945e6 : tuneTop(e.pid); // (the MT7922 goes on into 6 GHz)
       s.cu = jaguar3(e.chip ?? '');
       s.usb3 = !!e.superspeed;
       s.shipUs = e.ship_us ?? 0;

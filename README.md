@@ -33,7 +33,8 @@ which added Look for ELRS in Fleet, with the adapters you choose. Each release's
   - Experimental: a MediaTek MT7922 M.2 card (the PC's own Wi-Fi card) in SDR mode, under the separate
     mt-wifi-sdr kernel module: 40 MHz with both antennas, or 80 MHz with one, both continuous; no narrower spans.
     Also 160 MHz with one antenna, gapped: ~57 % of the time is sampled, in pieces of about 0.5 ms.
-    It also receives 6 GHz (5925–6440 MHz); at 5 GHz it centres within 5150–5850 MHz.
+    It also receives 6 GHz (5925–6440 MHz); at 5 GHz it centres within 5150–5945 MHz (mt-wifi-sdr 0228e70 or
+    later: older modules refuse centres from 5850 to 5925 MHz, and the stream ends with an error).
     An MT7921 (PCIe) works the same way, without 160 MHz and 6 GHz.
     The app lists it while that module has it (its `sdr-up.sh`, which takes the PC's Wi-Fi and Bluetooth until
     `sdr-down.sh`); the app never switches the card itself.

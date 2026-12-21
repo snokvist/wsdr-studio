@@ -66,8 +66,8 @@ export const snap = (f: number, top = 6165e6) => {
 };
 // The MediaTek cards (MT7922, MT7921): other tuning limits, one antenna from 80 MHz up
 export const mtCard = (pid: number | undefined) => pid === 0x0616 || pid === 0x7961;
-// The highest centre an adapter tunes: the MT7922 goes on into 6 GHz, to 6440 MHz; the MT7921 stops at 5850
-export const tuneTop = (pid: number | undefined) => (pid === 0x0616 ? 6440e6 : pid === 0x7961 ? 5850e6 : 6165e6);
+// The highest centre an adapter tunes: the MT7922 goes on into 6 GHz, to 6440 MHz; the MT7921 stops at 5945
+export const tuneTop = (pid: number | undefined) => (pid === 0x0616 ? 6440e6 : pid === 0x7961 ? 5945e6 : 6165e6);
 // (5: all above 2.4 GHz, 6 GHz too: one front end as far as tuning goes)
 export const bandOf = (f: number): '2.4' | '5' => (f < 3.7e9 ? '2.4' : '5');
 export const bandOfChans = (c: number[]) => (c.length ? bandOfChan(c[0]) : null); // (picked channels are on one band)
