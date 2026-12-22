@@ -2193,7 +2193,9 @@ static void test_field_merge_strips() {
     m.strip(1, strip(b, t + 1e-5, 5, 8), noise(1, k));
     m.strip(0, strip(a, t, 6, 8), noise(0, k));
   };
+  m.none(1, 1.0 + 0.05); // (adapter 1 searching before any strip: its time now is not a row; adapter 0 not lagging)
   feed(0, 1.0); // (the start: adapter 1 not known yet when adapter 0's first rows go out)
+  CHECK(parts.front() == std::make_pair(0, 3));
   for (int k = 1; k < 4; k++) {
     const double t = 1.0 + period * k;
     parts.clear();

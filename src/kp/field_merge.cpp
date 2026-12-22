@@ -74,7 +74,8 @@ void FieldMerge::field(int source, const Frame &f, std::span<const float> q, flo
 
 void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, float weight) {
   if (source < 0 || source >= _n || f.y1 <= f.y0 || f.y1 > f.height || f.times.t_first <= 0) return;
-  _strips = true;
+  if (!_strips)  // (the first strip: times none() gave before it are not rows; whoever is searching is not waited for)
+    _strips = true, std::fill(_last.begin(), _last.end(), 0.0);
   const double t_last = f.times.t_last > 0 ? f.times.t_last : f.times.t_first;
   _last[source] = std::max(_last[source], t_last);
   // Its moment's entry: a field's first strip finds or makes it (not for a moment gone out, nor one before a moment
@@ -92,7 +93,7 @@ void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, flo
   } else if (_began[source] > 0) {
     p = find(_began[source]);
   }
-  if (p && p->parts[source].rows == f.y0) {
+  if (p && p->parts[source].rows == f.y0 && f.width == p->width && f.height == p->height) {
     Part &part = p->parts[source];
     if (f.y0 == 0) {
       part.weight = weight;
@@ -111,10 +112,12 @@ void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, flo
 
 void FieldMerge::none(int source, double t) {
   if (source < 0 || source >= _n) return;
-  if (_strips)
-    _began[source] = 0;  // (no field in hand: not waited for until its next one begins)
-  else
+  if (_strips) {
+    if (_began[source] == 0) return;  // (not waited for already: called every bank by an adapter on another job)
+    _began[source] = 0;               // (no field in hand: not waited for until its next one begins)
+  } else {
     _last[source] = std::max(_last[source], t);
+  }
   _strips ? flush_strips() : flush();
 }
 
@@ -169,7 +172,7 @@ double FieldMerge::row_time(const Pending &p, int r) const {
 void FieldMerge::emit(Pending &p, int lo, int hi) {
   const int w = p.width, h = p.height;
   const size_t stride = static_cast<size_t>(w) * 4;
-  _out.resize(stride * h);
+  if (_out.size() != stride * h) _out.assign(stride * h, 0);  // (another size: rows no adapter gives are black)
   _rowq.resize(h, LineQuality::kNone);
   _acc.resize(stride);
   if (lo == 0) std::fill(_taken.begin(), _taken.end(), 0.f);
