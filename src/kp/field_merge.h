@@ -72,22 +72,22 @@ public:
 
 private:
   struct Part {
-    bool have = false;
     std::vector<uint8_t> px;  // RGBX
     std::vector<float> q;
     float weight = 1;
-    int rows = 0;             // strips: its rows [0, rows) given
-    std::vector<double> t;    // ... and when each was captured
+    int rows = 0;               // its rows [0, rows) given (0: none, a whole field: all)
+    double t0 = 0, t1 = 0;      // the capture times of its first and its newest row
   };
   struct Pending {
     double t = 0, t_last = 0;  // the capture times of the first adapter's field
     int width = 0, height = 0;
     std::vector<Part> parts;   // one per adapter
-    int out = 0;               // strips: its rows [0, out) gone out
+    int out = 0;               // its rows [0, out) gone out
   };
+  Pending *find(double t);
   Pending &moment(double t, double t_last, int width, int height);
-  void merge_rows(const Pending &p, int lo, int hi);
-  void emit(const Pending &p);
+  double row_time(const Pending &p, int r) const;
+  void emit(Pending &p, int lo, int hi);
   bool ready(const Pending &p) const;
   void flush();
   void flush_strips();
@@ -97,13 +97,12 @@ private:
   int _n;
   std::vector<Pending> _pending;  // oldest first
   std::vector<Pending> _spare;    // merged ones, their storage to use again
-  std::vector<double> _last;      // the capture time of each adapter's last field (0: none yet)
-  std::vector<double> _newest;    // strips: of each adapter's newest row given
-  std::vector<double> _began;     // ... and of the first line of the field it is giving
+  std::vector<double> _last;      // the capture time of each adapter's last field, strips: newest row (0: none yet)
+  std::vector<double> _began;     // strips: of the first line of the field it is giving (0: none in hand)
   bool _strips = false;           // strip() is used (none() and leave() send strips out)
   double _sent = 0;               // ... and of the last moment that went out
   std::vector<uint8_t> _out;
-  std::vector<float> _shares, _w, _rowq, _taken;  // (_taken: strips, each adapter's share so far of the moment out)
+  std::vector<float> _shares, _w, _rowq, _taken;  // (_taken: each adapter's share so far of the moment going out)
   std::vector<uint16_t> _wq, _acc;
 };
 
