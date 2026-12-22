@@ -19,7 +19,12 @@
 // waited for). A field that comes after its moment went out is left out. An adapter whose decoder gives a picture of
 // another size (another standard) is left out of that field.
 //
-// Whole fields only: low latency strips (PictureOpts::strips) are not merged.
+// Low latency (strip()): the decoders' strips (PictureOpts::strips) are merged as they come, and the merged picture
+// goes out in strips too, each as soon as every adapter that is keeping up has given those rows of its moment: the
+// top of the picture reaches the screen a field earlier, as with one adapter. An adapter whose newest strip was
+// captured more than kStripLag before another adapter's is not waited for; its rows of a moment that has gone out
+// are left out, and it is waited for again once it has caught up. A FieldMerge takes whole fields or strips, not
+// both.
 #pragma once
 #include <cstdint>
 #include <span>
@@ -37,6 +42,10 @@ public:
   // A row's noise over carrier is taken as no less than this for its weight, so one near-perfect row does not take
   // all of it: 1 / 0.01^2 against a row of 1 (a carrier at the noise's level) is 10000:1.
   static constexpr float kFloor = 0.01f;
+  // Low latency: an adapter whose newest strip was captured this much (s) before another's is not waited for: three
+  // strips (kStripRows field lines, ~2 ms each). Two decoders that are on time are up to a strip apart (each cuts its
+  // strips at its own lines), and a strip and the blanking between fields (1.6 ms PAL) as a field begins.
+  static constexpr double kStripLag = 6e-3;
 
   FieldMerge(int sources, FrameSink sink);
   // A finished field of adapter `source`, with its rows' noise over carrier (LineQuality::rows), q[0, f.height).
@@ -45,6 +54,11 @@ public:
   // weight: its rows' weights are taken times this (Studio gives a decoder that lost the colour while another has it
   // a hundredth: its grey rows would pale the colour); its q stays as measured, for rows().
   void field(int source, const Frame &f, std::span<const float> q, float weight = 1);
+  // Low latency: a strip of adapter `source`'s field (a decoder's frame with PictureOpts::strips, its lines [y0, y1)
+  // new, in order down the picture from line 0), with those rows' noise over carrier, q[y0, y1) of q[0, f.height).
+  // Merged strips go to the sink, on this thread, as frames whose lines [y0, y1) are new (the lines below them are
+  // the merged picture before's), each row merged as field() merges it.
+  void strip(int source, const Frame &f, std::span<const float> q, float weight = 1);
   // Adapter `source` has no field of the moment t (its decoder lost the signal): not waited for.
   void none(int source, double t);
   // Adapter `source` gives no more fields (its decoder is gone): not waited for from now on.
@@ -58,28 +72,37 @@ public:
 
 private:
   struct Part {
-    bool have = false;
     std::vector<uint8_t> px;  // RGBX
     std::vector<float> q;
     float weight = 1;
+    int rows = 0;               // its rows [0, rows) given (0: none, a whole field: all)
+    double t0 = 0, t1 = 0;      // the capture times of its first and its newest row
   };
   struct Pending {
     double t = 0, t_last = 0;  // the capture times of the first adapter's field
     int width = 0, height = 0;
     std::vector<Part> parts;   // one per adapter
+    int out = 0;               // its rows [0, out) gone out
   };
-  void emit(const Pending &p);
+  Pending *find(double t);
+  Pending &moment(double t, double t_last, int width, int height);
+  double row_time(const Pending &p, int r) const;
+  void emit(Pending &p, int lo, int hi);
   bool ready(const Pending &p) const;
   void flush();
+  void flush_strips();
+  void done();
 
   FrameSink _sink;
   int _n;
   std::vector<Pending> _pending;  // oldest first
   std::vector<Pending> _spare;    // merged ones, their storage to use again
-  std::vector<double> _last;      // the capture time of each adapter's last field (0: none yet)
+  std::vector<double> _last;      // the capture time of each adapter's last field, strips: newest row (0: none yet)
+  std::vector<double> _began;     // strips: of the first line of the field it is giving (0: none in hand)
+  bool _strips = false;           // strip() is used (none() and leave() send strips out)
   double _sent = 0;               // ... and of the last moment that went out
   std::vector<uint8_t> _out;
-  std::vector<float> _shares, _w, _rowq;
+  std::vector<float> _shares, _w, _rowq, _taken;  // (_taken: each adapter's share so far of the moment going out)
   std::vector<uint16_t> _wq, _acc;
 };
 

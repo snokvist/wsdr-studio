@@ -2155,6 +2155,112 @@ static void test_field_merge() {
   CHECK(std::abs(r.rows()[0] - 0.04f) < 1e-3f && r.rows()[1] == kp::LineQuality::kNone);
 }
 
+// The field merge in strips (FieldMerge::strip): two adapters' strips, cut at their own lines and come in turn, give
+// the same picture and rows' noise as their whole fields merged; merged rows go out as soon as both have given them,
+// in order down the picture; an adapter more than kStripLag behind is not waited for (its rows of that moment left
+// out), and is again once it has caught up; one that has no field (none()), even with later times than the others'
+// rows, or whose picture is of another size, is not waited for; a lagging adapter's field older than a moment part
+// gone out is left out.
+static void test_field_merge_strips() {
+  const int w = 2, h = 8;
+  const double line = 1e-3, period = h * line; // (made up: a row every ms, the fields one after the other)
+  const auto pixels = [&](int s, int k) { // (adapter s's field of moment k: its rows differ by row and adapter)
+    std::vector<uint8_t> px(w * h * 4);
+    for (int r = 0; r < h; r++)
+      std::fill_n(px.begin() + r * w * 4, w * 4, static_cast<uint8_t>(40 + 20 * s + 7 * r + 3 * k));
+    return px;
+  };
+  const auto noise = [&](int s, int k) {
+    std::vector<float> q(h);
+    for (int r = 0; r < h; r++)
+      q[r] = 0.05f + 0.03f * static_cast<float>((r + s * 3 + k) % 5);
+    return q;
+  };
+  const auto strip = [&](const std::vector<uint8_t> &px, double t, int y0, int y1, int height = 8) { // (8: h)
+    return kp::Frame{px.data(), w, height, y0, y1, kp::LineTimes{t + line * y0, t + line * (y1 - 1)}};
+  };
+  std::vector<uint8_t> pic(w * h * 4, 0); // (the picture as the sink's frames leave it)
+  std::vector<std::pair<int, int>> parts;
+  kp::FieldMerge m(2, [&](const kp::Frame &f) {
+    f.copy_rows(pic.data(), f.y0, f.y1);
+    parts.emplace_back(f.y0, f.y1);
+  });
+  const auto feed = [&](int k, double t) { // (adapter 0 cuts at 3 and 6, adapter 1 at 5; in turn)
+    const auto a = pixels(0, k), b = pixels(1, k);
+    m.strip(0, strip(a, t, 0, 3), noise(0, k));
+    m.strip(1, strip(b, t + 1e-5, 0, 5), noise(1, k));
+    m.strip(0, strip(a, t, 3, 6), noise(0, k));
+    m.strip(1, strip(b, t + 1e-5, 5, 8), noise(1, k));
+    m.strip(0, strip(a, t, 6, 8), noise(0, k));
+  };
+  m.none(1, 1.0 + 0.05); // (adapter 1 searching before any strip: its time now is not a row; adapter 0 not lagging)
+  feed(0, 1.0); // (the start: adapter 1 not known yet when adapter 0's first rows go out)
+  CHECK(parts.front() == std::make_pair(0, 3));
+  for (int k = 1; k < 4; k++) {
+    const double t = 1.0 + period * k;
+    parts.clear();
+    feed(k, t);
+    CHECK((parts == std::vector<std::pair<int, int>>{{0, 3}, {3, 5}, {5, 6}, {6, 8}}));
+    // ... the same as the whole fields merged
+    std::vector<uint8_t> want;
+    kp::FieldMerge ref(2, [&](const kp::Frame &f) { want.assign(f.data, f.data + w * h * 4); });
+    const auto a = pixels(0, k), b = pixels(1, k);
+    for (double u : {t - period, t}) { // (the first: both adapters known from then on)
+      ref.field(0, kp::Frame{a.data(), w, h, 0, h, kp::LineTimes{u, u + line * (h - 1)}}, noise(0, k));
+      ref.field(1, kp::Frame{b.data(), w, h, 0, h, kp::LineTimes{u + 1e-5, u + 1e-5 + line * (h - 1)}}, noise(1, k));
+    }
+    CHECK(pic == want);
+    for (int r = 0; r < h; r++)
+      CHECK(std::abs(m.rows()[r] - ref.rows()[r]) < 1e-6f);
+  }
+  CHECK(std::abs(m.shares()[0] + m.shares()[1] - 1) < 1e-4f && m.shares()[0] > 0.1f && m.shares()[1] > 0.1f);
+  // Adapter 1 stalls after its first strip of moment 4: waited for until adapter 0 is kStripLag past its newest row
+  double t = 1.0 + period * 4;
+  auto a = pixels(0, 4), b = pixels(1, 4);
+  m.strip(1, strip(b, t + 1e-5, 0, 1), noise(1, 4));
+  m.strip(0, strip(a, t, 0, 1), noise(0, 4));
+  m.strip(0, strip(a, t, 1, 3), noise(0, 4)); // (row 2 at t + 2 ms: adapter 1 2 ms behind)
+  CHECK(parts.back() == std::make_pair(0, 1));
+  m.strip(0, strip(a, t, 3, 8), noise(0, 4)); // (row 7 at t + 7 ms: 7 ms behind, not waited for)
+  CHECK(parts.back() == std::make_pair(1, 8) && pic[7 * w * 4] == a[7 * w * 4]);
+  m.strip(1, strip(b, t + 1e-5, 1, 8), noise(1, 4)); // (its rows of a moment gone out: left out)
+  CHECK(parts.back() == std::make_pair(1, 8));
+  // ... caught up: waited for again
+  t += period, a = pixels(0, 5), b = pixels(1, 5);
+  m.strip(1, strip(b, t + 1e-5, 0, 4), noise(1, 5));
+  CHECK(parts.back() == std::make_pair(1, 8));
+  m.strip(0, strip(a, t, 0, 4), noise(0, 5));
+  CHECK(parts.back() == std::make_pair(0, 4) && pic[0] != a[0] && pic[0] != b[0]);
+  // Adapter 1 has no field after all (its decoder lost the signal, or it went to ExpressLRS): not waited for, and
+  // its none()'s later times do not make adapter 0 lag (a decoder a few ms late is still waited for)
+  m.none(1, t + 0.05);
+  m.strip(0, strip(a, t, 4, 8), noise(0, 5));
+  CHECK(parts.back() == std::make_pair(4, 8) && pic[5 * w * 4] == a[5 * w * 4]);
+  t += period, a = pixels(0, 6);
+  m.strip(0, strip(a, t, 0, 3), noise(0, 6));
+  m.none(1, t + 0.1);
+  CHECK(parts.back() == std::make_pair(0, 3));
+  m.strip(0, strip(a, t, 3, 8), noise(0, 6));
+  CHECK(parts.back() == std::make_pair(3, 8));
+  // A picture of another size (another standard): not waited for
+  t += period, a = pixels(0, 7);
+  m.strip(0, strip(a, t, 0, 3), noise(0, 7));
+  m.strip(1, strip(pixels(1, 7), t + 1e-5, 0, 2, h - 2), noise(1, 7));
+  m.strip(0, strip(a, t, 3, 8), noise(0, 7));
+  CHECK(parts.back() == std::make_pair(3, 8));
+  // A field of adapter 1's (far behind) of a moment adapter 0 skipped, older than the one with rows out: left out,
+  // not put before it
+  t += 2 * period, a = pixels(0, 8);
+  m.strip(0, strip(a, t, 0, 2), noise(0, 8));
+  CHECK(parts.back() == std::make_pair(0, 2));
+  m.strip(1, strip(pixels(1, 7), t - period, 0, 8), noise(1, 7));
+  CHECK(parts.back() == std::make_pair(0, 2));
+  m.strip(0, strip(a, t, 2, 8), noise(0, 8));
+  CHECK(parts.back() == std::make_pair(2, 8));
+  for (size_t i = 1; i < parts.size(); i++)
+    CHECK(parts[i].first == parts[i - 1].second % h);
+}
+
 // The line quality (src/kp/line_quality.h): a constant-envelope carrier with noise at N/S 0.1 reads 0.1, and a
 // burst of noise 2 ms long reads high on the rows drawn from it alone (rows placed by the field's LineTimes); after
 // a hole, the lines before it are still known and those over it are not.
@@ -3670,6 +3776,7 @@ static const struct {
     {"tap_backlog", test_tap_backlog},
     {"video_tap", test_video_tap},
     {"field_merge", test_field_merge},
+    {"field_merge_strips", test_field_merge_strips},
     {"line_quality", test_line_quality},
     {"video_merge", test_video_merge},
     {"video_merge_lead_lost", test_video_merge_lead_lost},
