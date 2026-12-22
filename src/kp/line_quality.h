@@ -8,8 +8,8 @@
 // hits; samples that never arrived (a bank the adapter dropped, StreamCut::lost) leave the lines over them unknown,
 // which reads as very noisy.
 //
-// The moments are kept per block of about 6.4 us with the time each block's last sample was taken (the time given
-// to FrontEnd::decode with each block, on the same clock), for the last 80 ms or so; a line's first block is found
+// The moments are kept per block of about 6.4 us with the time each block's last sample was taken
+// (Demodulated::t_end, on the same clock), for the last 80 ms or so; a line's first block is found
 // by a binary search. A picture's rows are placed in time by its LineTimes: the decoder draws its
 // lines at an even pace between t_first and t_last.
 #pragma once

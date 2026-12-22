@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 
 #include "../third_party/fpvdroid/combine.h"
 #include "../third_party/fpvdroid/video.h"
@@ -223,9 +224,8 @@ public:
     // The capture time of the block's last sample, for the fields' LineTimes (by which pictures are merged)
     const double t_end = t > 0 ? t + static_cast<double>(n) / _fs : 0;
     _lq.feed(x, n, t_end); // (for the merge's weights, and each row's quality in the picture)
-    _fe.demod(x, n, _d, _cut);
+    _fe.demod(x, n, _d, std::exchange(_cut, {}));
     _d.t_end = t_end;
-    _cut = {};
     _fe.decode(_d);
     if (_group && t_end > 0 && _fe.stats().acquiring) // (searching gives no fields: the others are not to wait for it, the lead's either)
       _group->none(_place, t_end);

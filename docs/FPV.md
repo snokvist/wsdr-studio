@@ -244,7 +244,7 @@ spans the panel says so, and when the transmitter is not inside the span it says
   discriminator, line and field sync that hold through a weak signal and coast through a dropout, and the
   colour decoder. It came through kepyur until 2026-12-13 (kepyur v0.0.2 took fpvDROID's decoder: on
   kepyur's real R4 NTSC recording with noise added to 4 dB CNR, 176 of 175 frames where the decoder before
-  gave 50); kepyur is no longer developed, so it is now vendored from fpvDROID directly (v1.1.0 since 2026-12-20).
+  gave 50); kepyur is no longer developed, so it is now vendored from fpvDROID directly (its README there has the commit).
 - **fpvDROID's against kepyur's** (2026-12-13, fpvDROID 0ea3d68 against kepyur 43406cd, `test_core --video`
   on one core): the same fields, lock, colour and coasting on `fpv_sim.py` recordings (NTSC and PAL at
   40 MS/s, 20 and 6 dB CNR; NTSC at 20 MS/s) and on a recording of `wsdr_vtx`'s black and white test card

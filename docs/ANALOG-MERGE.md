@@ -8,7 +8,7 @@ ELRS and spectrum adapters keep their jobs.
 ## How
 
 - **When each line was taken.** Every bank carries its capture time on the system clock (`BankMeta::t_utc`), so
-  two adapters of one PC share a clock. The video tap now gives the decoder that time (`FrontEnd::decode`), and each
+  two adapters of one PC share a clock. The video tap now gives the decoder that time (`Demodulated::t_end`), and each
   field comes out with its `LineTimes`. Two adapters' fields of the same moment are 11 µs apart on average and 24 µs
   at most; the merge takes fields within 6 ms of each other (a third of a field) as the same moment.
 - **How clean each line is** (`src/kp/line_quality.*`). The noise over the carrier (N/S) of the IQ each line was
@@ -114,11 +114,11 @@ The picture's decoders are opened once their adapters are on the channel at the 
 - **The antennas' lag.** Antenna B is 0.77 samples off A on both adapters, and the combiner turns only whole samples.
   Moving B by the fraction first changed nothing (±0.1 grey level).
 
-## fpvDROID's antenna combiner (not changed here)
+## fpvDROID's antenna combiner
 
-At strong signal one antenna alone can give a cleaner picture than both joined (4.15 against 4.70 grey levels on one
-adapter): the combiner weights each antenna by M2M4, which rated the noisier antenna the cleaner one there (above), so
-its `Best` mode even picked it. Worth raising with fpvDROID.
+With the combiner before fpvDROID d641d2c, which weighted each antenna by M2M4, one antenna alone could give a cleaner
+picture than both joined at strong signal (4.15 against 4.70 grey levels on one adapter). It now weights them by the
+noise beside the carrier and how much of it the two share (`antenna_weights.h`); not measured again here.
 
 ## Not done yet
 
