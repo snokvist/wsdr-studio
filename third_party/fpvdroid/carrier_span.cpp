@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "half.h"
 #include "spectrum.h"
 
 namespace kp {
@@ -21,6 +22,16 @@ void CarrierSpan::restart() {
 }
 
 void CarrierSpan::look(const float *r, const float *q, int n, float centre) {
+  look_at(r, q, n, centre, [](float v) { return v; });
+}
+
+#if defined(__aarch64__)
+void CarrierSpan::look16(const uint16_t *r, const uint16_t *q, int n, float centre) {
+  look_at(r, q, n, centre, half::to32);
+}
+#endif
+
+template <class T, class F> void CarrierSpan::look_at(const T *r, const T *q, int n, float centre, F value) {
   for (int i = 0; i < n;) {
     if (_skip > 0) {
       const int s = std::min(_skip, n - i);
@@ -29,7 +40,7 @@ void CarrierSpan::look(const float *r, const float *q, int n, float centre) {
       continue;
     }
     const int t = std::min(kN - _fill, n - i);
-    for (int j = 0; j < t; j++) _buf[static_cast<size_t>(_fill + j)] = {r[i + j], q[i + j]};
+    for (int j = 0; j < t; j++) _buf[static_cast<size_t>(_fill + j)] = {value(r[i + j]), value(q[i + j])};
     _fill += t;
     i += t;
     if (_fill < kN) continue;

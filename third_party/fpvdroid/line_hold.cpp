@@ -10,7 +10,7 @@
 
 namespace kp {
 
-LineHold::LineHold(double fs, double coast_s) : _fs(fs), _coast_s(coast_s) {
+LineHold::LineHold(double fs, double coast_s) : _fs(fs), _coast_s(coast_s), _clock(fs) {
   _before = static_cast<int>(std::lround(kFoldBeforeUs * 1e-6 * fs));
   _ref = kRefUs * 1e-6 * fs;
   _fold.shape(static_cast<size_t>(std::lround(kFoldUs * 1e-6 * fs)), fs, 1, false);
@@ -28,6 +28,7 @@ void LineHold::set_std(double T) {
 // are the old one's.
 void LineHold::stale() {
   _fold_n = _fold_due = 0;
+  _clock.moved();
   _sure_start = _base_start = -1;
 }
 
@@ -39,10 +40,12 @@ void LineHold::enter() {
   _carry = 0;
   _wide_n = 0;
   _wide_line = 0;
+  _clock.restart(true);
 }
 
 void LineHold::acquired() {
   enter();
+  _clock.restart(false);
   _grace = 0;  // (no line counts as found before it is)
   _fold_n = 0;
 }
@@ -129,16 +132,17 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
     }
   }
   if (!seen) return v;
-  _unseen = _unsure = 0;
   const double err = seen->pos - _ref;
-  const double c = kSteer * err;
-  if (std::fabs(err) < 0.5e-6 * _fs) sure(l.next + c, static_cast<uint64_t>(l.idx) + 1);
-  if (_long_ok) v.T = _T_long;
-  else v.T = l.T + err * (1.0 / 8192);
-  fold_moved(c);
+  // (in large steps, and the period with them, until a long stretch of lines has shown that)
+  const HeldClock::Step step = _long_ok ? _clock.look(err, _T_long, _unseen >= kCoastLines)
+                                        : HeldClock::Step{HeldClock::kMost * err, l.T + err * (1.0 / 8192)};
+  _unseen = _unsure = 0;
+  if (std::fabs(err) < 0.5e-6 * _fs) sure(l.next + step.by, static_cast<uint64_t>(l.idx) + 1);
+  v.T = step.T;
+  fold_moved(step.by);
   // (the levels are measured ones from here on: no more of the histogram's)
   v.levels = LevelPair{l.levels.tip + 0.5f * (seen->tip - l.levels.tip), l.levels.blank + 0.5f * (seen->blank - l.levels.blank)};
-  v.next = l.next + c;
+  v.next = l.next + step.by;
   return v;
 }
 

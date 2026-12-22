@@ -24,7 +24,9 @@ inline v4u grey_px(v4f y) {
   return 0xff000000u | q << 16 | q << 8 | q;
 }
 // ... from brightness and colour: Y, U and V in black-to-white units.
-inline v4u yuv_px(v4f y, v4f u, v4f v) { return rgb_px(y + 1.140f * v, y - 0.395f * u - 0.581f * v, y + 2.032f * u); }
+// (V's share of red, U's and V's of green, U's of blue)
+inline constexpr float kRv = 1.140f, kGu = 0.395f, kGv = 0.581f, kBu = 2.032f;
+inline v4u yuv_px(v4f y, v4f u, v4f v) { return rgb_px(y + kRv * v, y - kGu * u - kGv * v, y + kBu * u); }
 
 // The first cnt of a vector's four lanes to dst.
 template <typename V, typename T> inline void store_lanes(T *dst, const V &v, int cnt) {

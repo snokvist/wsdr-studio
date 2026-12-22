@@ -2,10 +2,10 @@
 // the pictures of several adapters on one channel (field_merge.h).
 //
 // An FM carrier has a constant envelope and noise has not, so the 2nd and 4th moments of the samples tell the
-// carrier's power S from the noise's N (M2M4, m2m4.h). Taken over the stretch of samples a line was made of, N / S
+// carrier's power S from the noise's N (M2M4). Taken over the stretch of samples a line was made of, N / S
 // says how clean that line came out: above the FM threshold the picture's noise grows with it, and around and
 // below the threshold far faster (sparkles, then torn lines). A burst of interference raises it over the lines it
-// hits; samples that never arrived (a bank the adapter dropped, FrontEnd::lost) leave the lines over them unknown,
+// hits; samples that never arrived (a bank the adapter dropped, StreamCut::lost) leave the lines over them unknown,
 // which reads as very noisy.
 //
 // The moments are kept per block of about 6.4 us with the time each block's last sample was taken (the time given
@@ -32,7 +32,7 @@ public:
   // The next IQ block, x[0, n), its last sample taken at t_end (steady clock, s). The same samples the decoder is
   // given, before or after any channel filter alike (it reads the envelope over the whole stream).
   void feed(const std::complex<float> *x, size_t n, double t_end);
-  // Samples lost before the next block (FrontEnd::lost): no blocks for them, so lines over them read kNone.
+  // Samples lost before the next block (StreamCut::lost): no blocks for them, so lines over them read kNone.
   void lost() { _have = false; }
   // The noise over carrier of the samples taken between t0 and t1 (s): kNone where none were fed.
   float at(double t0, double t1) const;

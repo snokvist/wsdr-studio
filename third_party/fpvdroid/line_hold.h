@@ -14,8 +14,9 @@
 //    line's own hsync then only counts as found, and only within kTightUs of the grid (pulses). kStrong of 64
 //    lines finding theirs again ends it.
 //  - While the fold does not show the pulse either, the grid runs on at the line period. That is known from a
-//    long stretch of lines (period) far better than the lines' own tracking has it: to a few parts in ten
-//    million, a fraction of a microsecond over a second. The lock is lost only when that has lasted kHoldS (lost).
+//    long stretch of lines (period), and from there on by the looks at the fold (held_clock.h), far better than the
+//    lines' own tracking has it: to less than a part in ten million, a tenth of a microsecond over a second. The lock is
+//    lost only when that has lasted kHoldS (lost).
 //  - ... or, coasting (the constructor's coast_s), as long as the lock had lasted before, and meanwhile nothing
 //    found in the noise moves the grid: the fold's say does not end on pulses of noise (coasting,
 //    single_lines_can), and the decoder takes no vertical sync from it either.
@@ -41,6 +42,7 @@
 #include <optional>
 
 #include "fold.h"
+#include "held_clock.h"
 #include "rings.h"
 #include "sync_levels.h"
 
@@ -132,7 +134,6 @@ private:
   static constexpr double kFoldBeforeUs = 7, kFoldUs = 21;  // the fold: from so long before each line's start, so long
   static constexpr double kLookUs = 4.5;   // ... and an hsync is looked for this far either side of the grid
   static constexpr double kHoldS = 0.5;
-  static constexpr double kSteer = 1.0 / 16;  // of the way to where the fold has the pulse, every fourth line
   // Of the last 64 lines, how many find their own hsync: fewer than kWeak, and the fold takes over; kStrong, and
   // it lets go; kSure, and the grid is one to come back to; kClean, and the signal is a clean one.
   static constexpr int kWeak = 32, kSure = 52, kClean = 58, kStrong = 60;
@@ -193,6 +194,7 @@ private:
   int _before = 0;          // it begins so many samples before the line does
   int _fold_n = 0;          // lines in it (up to kFoldLines)
   int _fold_due = 0;        // lines since it was last looked at
+  HeldClock _clock;         // holding: how far the grid goes by a look, and the line period
   float _fold_var = 0;      // a line's samples about the fold, mean square: the noise
   double _ref = 0;
   int _ref_n = 0;

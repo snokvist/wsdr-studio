@@ -7,10 +7,11 @@
 #include <optional>
 #include <vector>
 
-#include "burst_lock.h"
+#include "line_colour.h"
 #include "filter_colour.h"
 #include "rings.h"
 #include "sync_levels.h"
+#include "video.h"
 #include "video_std.h"
 
 namespace kp {
@@ -21,9 +22,9 @@ struct LineInfo {
   int64_t k = -1;      // its row in the field's picture; outside 0 .. PictureWindow::lines - 1 it is not picture
   int field = -1;
   LineColour colour;   // whether it is drawn in colour, and against what (the burst lock's reference)
-  // Its sync was at other levels than the decoder's (the signal has jumped: SyncLevels::look): it is drawn
-  // against these, its own
-  std::optional<LevelPair> own;
+  // The levels it is drawn against: the sync levels, or its own where its sync was at others (SyncLevels::look), or a
+  // noisy signal's (drawn_levels.h)
+  LevelPair levels{};
 };
 
 // What a line is drawn with besides itself: the decoder's levels and timing as of now.
@@ -43,7 +44,8 @@ public:
   // likewise, turned onto the burst's phase and scaled, PAL-D averaged with the line before, to RGB. Pixels
   // whose samples are not in the rings (past the stream's end, or too far back) are black. With the channel
   // filter in the colour is sized for the brightness it lies on as well, FilterColour::kStretch pixels at a time.
-  void draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p);
+  // The brightness between the picture's black and white points bw (picture_levels.h); the colour as it is.
+  void draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p, BlackWhite bw);
   // Row k of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it from
   // the row above, as though it had been drawn so: started afresh after every hole, the first rows had their own
   // noise's colour, which took a dozen rows to smooth away (a stream losing a third of its banks was striped with it).
@@ -52,14 +54,19 @@ public:
   }
 
 private:
+  // A sample of luma as the pixel's brightness: sign * (sample - black) * scale. black: the picture's black point,
+  // MHz by the polarity; scale: to 1 at its white point.
+  struct Brightness {
+    float sign, black, scale;
+  };
   // pixels [x0, x1) of the row, from the samples at base (the picture's start) on. sized: behind the channel
   // filter, what the colour of every four pixels is multiplied by on top of k_uv (size_by_brightness); null:
-  // nothing
-  void draw_grey(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p);
-  void draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot, float k_uv,
-                   const float *sized, bool pal_v, int x0, int x1, const DrawParams &p);
-  void draw_colour_calm(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
-                        float k_uv, const float *sized, Calm calm, int x0, int x1, const DrawParams &p);
+  // nothing. cdel: DrawParams::cdel.
+  void draw_grey(uint32_t *row, const SampleRings &R, double base, Brightness br, int x0, int x1);
+  void draw_colour(uint32_t *row, const SampleRings &R, double base, Brightness br, std::complex<float> rot,
+                   float k_uv, const float *sized, bool pal_v, int x0, int x1, double cdel);
+  void draw_colour_calm(uint32_t *row, const SampleRings &R, double base, Brightness br, std::complex<float> rot,
+                        float k_uv, const float *sized, Calm calm, int x0, int x1, double cdel);
   const float *size_by_brightness(const SampleRings &R, double base, int x0, int x1, const DrawParams &p);
 
   static constexpr int kPad = 3;  // entries past the row's end in what the draw loops read per pixel (set_std)

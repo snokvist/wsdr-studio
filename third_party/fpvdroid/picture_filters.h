@@ -12,7 +12,7 @@
 #include <optional>
 
 #include "biquad.h"
-#include "burst_lock.h"
+#include "line_colour.h"
 #include "rings.h"
 #include "video.h"
 
@@ -68,6 +68,7 @@ private:
   // 0.6 % more instructions with the comb filter off.
   FourAhead _sync_four;
   double _lo_rad = 0;  // the oscillator's step, rad (skip)
+  uint64_t _stood = 0;  // samples that went by raw, which it has not moved on by yet
 };
 
 }  // namespace kp

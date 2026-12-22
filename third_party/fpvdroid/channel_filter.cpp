@@ -6,13 +6,12 @@
 #include <cstring>
 
 #include "log.h"
-#include "sums.h"
-#include "vec.h"
 
 namespace kp {
 
-ChannelFilter::ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in)
-    : _fs(fs), _always_in(always_in), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f), _carrier(fs, fs_in, shift_hz) {}
+ChannelFilter::ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in, bool half)
+    : _fs(fs), _always_in(always_in), _fir(half), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f),
+      _carrier(fs, fs_in, shift_hz) {}
 
 void ChannelFilter::steer(const Sync &s, double seconds) {
   Shape want = _want.load(std::memory_order_relaxed);
@@ -151,7 +150,11 @@ bool ChannelFilter::retune() {
   _width = w;
   _centre = c;
   _changes.fetch_add(1, std::memory_order_relaxed);
-  if (w > 0) taps(w, _fs, _h);
+  if (w > 0) {
+    float h[kTaps];
+    taps(w, _fs, h);
+    _fir.set(h);
+  }
   _used.store({w, c}, std::memory_order_relaxed);
   _carrier.restart();  // (the mixer moves with the middle, and the spectrum summed so far with it)
   return true;
@@ -163,48 +166,27 @@ ChannelFilter::Stream ChannelFilter::run(float *r, float *q, int n) {
   std::memcpy(_hist_r.data(), r + n, kHistory * sizeof(float));
   std::memcpy(_hist_q.data(), q + n, kHistory * sizeof(float));
   if (_width <= 0) return {r + kHistory / 2, q + kHistory / 2};
-  fir(r, n, _fr);
-  fir(q, n, _fq);
+  for (auto *v : {&_fr, &_fq}) v->resize(static_cast<size_t>(n + EvenFir::kOver));
+  _fir.run(r, n, _fr.data());
+  _fir.run(q, n, _fq.data());
   return {_fr.data(), _fq.data()};
 }
 
-// One half of the stream (I or Q) through the filter: n samples out of the n + kHistory at s.
-void ChannelFilter::fir(const float *s_in, int n, std::vector<float> &out_v) const {
-  constexpr int Hc = kHistory, D = Hc / 2;
-  out_v.resize(static_cast<size_t>(n));
-  const float *__restrict s = s_in;
-  float *__restrict out = out_v.data();
-  // (the taps as locals: read from _h in the loop they are loaded again after every store to out, which for all
-  // the compiler knows may have changed them: twelve loads more for every four outputs on arm64)
-  float h[D + 1];
-  for (int t = 0; t <= D; t++) h[t] = _h[t];
-  // kGroups groups of four outputs a pass (vec.h), each output through the same arithmetic as one alone. A group's
-  // windows are those of the group before it four places on, so most of what it reads another group of the pass
-  // reads too and is loaded once: 31 loads for 12 outputs where group by group it is 69. A phone's core does
-  // about one 128-bit load or operation a cycle (LG G7), so group by group half of this loop is loads: 36 cycles
-  // for four outputs, 29 this way. (With four groups the compiler runs out of registers, and it is no faster.)
-  // The middle tap's products come first, in a pass of their own, and the groups start from them as stored. A sum
-  // that starts with two products leaves the compiler to pick which of them goes into the add whole (a fused
-  // multiply-add on arm64), and with the middle tap's product made in the groups' loop it picked the other one
-  // than it does for one output alone: other last bits, once in a few million samples.
-  constexpr int kGroups = 3;
-  const int whole = n - n % (4 * kGroups);  // what the groups take
-  for (int i = 0; i < whole; i++) out[i] = h[D] * s[i + D];
-  int j = 0;
-  for (; j < whole; j += 4 * kGroups) {
-    KP_SUMS_AS_WRITTEN
-    v4f a[kGroups];
-    for (int g = 0; g < kGroups; g++) a[g] = load4(out + j + 4 * g);
-    for (int t = 0; t < D; t++)
-      for (int g = 0; g < kGroups; g++)
-        a[g] += h[t] * (load4(s + j + 4 * g + t) + load4(s + j + 4 * g + Hc - t));
-    for (int g = 0; g < kGroups; g++) store4(out + j + 4 * g, a[g]);
-  }
-  for (; j < n; j++) {  // (what is left; the taps are the same from either end)
-    float acc = h[D] * s[j + D];
-    for (int t = 0; t < D; t++) acc += h[t] * (s[j + t] + s[j + Hc - t]);
-    out[j] = acc;
-  }
+#if defined(__aarch64__)
+// run() of 16-bit samples, in and out: nothing is converted on the way.
+ChannelFilter::Stream16 ChannelFilter::run16(uint16_t *r, uint16_t *q, int n) {
+  std::memcpy(r, _hist_r16.data(), kHistory * sizeof(uint16_t));
+  std::memcpy(q, _hist_q16.data(), kHistory * sizeof(uint16_t));
+  std::memcpy(_hist_r16.data(), r + n, kHistory * sizeof(uint16_t));
+  std::memcpy(_hist_q16.data(), q + n, kHistory * sizeof(uint16_t));
+  if (_width <= 0) return {r + kHistory / 2, q + kHistory / 2};
+  constexpr int front = 8;
+  _fr16.resize(static_cast<size_t>(front + n + kRun16Over));
+  _fq16.resize(static_cast<size_t>(front + n + kRun16Over));
+  _fir.run16(r, n, _fr16.data() + front);
+  _fir.run16(q, n, _fq16.data() + front);
+  return {_fr16.data() + front, _fq16.data() + front};
 }
+#endif
 
 }  // namespace kp

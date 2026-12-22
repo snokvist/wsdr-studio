@@ -50,6 +50,25 @@ void Fft::run(const cf *in, const float *win, cf *out) const {
   butterflies(out);
 }
 
+void Fft::run(const v4f *in, const float *win, v4f *out) const {
+  const int n = _n;  // (its own: a store into out might change _n, for all the compiler knows)
+  for (int i = 0; i < n; i++) out[_rev[i]] = in[i] * win[i];
+  for (int i = 0; i + 3 < n; i += 4) {  // (the first two stages in one: they turn by nothing or by a quarter)
+    const v4f a = out[i] + out[i + 1], b = out[i] - out[i + 1], c = out[i + 2] + out[i + 3], d = out[i + 2] - out[i + 3];
+    const v4f e = __builtin_shufflevector(d, d, 1, 0, 3, 2) * v4f{1, -1, 1, -1};
+    out[i] = a + c, out[i + 1] = b + e, out[i + 2] = a - c, out[i + 3] = b - e;
+  }
+  for (int h = 4; h < n; h <<= 1) {
+    const cf *w = &_tw[h - 1];
+    for (v4f *x = out; x < out + n; x += 2 * h)
+      for (int k = 0; k < h; k++) {
+        const v4f u = x[k], v = x[k + h], jv = __builtin_shufflevector(v, v, 1, 0, 3, 2) * v4f{-1, 1, -1, 1};
+        const v4f t = v * w[k].real() + jv * w[k].imag();  // (v turned by w: jv is v a quarter on)
+        x[k] = u + t, x[k + h] = u - t;
+      }
+  }
+}
+
 void fft_inplace(cf *x, int n) { Fft(n).run(x); }
 
 std::vector<float> hann(int n) {
@@ -399,8 +418,9 @@ std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz
   return out;
 }
 
-VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz) {
+VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool half_floats) {
   DecoderOpts o;
+  o.half_floats = half_floats;
   FrontEnd fe(fs, offset_hz, nullptr, o);
   fe.feed(x, n);
   const DecoderStats s = fe.stats();

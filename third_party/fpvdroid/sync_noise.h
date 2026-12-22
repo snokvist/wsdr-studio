@@ -23,10 +23,23 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 
 #include "rings.h"
 
 namespace kp {
+
+// What a line's sync shows where it is flat: the mean, and the noise about it (mean square), of its tip and of its
+// back porch (there of samples half a subcarrier's cycle apart, two and two: above). One reading a line, for the
+// noise (SyncNoise) and for the levels a noisy signal is drawn against (drawn_levels.h).
+struct SyncReading {
+  struct Flat {
+    float mean, var;
+  };
+  Flat tip, porch;
+  // ... of the line that began at ls (fsc: the colour subcarrier, Hz). Nothing: it is not in the ring.
+  static std::optional<SyncReading> of(const SyncSamples &s, double ls, double fs, double fsc);
+};
 
 class SyncNoise {
 public:
@@ -44,16 +57,9 @@ public:
   static constexpr double kTipUs[2] = {1.5, 4.2}, kPorchUs[2] = {5.6, 8.0};
   // The lock is lost: the measure starts over.
   void restart() { _n = 0; }
-  // The line that began at ls has ended: its sync tip and back porch are measured (fsc: the colour subcarrier, Hz).
-  // False: it is not in the ring.
-  bool line(const SyncSamples &s, double ls, double fs, double fsc) {
-    const double us = 1e-6 * fs;
-    const int half = static_cast<int>(std::lround(fs / (2 * fsc)));
-    float tip, porch;
-    if (!flat(s, ls + kTipUs[0] * us, ls + kTipUs[1] * us, 0, tip) ||
-        !flat(s, ls + kPorchUs[0] * us, ls + kPorchUs[1] * us, half, porch))
-      return false;
-    const float v = kScale * std::min(tip, porch);
+  // A line has ended: what its sync showed.
+  void line(const SyncReading &r) {
+    const float v = kScale * std::min(r.tip.var, r.porch.var);
     // In order as well (the readings since restart(), as many as the ring holds), so that the middle one of them
     // all, asked for every block of samples, is a read: the median taken afresh with nth_element was 2 % of the
     // decode thread's cycles on the LG G7 at 40 MS/s. Two moves of at most 1 KiB a line instead.
@@ -70,7 +76,6 @@ public:
     _var[_at] = v;
     _at = (_at + 1) % kLines;
     _n = std::min(_n + 1, kLines);
-    return true;
   }
   // Another kEvery lines are in since this was last true: time to judge by snr().
   bool round() const { return _at % kEvery == 0; }
@@ -91,9 +96,16 @@ private:
     std::nth_element(v, v + m / 2, v + m);
     return v[m / 2];
   }
-  // The mean square of the samples [from, to) about their mean; gap > 0: of the means of two samples that far apart.
-  static bool flat(const SyncSamples &s, double from, double to, int gap, float &v) {
-    const int64_t i0 = static_cast<int64_t>(std::llround(from)), i1 = static_cast<int64_t>(std::llround(to)) - gap;
+  float _var[kLines] = {};
+  float _sorted[kLines] = {};  // _var's last _n readings, in order
+  int _n = 0, _at = 0;
+};
+
+inline std::optional<SyncReading> SyncReading::of(const SyncSamples &s, double ls, double fs, double fsc) {
+  const double us = 1e-6 * fs;
+  // The samples [from, to) (us after ls); gap > 0: the means of two samples that far apart.
+  const auto flat = [&](const double (&at)[2], int gap, Flat &f) {
+    const int64_t i0 = std::llround(ls + at[0] * us), i1 = std::llround(ls + at[1] * us) - gap;
     if (i1 <= i0 || !s.has(i0, i1 + gap)) return false;
     float sum = 0, sq = 0;
     for (int64_t i = i0; i < i1; i++) {
@@ -101,15 +113,15 @@ private:
       sum += x;
       sq += x * x;
     }
-    const float cnt = static_cast<float>(i1 - i0);
-    v = std::max(0.f, sq / cnt - (sum / cnt) * (sum / cnt));
+    const float cnt = static_cast<float>(i1 - i0), mean = sum / cnt;
+    f = {mean, std::max(0.f, sq / cnt - mean * mean)};
     return true;
-  }
-
-  float _var[kLines] = {};
-  float _sorted[kLines] = {};  // _var's last _n readings, in order
-  int _n = 0, _at = 0;
-};
+  };
+  const int half = static_cast<int>(std::lround(fs / (2 * fsc)));
+  SyncReading r;
+  if (!flat(SyncNoise::kTipUs, 0, r.tip) || !flat(SyncNoise::kPorchUs, half, r.porch)) return std::nullopt;
+  return r;
+}
 
 // Is the sync noisy? Not by the moment (the transmitter whose levels jump with a flashing light has its sync
 // noisy for a millisecond at every jump): by how much of the time lately. Noisy, once the snr has been under `on`

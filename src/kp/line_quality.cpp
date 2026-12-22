@@ -4,9 +4,10 @@
 #include <algorithm>
 #include <cmath>
 
-#include "../../third_party/fpvdroid/m2m4.h"  // (in fpvDROID: "m2m4.h")
-
 namespace kp {
+
+// The carrier's power in samples of moments m2 and m4 (the means of |x|^2 and |x|^4), on Gaussian noise: M2M4
+static double m2m4_signal(double m2, double m4) { return std::min(std::sqrt(std::max(0.0, 2 * m2 * m2 - m4)), m2); }
 
 LineQuality::LineQuality(double fs, double lag)
     : _fs(fs), _lag(lag), _len(std::max<size_t>(16, static_cast<size_t>(std::lround(fs * 6.4e-6)))) {
