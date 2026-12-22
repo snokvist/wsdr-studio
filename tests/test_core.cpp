@@ -2155,6 +2155,109 @@ static void test_field_merge() {
   CHECK(std::abs(r.rows()[0] - 0.04f) < 1e-3f && r.rows()[1] == kp::LineQuality::kNone);
 }
 
+// The field merge in strips (FieldMerge::strip): two adapters' strips, cut at their own lines and come in turn, give
+// the same picture and rows' noise as their whole fields merged; merged rows go out as soon as both have given them,
+// in strips down the picture, each moment's from line 0 to the bottom; an adapter more than kStripLag behind is not
+// waited for (its rows of that moment left out) and is again once it has caught up; one that has no field (none())
+// is not waited for.
+static void test_field_merge_strips() {
+  const int w = 2, h = 8;
+  const double line = 1e-3, period = h * line; // (made up: a row every ms, the fields one after the other)
+  // Adapter s's field of moment t: its rows' values and noise differ by row and adapter
+  const auto pixels = [&](int s, int k) {
+    std::vector<uint8_t> px(w * h * 4);
+    for (int r = 0; r < h; r++)
+      std::fill_n(px.begin() + r * w * 4, w * 4, static_cast<uint8_t>(40 + 20 * s + 7 * r + 3 * k));
+    return px;
+  };
+  const auto noise = [&](int s, int k) {
+    std::vector<float> q(h);
+    for (int r = 0; r < h; r++)
+      q[r] = 0.05f + 0.03f * static_cast<float>((r + s * 3 + k) % 5);
+    return q;
+  };
+  const auto strip = [&](const std::vector<uint8_t> &px, double t, int y0, int y1) {
+    return kp::Frame{px.data(), w, h, y0, y1, kp::LineTimes{t + line * y0, t + line * (y1 - 1)}};
+  };
+  // The reference: whole fields
+  std::vector<std::vector<uint8_t>> want;
+  std::vector<std::vector<float>> want_q;
+  kp::FieldMerge ref(2, [&](const kp::Frame &f) { want.emplace_back(f.data, f.data + w * h * 4); });
+  // In strips: the picture as the sink's frames leave it
+  std::vector<uint8_t> pic(w * h * 4, 0);
+  std::vector<std::vector<uint8_t>> got;
+  std::vector<std::pair<int, int>> parts; // (each frame's [y0, y1))
+  std::vector<std::vector<float>> got_q;
+  kp::FieldMerge m(2, [&](const kp::Frame &f) {
+    f.copy_rows(pic.data(), f.y0, f.y1);
+    parts.emplace_back(f.y0, f.y1);
+    if (f.finished())
+      got.push_back(pic);
+  });
+  // Moments 0..3: adapter 0 cuts at 3 and 6, adapter 1 at 5; their strips come in turn
+  for (int k = 0; k < 4; k++) {
+    const double t = 1.0 + period * k;
+    const auto a = pixels(0, k), b = pixels(1, k);
+    const auto qa = noise(0, k), qb = noise(1, k);
+    ref.field(0, kp::Frame{a.data(), w, h, 0, h, kp::LineTimes{t, t + line * (h - 1)}}, qa);
+    ref.field(1, kp::Frame{b.data(), w, h, 0, h, kp::LineTimes{t + 1e-5, t + 1e-5 + line * (h - 1)}}, qb);
+    want_q.emplace_back(ref.rows().begin(), ref.rows().end());
+    const size_t before = parts.size();
+    m.strip(0, strip(a, t, 0, 3), qa);
+    if (k > 0)
+      CHECK(parts.size() == before); // (waits for adapter 1's rows; at the start adapter 1 is not known yet)
+    m.strip(1, strip(b, t + 1e-5, 0, 5), qb);
+    if (k > 0)
+      CHECK(parts.size() == before + 1 && parts.back() == std::make_pair(0, 3)); // (rows 0-2: both have them)
+    m.strip(0, strip(a, t, 3, 6), qa);
+    if (k > 0)
+      CHECK(parts.back() == std::make_pair(3, 5));
+    m.strip(1, strip(b, t + 1e-5, 5, 8), qb);
+    if (k > 0)
+      CHECK(parts.back() == std::make_pair(5, 6));
+    m.strip(0, strip(a, t, 6, 8), qa);
+    CHECK(parts.back().second == h);
+    got_q.emplace_back(m.rows().begin(), m.rows().end());
+  }
+  CHECK(got.size() == 4 && want.size() == 4);
+  for (int k = 1; k < 4; k++) { // (moment 0: adapter 1 not known when adapter 0's rows went out)
+    CHECK(got[k] == want[k]);
+    for (int r = 0; r < h; r++)
+      CHECK(std::abs(got_q[k][r] - want_q[k][r]) < 1e-6f);
+  }
+  CHECK(std::abs(m.shares()[0] + m.shares()[1] - 1) < 1e-4f && m.shares()[0] > 0.1f && m.shares()[1] > 0.1f);
+  // Each moment's strips: from line 0 to the bottom without gaps
+  int y = 0;
+  for (auto [y0, y1] : parts) {
+    CHECK(y0 == y % h && y1 > y0);
+    y = y1;
+  }
+  // Adapter 1 stalls after its first strip of moment 4: waited for until adapter 0 is kStripLag past its newest row
+  const auto a = pixels(0, 4), b = pixels(1, 4);
+  const auto qa = noise(0, 4), qb = noise(1, 4);
+  const double t = 1.0 + period * 4;
+  m.strip(1, strip(b, t + 1e-5, 0, 1), qb);
+  m.strip(0, strip(a, t, 0, 1), qa);
+  CHECK(parts.back() == std::make_pair(0, 1));
+  m.strip(0, strip(a, t, 1, 3), qa); // (its row 2 at t + 2 ms, adapter 1's newest at t: 2 ms behind)
+  CHECK(parts.back() == std::make_pair(0, 1));
+  m.strip(0, strip(a, t, 3, 8), qa); // (row 7 at t + 7 ms: 7 ms behind, not waited for)
+  CHECK(parts.back() == std::make_pair(1, 8) && pic[2 * w * 4] == a[2 * w * 4] && pic[7 * w * 4] == a[7 * w * 4]);
+  m.strip(1, strip(b, t + 1e-5, 1, 8), qb); // (its rows of a moment gone out: left out)
+  CHECK(parts.back() == std::make_pair(1, 8));
+  // ... caught up: waited for again
+  const double t5 = t + period;
+  const auto a5 = pixels(0, 5), b5 = pixels(1, 5);
+  m.strip(1, strip(b5, t5 + 1e-5, 0, 4), noise(1, 5));
+  CHECK(parts.back() == std::make_pair(1, 8)); // (adapter 0 is on time: waited for)
+  m.strip(0, strip(a5, t5, 0, 4), noise(0, 5));
+  CHECK(parts.back() == std::make_pair(0, 4) && pic[0] != a5[0] && pic[0] != b5[0]);
+  // Adapter 1 has no field of moment 5 after all (its decoder lost the signal): adapter 0's rows go alone
+  m.none(1, t5 + 1e-5);
+  m.strip(0, strip(a5, t5, 4, 8), noise(0, 5));
+  CHECK(parts.back() == std::make_pair(4, 8) && pic[5 * w * 4] == a5[5 * w * 4]);
+}
+
 // The line quality (src/kp/line_quality.h): a constant-envelope carrier with noise at N/S 0.1 reads 0.1, and a
 // burst of noise 2 ms long reads high on the rows drawn from it alone (rows placed by the field's LineTimes); after
 // a hole, the lines before it are still known and those over it are not.
@@ -3670,6 +3773,7 @@ static const struct {
     {"tap_backlog", test_tap_backlog},
     {"video_tap", test_video_tap},
     {"field_merge", test_field_merge},
+    {"field_merge_strips", test_field_merge_strips},
     {"line_quality", test_line_quality},
     {"video_merge", test_video_merge},
     {"video_merge_lead_lost", test_video_merge_lead_lost},

@@ -15,7 +15,8 @@ constexpr size_t kMostPending = 8;
 }  // namespace
 
 FieldMerge::FieldMerge(int sources, FrameSink sink)
-    : _sink(std::move(sink)), _n(std::max(1, sources)), _last(_n, 0), _shares(_n, 0), _w(_n, 0), _wq(_n, 0) {}
+    : _sink(std::move(sink)), _n(std::max(1, sources)), _last(_n, 0), _newest(_n, 0), _began(_n, 0), _shares(_n, 0),
+      _w(_n, 0), _taken(_n, 0), _wq(_n, 0) {}
 
 bool FieldMerge::ready(const Pending &p) const {
   // Every adapter still giving fields has given its field of this moment, or gone past it (one that skipped it)
@@ -26,30 +27,34 @@ bool FieldMerge::ready(const Pending &p) const {
   return true;
 }
 
+// The moment t's entry, or a new one in time order
+FieldMerge::Pending &FieldMerge::moment(double t, double t_last, int width, int height) {
+  auto it = std::find_if(_pending.begin(), _pending.end(), [&](const Pending &p) { return std::fabs(p.t - t) < kMatch; });
+  if (it != _pending.end()) return *it;
+  Pending p;  // (an entry used before, its storage kept: no new pages a field)
+  if (!_spare.empty()) {
+    p = std::move(_spare.back());
+    _spare.pop_back();
+  }
+  p.t = t;
+  p.t_last = t_last;
+  p.width = width;
+  p.height = height;
+  p.out = 0;
+  p.parts.resize(_n);
+  for (Part &x : p.parts) x.have = false, x.rows = 0;
+  return *_pending.insert(std::find_if(_pending.begin(), _pending.end(), [&](const Pending &o) { return o.t > t; }),
+                          std::move(p));
+}
+
 void FieldMerge::field(int source, const Frame &f, std::span<const float> q, float weight) {
   if (source < 0 || source >= _n || !f.finished() || f.times.t_first <= 0) return;
   const double t = f.times.t_first;
   _last[source] = std::max(_last[source], t);
   if (t > _sent + kMatch) {  // (else its moment has gone out: too late for it)
-    // Its moment's entry, or a new one in time order
-    auto it = std::find_if(_pending.begin(), _pending.end(), [&](const Pending &p) { return std::fabs(p.t - t) < kMatch; });
-    if (it == _pending.end()) {
-      Pending p;  // (an entry used before, its storage kept: no new pages a field)
-      if (!_spare.empty()) {
-        p = std::move(_spare.back());
-        _spare.pop_back();
-      }
-      p.t = t;
-      p.t_last = f.times.t_last;
-      p.width = f.width;
-      p.height = f.height;
-      p.parts.resize(_n);
-      for (Part &x : p.parts) x.have = false;
-      it = _pending.insert(std::find_if(_pending.begin(), _pending.end(), [&](const Pending &o) { return o.t > t; }),
-                           std::move(p));
-    }
-    Part &part = it->parts[source];
-    if (!part.have && f.width == it->width && f.height == it->height) {
+    Pending &p = moment(t, f.times.t_last, f.width, f.height);
+    Part &part = p.parts[source];
+    if (!part.have && f.width == p.width && f.height == p.height) {
       part.have = true;
       part.weight = weight;
       part.px.resize(static_cast<size_t>(f.width) * f.height * 4);
@@ -61,49 +66,139 @@ void FieldMerge::field(int source, const Frame &f, std::span<const float> q, flo
   flush();
 }
 
+void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, float weight) {
+  if (source < 0 || source >= _n || f.y1 <= f.y0 || f.y1 > f.height || f.times.t_first <= 0) return;
+  _strips = true;
+  if (f.y0 == 0) _began[source] = f.times.t_first;  // (a field's first strip: its moment)
+  const double t = _began[source], t_last = f.times.t_last > 0 ? f.times.t_last : f.times.t_first;
+  _last[source] = std::max(_last[source], f.times.t_first);
+  _newest[source] = std::max(_newest[source], t_last);
+  // Its moment's entry: made by a field's first strip; a later one of a moment not in hand (gone out, or its first
+  // strip too late) is left out
+  Pending *p = nullptr;
+  if (t > _sent + kMatch) {
+    if (f.y0 == 0) {
+      p = &moment(t, t, f.width, f.height);
+    } else {
+      auto it = std::find_if(_pending.begin(), _pending.end(), [&](const Pending &o) { return std::fabs(o.t - t) < kMatch; });
+      if (it != _pending.end()) p = &*it;
+    }
+  }
+  if (p && f.width == p->width && f.height == p->height && p->parts[source].rows == f.y0) {
+    Part &part = p->parts[source];
+    if (!part.have) {
+      part.have = true;
+      part.weight = weight;
+      part.px.resize(static_cast<size_t>(f.width) * f.height * 4);
+      part.q.assign(f.height, 1e4f);
+      part.t.assign(f.height, 0);
+    }
+    f.copy_rows(part.px.data(), f.y0, f.y1);
+    for (int r = f.y0; r < f.y1 && r < static_cast<int>(q.size()); r++) part.q[r] = q[r];
+    // (the rows' times: evenly from its first's to its last's, as the decoder draws them)
+    const int n = f.y1 - f.y0;
+    for (int r = f.y0; r < f.y1; r++)
+      part.t[r] = f.times.t_first + (n > 1 ? (t_last - f.times.t_first) * (r - f.y0) / (n - 1) : 0);
+    part.rows = f.y1;
+    p->t_last = std::max(p->t_last, t_last);
+  }
+  flush_strips();
+}
+
 void FieldMerge::none(int source, double t) {
   if (source < 0 || source >= _n) return;
   _last[source] = std::max(_last[source], t);
-  flush();
+  _newest[source] = std::max(_newest[source], t);
+  _began[source] = std::max(_began[source], t + kMatch);  // (strips: past the moment t; its next field's first strip
+                                                          // sets it again)
+  _strips ? flush_strips() : flush();
 }
 
 void FieldMerge::leave(int source) {
   if (source < 0 || source >= _n) return;
   _last[source] = 0;
-  flush();
+  _newest[source] = 0;
+  _strips ? flush_strips() : flush();
+}
+
+// The front moment has gone out whole: its storage to use again
+void FieldMerge::done() {
+  _sent = _pending.front().t;
+  _spare.push_back(std::move(_pending.front()));
+  _pending.erase(_pending.begin());
 }
 
 void FieldMerge::flush() {
   // Out in time order, each moment once no adapter that gives fields is still to give its field of it
   while (!_pending.empty() && (ready(_pending.front()) || _pending.size() > kMostPending)) {
     emit(_pending.front());
-    _sent = _pending.front().t;
-    _spare.push_back(std::move(_pending.front()));
-    _pending.erase(_pending.begin());
+    done();
   }
 }
 
-void FieldMerge::emit(const Pending &p) {
-  const int w = p.width, h = p.height;
-  const size_t stride = static_cast<size_t>(w) * 4;
-  _out.resize(stride * h);
+void FieldMerge::flush_strips() {
+  // The front moment's rows out as far as every adapter keeping up has given them: alive (kAlive), within kStripLag
+  // of the newest strip of any, and giving this moment (not one after it: it gave of this one all it will)
+  double newest = 0, last = 0;
+  for (int s = 0; s < _n; s++) newest = std::max(newest, _newest[s]), last = std::max(last, _last[s]);
+  while (!_pending.empty()) {
+    Pending &p = _pending.front();
+    int y = p.height;
+    if (_pending.size() <= kMostPending)
+      for (int s = 0; s < _n; s++)
+        if (_last[s] > 0 && last - _last[s] < kAlive && newest - _newest[s] < kStripLag && _began[s] > 0 &&
+            _began[s] < p.t + kMatch)
+          y = std::min(y, p.parts[s].have ? p.parts[s].rows : 0);
+    if (y > p.out) {
+      if (p.out == 0) std::fill(_taken.begin(), _taken.end(), 0.f);
+      _out.resize(static_cast<size_t>(p.width) * p.height * 4);
+      _rowq.resize(p.height, LineQuality::kNone);
+      merge_rows(p, p.out, y);
+      // (its times: of its first and last rows, as an adapter that gave them took them)
+      LineTimes lt{p.t, p.t_last};
+      for (const Part &x : p.parts)
+        if (x.have && x.rows > p.out) {
+          lt.t_first = x.t[p.out];
+          break;
+        }
+      for (const Part &x : p.parts)
+        if (x.have && x.rows >= y) {
+          lt.t_last = x.t[y - 1];
+          break;
+        }
+      const int y0 = p.out;
+      p.out = y;
+      if (y >= p.height) std::copy(_taken.begin(), _taken.end(), _shares.begin());
+      _sink(Frame{_out.data(), p.width, p.height, y0, y, lt});
+    }
+    if (p.out < p.height) break;
+    done();
+  }
+}
+
+// Rows [lo, hi) of moment p into _out and _rowq, and each adapter's share of them into _taken, from the adapters that
+// have them
+void FieldMerge::merge_rows(const Pending &p, int lo, int hi) {
+  const int h = p.height;
+  const size_t stride = static_cast<size_t>(p.width) * 4;
   _acc.resize(stride);
-  _rowq.resize(h);
-  std::fill(_shares.begin(), _shares.end(), 0.f);
-  for (int r = 0; r < h; r++) {
-    // The row's weights, 0 for an adapter without this field
+  for (int r = lo; r < hi; r++) {
+    // The row's weights, 0 for an adapter without it
     int best = -1;
     float sum = 0;
     for (int s = 0; s < _n; s++) {
       const Part &pt = p.parts[s];
       _w[s] = 0;
-      if (!pt.have) continue;
+      if (!pt.have || (pt.rows > 0 && r >= pt.rows)) continue;
       const float nq = std::max(pt.q[r], kFloor);
       _w[s] = pt.weight / (nq * nq);
       sum += _w[s];
       if (best < 0 || _w[s] > _w[best]) best = s;
     }
-    if (best < 0) return;  // (not reached: an entry has a part)
+    if (best < 0) {  // (strips: no adapter gave it; the picture before's row stays)
+      _rowq[r] = LineQuality::kNone;
+      continue;
+    }
     float q = 0;
     bool known = false;
     for (int s = 0; s < _n; s++)
@@ -135,8 +230,17 @@ void FieldMerge::emit(const Pending &p) {
       }
       for (size_t i = 0; i < stride; i++) o[i] = static_cast<uint8_t>(acc[i] >> 8);
     }
-    for (int s = 0; s < _n; s++) _shares[s] += _w[s] / sum / static_cast<float>(h);
+    for (int s = 0; s < _n; s++) _taken[s] += _w[s] / sum / static_cast<float>(h);
   }
+}
+
+void FieldMerge::emit(const Pending &p) {
+  const int w = p.width, h = p.height;
+  _out.resize(static_cast<size_t>(w) * 4 * h);
+  _rowq.resize(h);
+  std::fill(_taken.begin(), _taken.end(), 0.f);
+  merge_rows(p, 0, h);
+  std::copy(_taken.begin(), _taken.end(), _shares.begin());
   _sink(Frame{_out.data(), w, h, 0, h, LineTimes{p.t, p.t_last}});
 }
 
