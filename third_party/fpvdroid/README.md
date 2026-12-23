@@ -3,7 +3,7 @@
 Every file here except this README is copied unchanged from `native/dsp/`, and `combine*` and `antenna_weights.*` from
 `native/radio/`, of
 [fpvDROID](https://github.com/Auburn/fpvDROID) by Auburn, the Android analog FPV receiver built on wifi-sdr,
-at commit `d641d2c3801ae1f9e01633361a432abea5e0a8e3` (after v1.1.0, 2026-12-22), without its `hdz/` (the HDZero
+at commit `8568372c7311fa0935578f98e5257322d6a0be9c` (after v1.2.0, 2026-12-23), without its `hdz/` (the HDZero
 decoder). fpvDROID is GPL-2.0 (its README), as wsdr-studio is. It is a fork of
 [kepyur](https://github.com/gilankpam/kepyur), which this folder came from before; kepyur is no longer
 developed, and the decoder's work is in fpvDROID.

@@ -843,7 +843,7 @@ private:
     if (std::fabs(at - pred) <= window) {
       double ns = pred;
       if (!held) {
-        const LineClock::Step step = clock.follow(at, pred, len, T);
+        const LineClock::Step step = clock.follow(at, pred, len, T, hold.trust());
         ns = step.start;
         T = step.T;
       }
