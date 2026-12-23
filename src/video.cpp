@@ -200,7 +200,9 @@ public:
         // the picture before (fpvDROID's default too).
         _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
             kp::PictureOpts{.comb = params.value("comb", true), .smooth_lines = true, .hold_torn = true}) {
-    _comb->reset(kp::Combiner::Stream{fs, shift_hz});
+    _comb->new_adapter(); // (maybe: the tap's Combiner outlives an adapter)
+    // (the carrier within the stream: outside it the antennas' weights come out NaN)
+    _comb->reset(kp::Combiner::Stream{fs, std::clamp(shift_hz, -fs / 2, fs / 2)});
     if (params.contains("merge")) {
       _lead = params.value("lead", false);
       _group = MergeGroup::join(params["merge"].get<std::string>());

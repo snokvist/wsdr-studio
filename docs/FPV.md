@@ -26,7 +26,7 @@ drone's video transmitter yet**: that is the first open item (below).
 - **Gain.** FM has a constant envelope, so the chip's AGC or fixed gain both work. A nearby
   transmitter (25-800 mW) will overload the adapter at high fixed gain: lower it.
 - **Two antennas.** The 8812BU's paths A and B are coherent at 40 MS/s (B led A by ~146 ns on
-  the one measured; it differs by adapter). The picture is made from both, joined by their signal-to-noise (below).
+  the one measured; it differs by adapter). The picture is made from both, joined by their noise (below).
   In Fleet, several adapters on one transmitter are merged into one picture: [ANALOG-MERGE.md](ANALOG-MERGE.md).
 - **The adapter's own artefacts.**
   - The 8822B has a DC spike at its centre. The detector takes it off (below).
@@ -253,7 +253,7 @@ spans the panel says so, and when the transmitter is not inside the span it says
   quarter of a core), the same at 20 MS/s.
 - **In the app** it is the first *tap* (`src/tap.h`): a decoder that follows one signal in a view's
   samples on a thread of its own. Both antennas (paths A and B) are joined ahead of the decoder by fpvDROID's
-  combiner (`combine.h`): lined up in time and phase and weighted by their signal-to-noise, so a fade on one is
+  combiner (`combine.h`): lined up in time and phase and weighted by the noise beside the carrier and how much of it the two share, so a fade on one is
   covered by the other. Banks lost on the way are told to the decoder, which keeps its lines in place over them; a
   line torn by a burst of interference keeps the picture before. Each field goes to the page as YUV 4:2:0 (720 × 242 at
   60 Hz or 720 × 288 at 50 Hz, ~15 MB/s on the local socket; a slow page skips fields). In a view a click on an "analog
