@@ -86,6 +86,7 @@ export const UDEV_RULES = [
   '2357:0138', // TP-Link Archer T3U Plus: an RTL8812BU under TP-Link's vendor id
   '2357:0115', // TP-Link Archer T4U v3 (also an RTL8812BU)
   '2357:012d', // TP-Link Archer T3U (also an RTL8812BU)
+  '2357:0116', // TP-Link Archer T5U Plus (also an RTL8812BU; not yet tested)
 ]
   .map((id) => {
     const [vid, pid] = id.split(':');
