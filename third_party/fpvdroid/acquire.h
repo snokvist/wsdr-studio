@@ -1,7 +1,7 @@
 // fpvDROID decoder: acquisition. What a buffer of the sync path's samples (kAcqS) says of the signal, two ways:
 //  - By its pulses, the spike's way (score_pulses): with the levels from a histogram of the buffer
 //    (SyncLevels::survey), the pulses of an hsync's length between two crossings of the threshold, and how many of
-//    them come a line apart.
+//    them come a line apart; read either way up, for the polarity (acquire_by_pulses).
 //  - fpvDROID: by the fold of its lines (acquire_by_fold), for a signal too weak for that. The first way wants two
 //    peaks in a histogram for the levels and then pulses between crossings of a threshold: in noise as large as the
 //    sync is deep it finds neither, at any picture. The fold of the lines does (fold.h). The 60 ms are folded at
@@ -35,6 +35,16 @@ struct PulseScore {
 // buf[0..cnt) read with the polarity sgn. Nothing: no levels, or fewer than 30 such pulses.
 std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn);
 
+// ... both ways up (only the inverted one with force_invert): the better way's, if either has pulses a line apart.
+struct PulseLock {
+  float sign;           // the polarity
+  PulseScore by;        // what it shows that way up
+  const VideoStd *std;  // the standard whose lines are the nearer in length (std_now, with one forced: std_force)
+  double T;             // the line period, samples
+};
+std::optional<PulseLock> acquire_by_pulses(const std::vector<float> &buf, size_t cnt, double fs, bool force_invert,
+                                           int std_force, const VideoStd *std_now);
+
 constexpr int kAcqParts = 8;
 struct FoldLock {
   const VideoStd *std;  // the standard whose lines fold
@@ -48,6 +58,10 @@ struct FoldLock {
 // known from before.
 std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cnt, double fs, float sign, int std_force,
                                         const VideoStd *std_now, std::optional<double> T_known);
+
+// The mean of buf[0..cnt), by every fourth sample (the sync path is a 1 MHz low-pass): where a signal lies that neither
+// way found.
+float stretch_mean(const std::vector<float> &buf, size_t cnt);
 
 // fpvDROID: a signal acquired upside down. A VTX that was just powering up passed the first way with its sync at the
 // wrong end (2026-12-06: "sync high end ... score 0.44", where the same VTX had scored 0.97 the right way up); once

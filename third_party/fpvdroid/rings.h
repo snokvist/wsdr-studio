@@ -11,18 +11,20 @@
 
 namespace kp {
 
-// cnt floats (no more than the ring holds) into a ring of mask + 1, the first of them at index `at`: one stretch,
+// cnt values (no more than the ring holds) into a ring of mask + 1, the first of them at index `at`: one stretch,
 // or two where it wraps ...
-inline void ring_put(float *ring, size_t mask, uint64_t at, const float *src, size_t cnt) {
+template <class T>
+void ring_put(T *ring, size_t mask, uint64_t at, const T *src, size_t cnt) {
   const size_t i = static_cast<size_t>(at) & mask, first = cnt < mask + 1 - i ? cnt : mask + 1 - i;
-  std::memcpy(ring + i, src, first * sizeof(float));
-  std::memcpy(ring, src + first, (cnt - first) * sizeof(float));
+  std::memcpy(ring + i, src, first * sizeof(T));
+  std::memcpy(ring, src + first, (cnt - first) * sizeof(T));
 }
 // ... and as many out of it again, in one piece.
-inline void ring_get(const float *ring, size_t mask, uint64_t at, float *dst, size_t cnt) {
+template <class T>
+void ring_get(const T *ring, size_t mask, uint64_t at, T *dst, size_t cnt) {
   const size_t i = static_cast<size_t>(at) & mask, first = cnt < mask + 1 - i ? cnt : mask + 1 - i;
-  std::memcpy(dst, ring + i, first * sizeof(float));
-  std::memcpy(dst + first, ring, (cnt - first) * sizeof(float));
+  std::memcpy(dst, ring + i, first * sizeof(T));
+  std::memcpy(dst + first, ring, (cnt - first) * sizeof(T));
 }
 
 struct SampleRings {

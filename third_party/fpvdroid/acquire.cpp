@@ -118,6 +118,22 @@ std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt
   return s;
 }
 
+std::optional<PulseLock> acquire_by_pulses(const std::vector<float> &buf, size_t cnt, double fs, bool force_invert,
+                                           int std_force, const VideoStd *std_now) {
+  std::optional<PulseLock> best;
+  for (const float sign : {+1.f, -1.f}) {
+    if (force_invert && sign > 0) continue;
+    const std::optional<PulseScore> s = score_pulses(buf, cnt, fs, sign);
+    if (!s) continue;
+    KP_LOGD("video acq: sign %+.0f tip %.2f blank %.2f, %zu pulses, score %.2f", sign, s->levels.tip, s->levels.blank,
+            s->pulses, s->score);
+    if (!(s->score > (best ? best->by.score : 0))) continue;  // (over 0: some came a line apart, so there is a T_us)
+    const bool ntsc = std::fabs(s->T_us - kNtsc.T_us) < std::fabs(s->T_us - kPal.T_us);
+    best = PulseLock{sign, *s, std_force ? std_now : ntsc ? &kNtsc : &kPal, s->T_us * 1e-6 * fs};
+  }
+  return best;
+}
+
 std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cnt, double fs, float sign, int std_force,
                                         const VideoStd *std_now, std::optional<double> T_known) {
   constexpr int kParts = kAcqParts, kNeed = 5;
@@ -177,6 +193,13 @@ std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cn
                    tip_m / static_cast<float>(in), blank_m / static_cast<float>(in)};
   }
   return got;
+}
+
+float stretch_mean(const std::vector<float> &buf, size_t cnt) {
+  double sum = 0;
+  size_t k = 0;
+  for (size_t i = 0; i < cnt; i += 4, k++) sum += buf[i];
+  return k ? static_cast<float>(sum / static_cast<double>(k)) : 0.f;
 }
 
 UpsideDown::UpsideDown(double fs) : _fs(fs / kStep), _buf(static_cast<size_t>(kAcqS * fs / kStep), 0.f) {}

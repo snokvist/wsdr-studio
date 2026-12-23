@@ -2,7 +2,7 @@
 // The "video" tap (tap.h): analog video, FM composite (an FPV camera's transmitter, a video sender),
 // decoded by fpvDROID's decoder (third_party/fpvdroid) to pictures, NTSC or PAL, in colour when it can.
 // Continuous 20 and 40 MS/s spans only. Both of the adapter's antennas, where the run has them: joined by their
-// signal-to-noise ahead of the decoder (fpvDROID's Combiner).
+// noise, and how much of it they share, ahead of the decoder (fpvDROID's Combiner).
 // Params: "merge" (a string) and "lead" (true / false): the taps with the same "merge" key merge their pictures into
 // one, which the "lead" sends (docs/ANALOG-MERGE.md); each status then says "merge": {"share", "of"}.
 // "comb" (true / false, on unless false): the decoder's comb filter, less false colour on fine detail for more of its

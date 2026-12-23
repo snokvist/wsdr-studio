@@ -4,8 +4,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "../../third_party/fpvdroid/m2m4.h"  // (in fpvDROID: "m2m4.h")
-
 namespace kp {
 
 LineQuality::LineQuality(double fs, double lag)
@@ -82,7 +80,7 @@ float LineQuality::at(double t0, double t1) const {
   if (k < 0.75 * (t1 - t0) * _fs / static_cast<double>(_len) || m2 <= 0) return kNone;
   m2 /= k;
   m4 /= k;
-  const double s = m2m4_signal(m2, m4);
+  const double s = std::min(std::sqrt(std::max(0.0, 2 * m2 * m2 - m4)), m2);  // the carrier's power, on Gaussian noise (M2M4)
   if (s <= m2 / kNone) return kNone;
   return static_cast<float>(std::clamp((m2 - s) / s, _fs < 30e6 ? static_cast<double>(kCut) : 0.0, static_cast<double>(kNone)));
 }

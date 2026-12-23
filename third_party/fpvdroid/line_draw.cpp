@@ -38,12 +38,11 @@ void LineDrawer::set_std(const VideoStd &s) {
 
 // Without colour: each pixel the luma between the two samples either side, then to bytes. The interpolation and
 // the conversion go four pixels at a time as vectors; the samples are fetched one by one (there is no gather).
-void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1,
-                           const DrawParams &p) {
+void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, Brightness br, int x0, int x1) {
   const double *xo = _px_off.data();
   const float *lr = R.luma.data();
   const size_t mask = R.mask;
-  const float sg = p.sign, sb = p.sign * p.blank;
+  const float sg = br.sign, sb = br.black, yscale = br.scale;
   // pixels x .. x + 3; the last four may reach past x1: the first cnt are stored
   for (int x = x0; x < x1; x += 4) {
     const int cnt = std::min(4, x1 - x);
@@ -62,17 +61,17 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
 
 // In colour: as draw_grey. Chroma is interpolated like luma, turned onto the burst's phase and scaled (behind the
 // channel filter: sized for its stretch of the line too), PAL-D averaged with the line before, and converted to RGB.
-void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
-                             float k_uv, const float *sized, bool pal_v, int x0, int x1, const DrawParams &p) {
+void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, Brightness br,
+                             std::complex<float> rot, float k_uv, const float *sized, bool pal_v, int x0, int x1,
+                             double cdel) {
   using cf = std::complex<float>;
-  const double cdel = p.cdel;
   const bool pal = _pal;
   const double *xo = _px_off.data();
   const float *lr = R.luma.data();
   const cf *chr = R.chroma.data();
   const size_t mask = R.mask;
   float *pu = _prev_u.data(), *pv = _prev_v.data();
-  const float sg = p.sign, sb = p.sign * p.blank, rr = rot.real(), ri = rot.imag();
+  const float sg = br.sign, sb = br.black, yscale = br.scale, rr = rot.real(), ri = rot.imag();
   // PAL-D keeps each pixel's U/V for the next line, all four of a group at a time: what the last group puts
   // past x1 is not this line's, and the entries there are put back afterwards.
   float after_u[kPad], after_v[kPad];
@@ -135,8 +134,9 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
 // above it in the field had there (_calm_u, _calm_v, a cell each). Luma as ever, every pixel. Behind the channel
 // filter the cells are sized for the stretch of the line they are drawn on after all that: what is kept of them for
 // the lines below is as the filter left it.
-void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
-                                  float k_uv, const float *sized, Calm calm, int x0, int x1, const DrawParams &p) {
+void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double base, Brightness br,
+                                  std::complex<float> rot, float k_uv, const float *sized, Calm calm, int x0, int x1,
+                                  double cdel) {
   using cf = std::complex<float>;
   if (x1 <= x0) return;
   const double *xo = _px_off.data();
@@ -151,7 +151,7 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
   for (int g = g0; g <= g1; g++) {
     su[g - g0] = au;
     sv[g - g0] = av;
-    const double pc = base + xo[g * kCalmStep + kCalmStep / 2] + p.cdel;
+    const double pc = base + xo[g * kCalmStep + kCalmStep / 2] + cdel;
     const int64_t j0 = static_cast<int64_t>(pc);
     const float fc = static_cast<float>(pc - j0);
     const cf c0 = chr[j0 & mask], c = c0 + (chr[(j0 + 1) & mask] - c0) * fc;
@@ -180,7 +180,7 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
     du = su;
     dv = sv;
   }
-  const float sg = p.sign, sb = p.sign * p.blank;
+  const float sg = br.sign, sb = br.black, yscale = br.scale;
   for (int x = x0; x < x1; x += 4) {
     const int cnt = std::min(4, x1 - x);
     v4f a, b, f, u, v;
@@ -220,11 +220,13 @@ const float *LineDrawer::size_by_brightness(const SampleRings &R, double base, i
   return _sized.data();
 }
 
-void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p) {
-  const float white = p.blank + 2.5f * (p.blank - p.tip);
-  const float yscale = 1.f / (white - p.blank);
+void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p, BlackWhite bw) {
+  // brightness from the picture's black point, scaled to 1 at its white point (2.5 sync depths: black to white)
+  const float span = 2.5f * (p.blank - p.tip);
+  const Brightness br{p.sign, p.sign * (p.blank + bw.black * span), bw.gain() / span};
   // chroma -> U/V in luma units: the burst is 0.15/0.7 (PAL; NTSC 20/92.5) of black-to-white, and demodulated
-  // chroma comes out as -(U + jV)/2 against a burst of +1/2 (see fpv_sim.py's composite())
+  // chroma comes out as -(U + jV)/2 against a burst of +1/2 (see fpv_sim.py's composite()). Not by the gain: the
+  // colour stays as the signal has it (picture_levels.h)
   const LineColour &c = l.colour;
   const float k_uv = 0.215f / std::max(c.size, 1e-6f);
   const std::complex<float> rot = std::polar(1.f, static_cast<float>(-c.phase));
@@ -241,11 +243,11 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
     const bool next = l.field == _calm_field && l.k == _calm_k + 1;
     _calm_field = l.field;
     _calm_k = l.k;
-    draw_colour_calm(row, R, base, yscale, rot, k_uv, sized, {next ? c.calm.share : 1.f, c.calm.cells}, x0, x1, p);
+    draw_colour_calm(row, R, base, br, rot, k_uv, sized, {next ? c.calm.share : 1.f, c.calm.cells}, x0, x1, p.cdel);
   } else if (c.on) {
-    draw_colour(row, R, base, yscale, rot, k_uv, sized, c.v_switched, x0, x1, p);
+    draw_colour(row, R, base, br, rot, k_uv, sized, c.v_switched, x0, x1, p.cdel);
   } else {
-    draw_grey(row, R, base, yscale, x0, x1, p);
+    draw_grey(row, R, base, br, x0, x1);
   }
 }
 

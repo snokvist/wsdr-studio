@@ -1,9 +1,9 @@
 # fpvDROID's analog video decoder (vendored)
 
-Every file here except this README is copied unchanged from `native/dsp/`, and `combine.*` and `m2m4.h` from
+Every file here except this README is copied unchanged from `native/dsp/`, and `combine*` and `antenna_weights.*` from
 `native/radio/`, of
 [fpvDROID](https://github.com/Auburn/fpvDROID) by Auburn, the Android analog FPV receiver built on wifi-sdr,
-at commit `81a07e26b7d9cec026fa69eb25ba0a79fcb2294e` (v1.1.0, 2026-12-20), without its `hdz/` (the HDZero
+at commit `d641d2c3801ae1f9e01633361a432abea5e0a8e3` (after v1.1.0, 2026-12-22), without its `hdz/` (the HDZero
 decoder). fpvDROID is GPL-2.0 (its README), as wsdr-studio is. It is a fork of
 [kepyur](https://github.com/gilankpam/kepyur), which this folder came from before; kepyur is no longer
 developed, and the decoder's work is in fpvDROID.
@@ -15,6 +15,6 @@ through a dropout, and the colour decoder (NTSC and PAL; black and white when th
 Pictures are 720 x 484 (NTSC) or 720 x 576 (PAL). `combine.*` joins an adapter's two antennas before it.
 
 wsdr-studio uses it through `src/video.cpp` (`kp::FrontEnd`, `kp::Combiner`); CMakeLists.txt builds every `.cpp` here. To update, empty this folder but for this
-README, copy in a newer fpvDROID's `native/dsp/*.cpp` and `*.h` (not `hdz/`) and `native/radio/combine.*` and
-`m2m4.h`, and change the commit above;
+README, copy in a newer fpvDROID's `native/dsp/*.cpp` and `*.h` (not `hdz/`) and `native/radio/combine*` and
+`antenna_weights.*`, and change the commit above;
 keep them unchanged here so that is all an update takes.

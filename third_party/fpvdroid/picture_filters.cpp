@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace kp {
 
@@ -156,6 +157,7 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
     _sync.lp = ls;
     if (rings) R.put_raw(d, cnt);
     else R.w += cnt;
+    _stood += cnt;
   } else {
     notch(R, d, cnt, lp + 2);
   }
@@ -164,6 +166,10 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
 }
 
 void PictureFilters::notch(SampleRings &R, const float *d, size_t cnt, float *lp) {
+  // (switched on after the comb filter: the oscillator stood still while the samples went by raw. Left there, the
+  // bursts jumped by as much, 78 degrees on one switch, and the colours were wrong until the burst lock had
+  // followed.)
+  if (_stood > 0) skip(std::exchange(_stood, 0));
   NotchState st{{}, {}, _lo};
   st.a.load(0, _lp_luma);
   st.a.load(1, _cl_r1);

@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 
 #include "../third_party/fpvdroid/combine.h"
 #include "../third_party/fpvdroid/video.h"
@@ -199,7 +200,9 @@ public:
         // the picture before (fpvDROID's default too).
         _fe(fs, shift_hz, [this](const kp::Frame &f) { field(f); }, kp::DecoderOpts{},
             kp::PictureOpts{.comb = params.value("comb", true), .smooth_lines = true, .hold_torn = true}) {
-    _comb->reset(fs);
+    _comb->new_adapter(); // (maybe: the tap's Combiner outlives an adapter)
+    // (the carrier within the stream: outside it the antennas' weights come out NaN)
+    _comb->reset(kp::Combiner::Stream{fs, std::clamp(shift_hz, -fs / 2, fs / 2)});
     if (params.contains("merge")) {
       _lead = params.value("lead", false);
       _group = MergeGroup::join(params["merge"].get<std::string>());
@@ -223,9 +226,9 @@ public:
     // The capture time of the block's last sample, for the fields' LineTimes (by which pictures are merged)
     const double t_end = t > 0 ? t + static_cast<double>(n) / _fs : 0;
     _lq.feed(x, n, t_end); // (for the merge's weights, and each row's quality in the picture)
-    _d.clear();
-    _fe.demod(x, n, _d);
-    _fe.decode(_d, t_end);
+    _fe.demod(x, n, _d, std::exchange(_cut, {}));
+    _d.t_end = t_end;
+    _fe.decode(_d);
     if (_group && t_end > 0 && _fe.stats().acquiring) // (searching gives no fields: the others are not to wait for it, the lead's either)
       _group->none(_place, t_end);
   }
@@ -234,8 +237,7 @@ public:
   void lost(uint64_t n) override {
     _lq.lost();
     _comb->cut();
-    if (const double s = static_cast<double>(n) / _fs; s <= kp::FrontEnd::kLostMostS)
-      _fe.lost(static_cast<uint64_t>(std::llround(s * _fe.fs_demod())));
+    _cut.lost += _fe.outputs(n); // (over a long hole it joins the stream: FrontEnd::torn_by)
   }
 
   json stats() const override {
@@ -291,7 +293,9 @@ private:
   mutable double _t0;
   bool _both = false; // the samples come from two antennas
   std::vector<std::complex<float>> _iq;
-  std::vector<float> _d, _q; // the discriminator's output; the rows' noise of a field
+  kp::Demodulated _d;    // the discriminator's output
+  kp::StreamCut _cut;    // samples lost before the next block
+  std::vector<float> _q; // the rows' noise of a field
   std::shared_ptr<kp::Combiner> _comb;
   kp::LineQuality _lq;
   std::shared_ptr<MergeGroup> _group; // merged with other adapters' decoders (null: alone)

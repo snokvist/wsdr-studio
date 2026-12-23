@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "vec.h"
 #include "video.h"
 
 namespace kp {
@@ -22,6 +23,9 @@ public:
   void run(cf *x) const;  // in place
   // out = the FFT of in[i] * win[i] (n of each), the window put on as the samples are put in bit-reversed order
   void run(const cf *in, const float *win, cf *out) const;
+  // The same of two signals at once (n: 4 or more), in about a third of the time of the two by turns. A sample is one
+  // vector: the first signal's real and imaginary part, then the second's.
+  void run(const v4f *in, const float *win, v4f *out) const;
 
 private:
   void butterflies(cf *x) const;
@@ -188,14 +192,15 @@ struct Carrier {
 };
 std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz, double bin_hz);
 
-// Sync check: is there analog video at this offset? Runs a FrontEnd over the samples.
+// Sync check: is there analog video at this offset? Runs a FrontEnd over the samples (half_floats: its
+// DecoderOpts::half_floats, which kp_replay --demod-float turns off).
 struct VideoCheck {
   bool video = false;
   const char *std_name = "?";
   float lock = 0;  // locked fraction of lines at the end
   float dev_mhz = 0;  // sync tip to white estimate
 };
-VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz);
+VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool half_floats = true);
 
 // Standard analog 5.8 GHz FPV channel names.
 struct FpvChannel {
