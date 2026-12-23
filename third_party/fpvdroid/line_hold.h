@@ -98,6 +98,10 @@ public:
   enum class Pulses { steer, guarded, counted };
   Pulses pulses() const { return _weak ? Pulses::counted : _fold_good && !clean() ? Pulses::guarded : Pulses::steer; }
 
+  // What one line's own hsync is worth (LineClock::follow): 1 with all of the last 32 lines finding theirs, 0 with half
+  // of them or fewer, about where the fold takes over. (Over 64 lines it came too late for one recording's short fades.)
+  double trust() const { return std::max(std::popcount(static_cast<uint32_t>(_found)) / 16.0 - 1, 0.0); }
+
   bool holding() const { return _weak; }
   uint64_t holds() const { return _holds; }  // how often that has begun
   // Holding, or within the last `lines` lines.
