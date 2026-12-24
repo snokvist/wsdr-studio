@@ -10,8 +10,7 @@
 #include <stdexcept>
 #include <utility>
 
-#include "../third_party/fpvdroid/combine.h"
-#include "../third_party/fpvdroid/video.h"
+#include <fpvdroid/analog.h>
 #include "kp/field_merge.h"
 #include "kp/line_quality.h"
 #include "protocol.h"

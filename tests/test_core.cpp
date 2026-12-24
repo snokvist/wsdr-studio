@@ -38,7 +38,7 @@
 #include "kp/line_quality.h"
 #include "vendor_frames.h"
 #include "wifi.h"
-#include "../third_party/fpvdroid/video.h"
+#include <fpvdroid/analog.h>
 #include <atomic>
 #include <mutex>
 #include <thread>

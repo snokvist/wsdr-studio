@@ -30,7 +30,7 @@
 #include <span>
 #include <vector>
 
-#include "../../third_party/fpvdroid/video.h"  // (in fpvDROID: "video.h")
+#include <fpvdroid/analog.h> // (in fpvDROID: "video.h")
 
 namespace kp {
 
