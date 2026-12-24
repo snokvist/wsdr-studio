@@ -169,8 +169,7 @@ static void test_spectrum_tone() {
     const float want_db = r.path ? -12.04f : -6.02f;
     CHECK(std::abs(fpk - (5180e6 + want_f)) <= r.df);
     if (getenv("DUMP") || std::abs(r.avg[pk] - want_db) >= 0.5f)
-      std::printf("  row seq %u path %d peak %.2f dBFS at %.0f Hz\n", r.seq, r.path, r.avg[pk],
-                  r.f0 + r.df * pk);
+      std::printf("  row seq %u path %d peak %.2f dBFS at %.0f Hz\n", r.seq, r.path, r.avg[pk], r.f0 + r.df * pk);
     CHECK(std::abs(r.avg[pk] - want_db) < 0.5f); // tone on a bin centre
     CHECK(r.avg.size() == 4096);
   }

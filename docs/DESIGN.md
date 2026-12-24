@@ -37,8 +37,8 @@ plugin paths, no manual driver juggling: install, plug in, open the app.
  └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 - **Engine separate from UI**, so a TUI or a network server can follow without touching it.
-- **Settings changes restart the stream** (as the Soapy module does): the chip is never touched while
-  streaming.
+- **Settings changes restart the stream** (as the Soapy module does), with exceptions: a fixed gain on the 8812BU
+  and 8812CU in a continuous stream, for one, is applied while it runs (wifi-sdr `Receiver::set`).
 - **Dependencies:** wifi-sdr as a git submodule (it brings devourer as its own submodule; both pinned).
   wifi-sdr needs a small refactor first: export the core (`wsdrcore`, the 8822C streamer, firmware
   headers) as a clean CMake library target with no hard-coded devourer path.
