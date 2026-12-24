@@ -1547,7 +1547,7 @@ void Engine::dsp_loop() {
         const size_t na = b->bytes / 8;
         const auto unpacked = [&](int path) -> Samples {
           auto buf = _samples.get(na);
-          Spectrum::unpack(b->data.data(), na, path, b->meta.cu, buf->data());
+          Spectrum::unpack(b->data.data(), na, path, buf->data());
           return buf;
         };
         const Samples a = room || tapping ? unpacked(0) : Samples{}, pb = tapping && b->meta.paths > 1 ? unpacked(1) : Samples{};

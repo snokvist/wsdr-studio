@@ -109,9 +109,8 @@ public:
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   };
 
-  // Unpack one path (0 = A, 1 = B) of a bank; cu: the 8822C's word layout (BankMeta::cu), whose path B
-  // sits elsewhere than the 8822B's (wifi-sdr path_b_i/path_b_q).
-  static void unpack(const uint8_t *bank, size_t samples, int path, bool cu, wsdr::cf *out);
+  // Unpack one path (0 = A, 1 = B) of a bank.
+  static void unpack(const uint8_t *bank, size_t samples, int path, wsdr::cf *out);
 
 private:
   struct Path;

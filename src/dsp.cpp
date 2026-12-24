@@ -263,14 +263,14 @@ void Spectrum::reset(const wsdr::BankMeta &m) {
   }
 }
 
-void Spectrum::unpack(const uint8_t *bank, size_t samples, int path, bool cu, wsdr::cf *out) {
+void Spectrum::unpack(const uint8_t *bank, size_t samples, int path, wsdr::cf *out) {
   for (size_t i = 0; i < samples; i++) {
     uint64_t w;
     std::memcpy(&w, bank + 8 * i, 8);
     if (path == 0)
       out[i] = wsdr::cf(static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w)));
     else
-      out[i] = wsdr::cf(static_cast<float>(wsdr::path_b_i(w, cu)), static_cast<float>(wsdr::path_b_q(w, cu)));
+      out[i] = wsdr::cf(static_cast<float>(wsdr::path_b_i(w)), static_cast<float>(wsdr::path_b_q(w)));
   }
 }
 
@@ -298,7 +298,7 @@ void Spectrum::process(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &
       std::lock_guard<std::mutex> l(fftw_plan_mutex());         //  warm-up is done)
       p.replan();
     }
-    unpack(bank, ns, from, meta.cu, _tmp.data());
+    unpack(bank, ns, from, _tmp.data());
     if (_c.dc_remove)
       p.dc.process(_tmp.data(), ns);
     size_t i = 0;

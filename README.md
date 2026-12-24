@@ -147,7 +147,7 @@ under **Format** in the sidebar:
   centre frequency) plus `.sigmf-meta`; any tool that reads complex int16 I/Q can open it. 160 MB/s at
   40 MS/s.
 - **pk48**: both antennas, the adapter's samples packed losslessly, `.pk48` plus `.json`; about 2.8x
-  smaller than the raw words on the 8812BU (~115 MB/s at 40 MS/s for two antennas), 1.7-2.4x on the
+  smaller than the raw words on the 8812BU (~115 MB/s at 40 MS/s for two antennas), 1.3-1.7x on the
   8812CU. Read it with wifi-sdr's `tools/pk48.py` (`Pk48File(path).words(...)`, `iq(words)`).
 
 The recorder is wifi-sdr's (`external/wifi-sdr/src/recording.h`, README "Recording format"). A retune, a
