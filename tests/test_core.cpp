@@ -56,20 +56,17 @@ static int g_fail = 0;
     }                                                                                              \
   } while (0)
 
-// LA bank with a complex tone at f_hz (amplitude amp LSB) on path A, in the 8822C's word layout (cu)
-// or the 8822B's (dma_type 4: B in [47:24]). Path B = path A * j, or with mirror_b its own tone: -f_hz
-// at half the amplitude, so a path read from the wrong bits shows.
-static std::vector<uint8_t> tone_bank(double f_hz, double fs, double amp, uint64_t start, bool cu,
-                                      bool mirror_b = false) {
+// LA bank with a complex tone at f_hz (amplitude amp LSB) on path A. Path B = path A * j, or with mirror_b its own
+// tone: -f_hz at half the amplitude, so a path read from the wrong bits shows.
+static std::vector<uint8_t> tone_bank(double f_hz, double fs, double amp, uint64_t start, bool mirror_b = false) {
   std::vector<uint8_t> b(65536);
   for (size_t i = 0; i < 8192; i++) {
     const double ph = 2 * M_PI * f_hz * static_cast<double>(start + i) / fs;
     const int I = static_cast<int>(std::lround(amp * std::cos(ph))), Q = static_cast<int>(std::lround(amp * std::sin(ph)));
     const int Ib = mirror_b ? static_cast<int>(std::lround(amp / 2 * std::cos(ph))) : -Q;
     const int Qb = mirror_b ? static_cast<int>(std::lround(-amp / 2 * std::sin(ph))) : I;
-    const uint64_t a = (static_cast<uint64_t>(I & 0xFFF)) | (static_cast<uint64_t>(Q & 0xFFF) << 12);
-    const uint64_t w = cu ? a | (static_cast<uint64_t>(Ib & 0xFFF) << 44) | (static_cast<uint64_t>(Qb & 0xFFF) << 32)
-                          : a | (static_cast<uint64_t>(Ib & 0xFFF) << 24) | (static_cast<uint64_t>(Qb & 0xFFF) << 36);
+    const uint64_t w = static_cast<uint64_t>(I & 0xFFF) | (static_cast<uint64_t>(Q & 0xFFF) << 12) |
+                       (static_cast<uint64_t>(Ib & 0xFFF) << 24) | (static_cast<uint64_t>(Qb & 0xFFF) << 36);
     std::memcpy(b.data() + 8 * i, &w, 8);
   }
   return b;
@@ -138,9 +135,9 @@ static void test_channels() {
   CHECK(R::width_of(wsdr::RxSettings{5190e6, 3, true, true, false, 30}, true) == 20);
 }
 
-static void test_spectrum_tone(bool cu) {
+static void test_spectrum_tone() {
   // fs 20 MS/s, centre 5180 MHz, tone on bin 614 of 4096 (~ +3 MHz), half scale (-6.02 dBFS) on path
-  // A, and on path B at -f, quarter scale (-12.04 dBFS), in the given chip's word layout.
+  // A, and on path B at -f, quarter scale (-12.04 dBFS).
   // (Off a bin centre the Hann window reads up to 1.4 dB low: 3.000 MHz exactly gives -6.93.)
   const double fs = 20e6, f = 614 * fs / 4096;
   Spectrum sp;
@@ -155,10 +152,9 @@ static void test_spectrum_tone(bool cu) {
   m.fs = fs;
   m.centre_hz = 5180e6;
   m.paths = 2;
-  m.cu = cu;
   std::vector<Row> rows;
   for (int k = 0; k < 160; k++) { // >= 2 rows at the 30 rows/s cap
-    auto b = tone_bank(f, fs, 1024, static_cast<uint64_t>(k) * 8192, cu, true);
+    auto b = tone_bank(f, fs, 1024, static_cast<uint64_t>(k) * 8192, true);
     m.seq = k;
     sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
   }
@@ -173,8 +169,7 @@ static void test_spectrum_tone(bool cu) {
     const float want_db = r.path ? -12.04f : -6.02f;
     CHECK(std::abs(fpk - (5180e6 + want_f)) <= r.df);
     if (getenv("DUMP") || std::abs(r.avg[pk] - want_db) >= 0.5f)
-      std::printf("  %s row seq %u path %d peak %.2f dBFS at %.0f Hz\n", cu ? "8822C" : "8822B", r.seq, r.path, r.avg[pk],
-                  r.f0 + r.df * pk);
+      std::printf("  row seq %u path %d peak %.2f dBFS at %.0f Hz\n", r.seq, r.path, r.avg[pk], r.f0 + r.df * pk);
     CHECK(std::abs(r.avg[pk] - want_db) < 0.5f); // tone on a bin centre
     CHECK(r.avg.size() == 4096);
   }
@@ -200,7 +195,7 @@ static void test_offgrid() {
   m.shift_hz = 2e6;
   std::vector<Row> rows;
   for (int k = 0; k < 64; k++) {
-    auto b = tone_bank(2e6, 5e6, 1024, static_cast<uint64_t>(k) * 8192, true);
+    auto b = tone_bank(2e6, 5e6, 1024, static_cast<uint64_t>(k) * 8192);
     sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
   }
   CHECK(!rows.empty());
@@ -232,7 +227,7 @@ static void test_level_vs_fft() {
     std::vector<Row> rows;
     const double f = 512 * 20e6 / 4096; // on a bin centre at both sizes
     for (int k = 0; k < 120; k++) {
-      auto b = tone_bank(f, 20e6, 1024, static_cast<uint64_t>(k) * 8192, true);
+      auto b = tone_bank(f, 20e6, 1024, static_cast<uint64_t>(k) * 8192);
       sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
     }
     CHECK(!rows.empty());
@@ -270,7 +265,7 @@ static void test_light() {
         m.centre_hz = 5190e6;
         m.paths = 2;
         for (int k = 0; k < 8 * 2 * 2 * 25; k++) { // (whole rounds of every span's share)
-          const auto b = tone_bank(fs / 8, fs, 512, static_cast<uint64_t>(k) * 8192, true);
+          const auto b = tone_bank(fs / 8, fs, 512, static_cast<uint64_t>(k) * 8192);
           sp.process(b.data(), b.size(), m, [&](const Row &r) { rows[light].push_back(r); });
         }
         ffts[light] = sp.ffts();
@@ -290,7 +285,7 @@ static void test_light() {
 // One bank of tone per beacon, at each place in the share's round, shows in some row.
 static void test_light_beacon() {
   for (const auto &[fs, every, fft] : {std::tuple{80e6, 8, 8192}, std::tuple{40e6, 4, 8192}, std::tuple{40e6, 4, 16384}, std::tuple{20e6, 2, 8192}}) {
-    const auto tone = tone_bank(fs / 8, fs, 512, 0, true);
+    const auto tone = tone_bank(fs / 8, fs, 512, 0);
     const std::vector<uint8_t> quiet(tone.size());
     const int beacon = static_cast<int>(std::lround(0.1024 * fs / 8192));
     for (int at = 0; at < every; at++) {
@@ -315,7 +310,7 @@ static void test_light_beacon() {
 
 // The share is for continuous spans only, and a new run starts with an FFT of its first samples.
 static void test_light_runs() {
-  const auto b = tone_bank(5e6, 40e6, 512, 0, true);
+  const auto b = tone_bank(5e6, 40e6, 512, 0);
   const auto ffts = [&](bool gapped, int banks, int new_run_at) {
     Spectrum sp;
     DspConfig c;
@@ -350,7 +345,7 @@ static void test_reduce_and_frame() {
   m.centre_hz = 5190e6;
   std::vector<Row> rows;
   for (int k = 0; k < 200; k++) {
-    auto b = tone_bank(5e6, 40e6, 512, static_cast<uint64_t>(k) * 8192, true);
+    auto b = tone_bank(5e6, 40e6, 512, static_cast<uint64_t>(k) * 8192);
     sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
   }
   CHECK(!rows.empty());
@@ -535,7 +530,7 @@ static int bench() {
   m.fs = 40e6;
   m.centre_hz = 5190e6;
   m.shift_hz = 1.5e6;
-  auto b = tone_bank(3e6, 40e6, 800, 0, true);
+  auto b = tone_bank(3e6, 40e6, 800, 0);
   const int banks = 9766;
   int rows = 0;
   const auto t0 = std::chrono::steady_clock::now();
@@ -563,7 +558,7 @@ static void test_one_path_run() {
     m.fs = 80e6;
     m.centre_hz = 5190e6;
     std::vector<Row> rows;
-    const auto b = tone_bank(5e6, 80e6, 512, 0, true);
+    const auto b = tone_bank(5e6, 80e6, 512, 0);
     for (int k = 0; k < 800; k++)
       sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
     CHECK(rows.size() >= 2 && rows.size() <= 3); // 82 ms at 25 rows/s
@@ -591,7 +586,7 @@ static void test_gapped() {
   for (int k = 0; k < 600; k++) { // 555 banks/s, as measured at 40 MS/s: ~1.08 s
     now = k / 555.0;
     // each bank its own capture: the phase restarts (a gap), the tone is the same
-    auto b = tone_bank(5e6, 40e6, 512, 0, true);
+    auto b = tone_bank(5e6, 40e6, 512, 0);
     sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
   }
   CHECK(sp.fft_size() == kGappedMaxFft);
@@ -612,7 +607,7 @@ static void test_gapped() {
   // back to a continuous run: the configured size again
   m.gen = 2;
   m.gapped = false;
-  auto b = tone_bank(5e6, 40e6, 512, 0, true);
+  auto b = tone_bank(5e6, 40e6, 512, 0);
   sp.process(b.data(), b.size(), m, [](const Row &) {});
   CHECK(sp.fft_size() == 16384);
 }
@@ -631,7 +626,7 @@ static void test_crop() {
   m.centre_hz = 5815e6;
   std::vector<Row> rows;
   for (int k = 0; k < 200; k++) {
-    auto b = tone_bank(-12e6, 40e6, 512, static_cast<uint64_t>(k) * 8192, true); // 5803 MHz
+    auto b = tone_bank(-12e6, 40e6, 512, static_cast<uint64_t>(k) * 8192); // 5803 MHz
     sp.process(b.data(), b.size(), m, [&](const Row &r) { rows.push_back(r); });
   }
   CHECK(!rows.empty());
@@ -1972,9 +1967,9 @@ static void test_tap() {
     std::lock_guard<std::mutex> l(m);
     ev.push_back(e);
   });
-  const auto raw = tone_bank(1e6, 40e6, 1000, 0, false);
+  const auto raw = tone_bank(1e6, 40e6, 1000, 0);
   std::vector<std::complex<float>> bank(8192);
-  Spectrum::unpack(raw.data(), bank.size(), 0, false, bank.data());
+  Spectrum::unpack(raw.data(), bank.size(), 0, bank.data());
   const Samples sbank = std::make_shared<const std::vector<std::complex<float>>>(bank);
   wsdr::BankMeta meta;
   meta.fs = 40e6;
@@ -3742,8 +3737,7 @@ static const struct {
     {"elrs_narrow 10e6, 10", [] { test_elrs_narrow(10e6, 10); }},
     {"elrs_scanner 40e6, 2440e6, 40", [] { test_elrs_scanner(40e6, 2440e6, 40); }}, // 2420.4 .. 2459.4
     {"elrs_scanner 80e6, 2442e6, 78", [] { test_elrs_scanner(80e6, 2442e6, 78); }}, // 2402.4 .. 2479.4: an MT7922
-    {"spectrum_tone true", [] { test_spectrum_tone(true); }},
-    {"spectrum_tone false", [] { test_spectrum_tone(false); }},
+    {"spectrum_tone", test_spectrum_tone},
     {"offgrid", test_offgrid},
     {"level_vs_fft", test_level_vs_fft},
     {"reduce_and_frame", test_reduce_and_frame},

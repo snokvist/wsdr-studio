@@ -479,8 +479,8 @@ json Engine::run(const json &c, const std::weak_ptr<void> &from) {
     if (st.step >= 0 || r->sweeping()) // (every sweep step is a new run: the file would end after one dwell)
       throw CmdError("unsupported", "recording needs one frequency (a sweep is running)");
     const wsdr::RxSettings s = r->settings();
-    // The gain as the chip has it (its steps), which every bank of the file must carry: an 8812BU applies
-    // a gain change while it streams, so banks from before it may still be on their way.
+    // The gain as the chip has it (its steps), which every bank of the file must carry: an 8812BU or 8812CU
+    // applies a gain change while it streams, so banks from before it may still be on their way.
     const double gain = r->applied_gain_db(s); // (-1: agc)
     wsdr::RecOpts o;
     o.format = format;
@@ -1547,7 +1547,7 @@ void Engine::dsp_loop() {
         const size_t na = b->bytes / 8;
         const auto unpacked = [&](int path) -> Samples {
           auto buf = _samples.get(na);
-          Spectrum::unpack(b->data.data(), na, path, b->meta.cu, buf->data());
+          Spectrum::unpack(b->data.data(), na, path, buf->data());
           return buf;
         };
         const Samples a = room || tapping ? unpacked(0) : Samples{}, pb = tapping && b->meta.paths > 1 ? unpacked(1) : Samples{};

@@ -257,7 +257,7 @@ export function Station(p: {
     // Auto refit: after Start; after an rx change once 25 rows of the NEW run arrived (rows of the old
     // run may still be in flight); after a display change (FFT) once 25 more rows arrived.
     // autoAt = the row count to refit at (-1: nothing pending); autoRun = the run count to wait for.
-    // A change the radio applies while it streams (a gain on the 8812BU, a frequency inside the same
+    // A change the radio applies while it streams (a gain on the 8812BU or 8812CU, a frequency inside the same
     // 5 MHz step) brings no new run: autoLive = the row count by which a new run would have started
     // (rows pause while a run restarts, so those rows are the old run's); none by then: refit as after
     // a display change.

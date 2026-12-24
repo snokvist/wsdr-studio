@@ -13,7 +13,7 @@ plugin paths, no manual driver juggling: install, plug in, open the app.
 | Piece | State |
 |---|---|
 | 8812BU (RTL8822B) streamer | 2.5–40 MS/s continuous on USB 3 (good host port), 40 MHz band at 40 MS/s; 2.5/5 MS/s on USB 2 |
-| 8812CU (RTL8822C) streamer | 2.5/5 MS/s on USB 2, two coherent antennas (B leads A by ~400 ns) |
+| 8812CU (RTL8822C) streamer | 2.5/5 MS/s on USB 2, two coherent antennas |
 | 8812EU (RTL8822E) | the 8822C path unchanged; 5 GHz only (no 2.4 GHz front end) |
 | Fixed gain / AGC | both chips (IGI pin with CCA off; ~0.95 / ~1.0 dB per step) |
 | Retune | ~150 ms, 5 MHz grid + digital fine shift |
@@ -37,8 +37,8 @@ plugin paths, no manual driver juggling: install, plug in, open the app.
  └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 - **Engine separate from UI**, so a TUI or a network server can follow without touching it.
-- **Settings changes restart the stream** (as the Soapy module does): the chip is never touched while
-  streaming.
+- **Settings changes restart the stream** (as the Soapy module does), with exceptions: a fixed gain on the 8812BU
+  and 8812CU in a continuous stream, for one, is applied while it runs (wifi-sdr `Receiver::set`).
 - **Dependencies:** wifi-sdr as a git submodule (it brings devourer as its own submodule; both pinned).
   wifi-sdr needs a small refactor first: export the core (`wsdrcore`, the 8822C streamer, firmware
   headers) as a clean CMake library target with no hard-coded devourer path.
