@@ -93,10 +93,12 @@ void LineQuality::rows(const Frame &f, std::span<float> q) const {
     std::fill(q.begin() + y0, q.begin() + y1, kNone);
     return;
   }
-  // The lines are drawn at an even pace from the first new row to the last; a line takes its samples over the
+  // The lines are drawn at an even pace from the first new row to the last (of NTSC the last that is not black: the
+  // decoder stops there); a line takes its samples over the
   // line period before it is drawn, less the decoder's delay
   // (the two frame lines of a field row, its own and the one interpolated next to it, find the same period, near enough)
-  const double span = f.times.t_last - f.times.t_first, step = y1 - y0 > 1 ? span / (y1 - y0 - 1) : 0;
+  const int drawn = (h == kNtsc.window.frame_lines() ? std::min(y1, 2 * kNtsc.window.lit_to) : y1) - y0;
+  const double span = f.times.t_last - f.times.t_first, step = drawn > 1 ? span / (drawn - 1) : 0;
   for (int r = y0; r < y1; r++) {
     const double t = f.times.t_first + (r - y0) * step - _lag;
     q[r] = at(t - kLine, t);

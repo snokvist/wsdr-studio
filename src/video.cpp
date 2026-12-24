@@ -236,7 +236,7 @@ public:
   void lost(uint64_t n) override {
     _lq.lost();
     _comb->cut();
-    _cut.lost += _fe.outputs(n); // (over a long hole it joins the stream: FrontEnd::torn_by)
+    _cut.lost += _fe.outputs(n); // (over a long hole it joins the stream: StreamCut::torn)
   }
 
   json stats() const override {
