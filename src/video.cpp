@@ -10,8 +10,7 @@
 #include <stdexcept>
 #include <utility>
 
-#include "../third_party/fpvdroid/combine.h"
-#include "../third_party/fpvdroid/video.h"
+#include <fpvdroid/analog.h>
 #include "kp/field_merge.h"
 #include "kp/line_quality.h"
 #include "protocol.h"
@@ -237,7 +236,7 @@ public:
   void lost(uint64_t n) override {
     _lq.lost();
     _comb->cut();
-    _cut.lost += _fe.outputs(n); // (over a long hole it joins the stream: FrontEnd::torn_by)
+    _cut.lost += _fe.outputs(n); // (over a long hole it joins the stream: StreamCut::torn)
   }
 
   json stats() const override {
