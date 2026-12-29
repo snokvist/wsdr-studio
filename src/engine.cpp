@@ -583,7 +583,8 @@ void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
   if (!r || !r->is_open())
     throw CmdError("closed", "no adapter open");
   const wsdr::RxCaps caps = r->caps();
-  if (!caps.tx)
+  const std::vector<double> freqs = tx_frequencies(caps);
+  if (freqs.empty())
     throw CmdError("unsupported", "transmitting needs an MT7922 whose SDR mode was started with SDR_TX=1");
   if (_tx_on)
     throw CmdError("busy", "already transmitting");
@@ -594,7 +595,6 @@ void Engine::transmit(const json &c, const std::weak_ptr<void> &from) {
   const double seconds = num(c, "seconds", 1, 60);
   const double gain = c.contains("gain_db") ? num(c, "gain_db", 0, caps.tx_gain_max) : 0;
   const double freq = c.contains("freq") ? num(c, "freq", 0, 1e10) : wsdr::Receiver::kTxHz;
-  const std::vector<double> freqs = r->tx_frequencies();
   if (std::find(freqs.begin(), freqs.end(), freq) == freqs.end())
     throw CmdError("bad_request", "transmitting is not allowed at this frequency");
   TxSignal signal = c.contains("file") ? TxSignal(_rec_dir, c["file"].get<std::string>(), seconds) : TxSignal();
@@ -1076,8 +1076,8 @@ json Engine::caps() const {
     j["rates"] = rates;
     j["gain_max"] = _caps.gain_max;
     j["gain_step"] = _caps.gain_step;
-    if (_caps.tx)
-      j["tx"] = {{"freq", wsdr::Receiver::kTxHz}, {"freqs", dev->tx_frequencies()}, {"gain_max", _caps.tx_gain_max}};
+    if (const std::vector<double> freqs = tx_frequencies(_caps); !freqs.empty())
+      j["tx"] = {{"freq", wsdr::Receiver::kTxHz}, {"freqs", freqs}, {"gain_max", _caps.tx_gain_max}};
     j["sweep"] = {{"max_centres", kSweepMaxCentres}, {"dwell_ms", {kSweepDwellMs[0], kSweepDwellMs[1]}}};
   }
   return j;

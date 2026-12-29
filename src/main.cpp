@@ -414,7 +414,7 @@ int main(int argc, char **argv) {
   studio::Spectrum::wisdom_dir = studio::cache_dir();
   Args a;
   if (!parse(argc, argv, a)) {
-    std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a] [--freq HZ] "
+    std::fprintf(stderr, "usage: wsdr-studiod [--ui-pipe] [--port N] [--web DIR] [--pid 0xb812|0xc812|0xa81a|0x0616|0x7961] [--freq HZ] "
                          "[--rate MSPS] [--record-dir DIR] [--no-usb3] [--max-cont-msps X] [--hub | --node | --node-url ws://HOST:8090 [--pair-token FILE [--pair-group G]]] "
                          "| --headless-seconds N --pid ... | --pair [HOST]\n");
     return 2;

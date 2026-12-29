@@ -7,16 +7,24 @@
 #include <string>
 #include <vector>
 
+namespace wsdr {
+struct RxCaps;
+}
+
 namespace studio {
 
 constexpr double kTxMinFileRate = 1e6; // (a stop sends what is buffered first: at most 0.3 s at this rate)
+constexpr double kTxMaxFileRate = 5.85e6; // (every MT7922 that transmits takes it; more only with its bus overclocked: RxCaps::tx_rate_max)
 constexpr int kTxPeak = 8192;          // 1/4 of full scale, up to which the transmit gain was measured
+
+// Where a view may transmit, Hz; empty: this adapter doesn't. The library takes any frequency the card tunes; the studio offers these only.
+std::vector<double> tx_frequencies(const wsdr::RxCaps &caps);
 
 struct TxFile {
   std::string name; // without .sigmf-data
   double rate = 0, seconds = 0;
 };
-// The recordings in dir that the card can send (int16 I,Q at kTxMinFileRate to wsdr::Receiver::kTxMaxRate), newest name first
+// The recordings in dir that the card can send (int16 I,Q at kTxMinFileRate to kTxMaxFileRate), newest name first
 std::vector<TxFile> tx_files(const std::string &dir);
 
 class TxSignal {
