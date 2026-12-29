@@ -12,6 +12,12 @@
 
 namespace studio {
 
+std::vector<double> tx_frequencies(const wsdr::RxCaps &caps) {
+  if (!caps.tx || caps.pid != wsdr::kPidMt7922) // (an MT7921 can too, in the library: not tried here)
+    return {};
+  return {2422e6, 2437e6, 2452e6, 5745e6, 5765e6, 5785e6, wsdr::Receiver::kTxHz, 5825e6};
+}
+
 namespace fs = std::filesystem;
 
 std::vector<TxFile> tx_files(const std::string &dir) {
@@ -35,7 +41,7 @@ std::vector<TxFile> tx_files(const std::string &dir) {
     } catch (const std::exception &) { // (not a SigMF file we can read)
       continue;
     }
-    if (rate >= kTxMinFileRate && rate <= wsdr::Receiver::kTxMaxRate)
+    if (rate >= kTxMinFileRate && rate <= kTxMaxFileRate)
       v.push_back({meta.stem().string(), rate, static_cast<double>(bytes / 4) / rate});
   }
   std::sort(v.begin(), v.end(), [](const TxFile &a, const TxFile &b) { return a.name > b.name; });

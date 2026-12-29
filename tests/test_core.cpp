@@ -3673,6 +3673,14 @@ static int elrs_scan(const char *path) {
 }
 
 static void test_tx_signal() {
+  // which adapters may transmit, and where
+  wsdr::RxCaps caps;
+  caps.pid = wsdr::kPidMt7922;
+  CHECK(tx_frequencies(caps).empty()); // (its module was started without)
+  caps.tx = true;
+  CHECK((tx_frequencies(caps) == std::vector<double>{2422e6, 2437e6, 2452e6, 5745e6, 5765e6, 5785e6, 5805e6, 5825e6}));
+  caps.pid = wsdr::kPidMt7921;
+  CHECK(tx_frequencies(caps).empty());
   TxSignal tone; // 0.1 MHz at 5 MS/s: 7.2 degrees a sample, on through a read's end and its own
   std::vector<int16_t> a(2 * 37), b(2 * 37);
   CHECK(tone.read(a) && tone.read(b));
